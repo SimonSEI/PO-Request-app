@@ -4721,6 +4721,67 @@ PO Box 123
         finally:
             conn.close()
 
+    def test_schedule_todo_tomorrow(self):
+        """Nov 30 2026, Huntington Lakes Pump 8: the Schedule to-do has a Tomorrow button - postponed, it's off the list
+        (waiting) until the next working day."""
+        conn = P._conn()
+        cid = P.create_case(conn, {'title': 'Pump 8 is not working', 'client_name': 'Tomorrowtest Lakes'}, 'test')
+        for k in ('assessment', 'vendor_quote', 'client_quote'):
+            P._set_step(conn, cid, k, by='test', na=True)     # a service call: no parts to wait on
+        P._set_step(conn, cid, 'client_approved', at='2026-11-20', by='test')
+        P.log_vendor_follow(conn, cid, 'test', who='Tom', said='no date given', check_on=P._today().isoformat())
+        conn.commit()
+        conn.close()
+        try:
+            q = lambda: self.c.get('/pumps/api/summary').get_json()['queue']
+            self.assertEqual(self.case(cid)['stage'], 'scheduled')
+            self.assertIn(cid, [c['id'] for c in q()['needs_scheduling']])
+            r = self.c.post(f'/pumps/api/cases/{cid}/follow_up_tomorrow').get_json()
+            self.assertTrue(r['success'], r)
+            self.assertNotIn(cid, [c['id'] for c in q()['needs_scheduling']])
+            self.assertIn(cid, [c['id'] for c in q()['scheduling_asked']])
+            self.assertIn('followUpTomorrow(${c.id})">⏭ Tomorrow</button>` + stepBtn(c, \'scheduled\')',
+                          open(os.path.join(os.path.dirname(P.__file__), 'pumps_page.py')).read())
+        finally:
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.commit()
+            conn.close()
+
+    def test_send_invoice_closes_when_already_sent(self):
+        """Nov 2026, Rosewood New 7.5 HP: on "Send invoice" though #37310 went out Nov 16 - it was sent before the item's
+        last step, so no status change closed it. Closed by the sync, by the linked invoice or the # typed on the item;
+        a draft stays."""
+        conn = P._conn()
+        ids = []
+        for n, (num, link, st) in enumerate((('37310', True, 'awaiting_payment'), ('37311', False, 'awaiting_payment'),
+                                             ('37312', True, 'draft'))):
+            cid = P.create_case(conn, {'title': f'Sentcheck {n}', 'client_name': 'Sentcheck HOA'}, 'test')
+            for k in P.STEP_KEYS:
+                if k != 'closed':
+                    P._set_step(conn, cid, k, at='2026-11-10', by='test')
+            conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, status, client_name, total) "
+                         "VALUES (?, 'invoice', ?, ?, 'Sentcheck HOA', 1563)", (f'I-SC{num}', num, st))
+            if link:
+                conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?',
+                             (json.dumps({'invoice': {'id': f'I-SC{num}', 'number': num, 'status': st}}), cid))
+            conn.execute('UPDATE pump_cases SET sei_invoice_number=? WHERE id=?', (num, cid))
+            ids.append(cid)
+        conn.commit()
+        try:
+            self.assertEqual(P._stage(self.case(ids[0])['steps']), 'closed')
+            P._follow_invoices(conn)
+            conn.commit()
+            self.assertTrue(self.case(ids[0])['steps']['closed'].get('at'), 'linked, sent: closed')
+            self.assertTrue(self.case(ids[1])['steps']['closed'].get('at'), 'typed #, sent: closed')
+            self.assertEqual(self.case(ids[1])['jobber']['invoice']['number'], '37311')
+            self.assertFalse(self.case(ids[2])['steps'].get('closed', {}).get('at'), 'a draft still needs sending')
+        finally:
+            conn.execute(f"UPDATE pump_cases SET status='cancelled' WHERE id IN ({','.join('?' * len(ids))})", ids)
+            conn.execute("DELETE FROM pump_jobber_items WHERE jobber_id LIKE 'I-SC%'")
+            conn.commit()
+            conn.close()
+
     def test_agent_attach_doc_request_format_link_and_new_item(self):
         """Nov 2026, Pump Manager: attach_doc files a report/bill on an item like an upload (a maintenance report ticks
         Report logged; jobber_note puts a bill on the Jobber job, never a report that isn't ours); GET /actions says

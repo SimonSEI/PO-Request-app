@@ -5610,6 +5610,36 @@ def _follow_invoices(conn):
         if c['status'] == 'open' and it['status'] not in ('draft', 'voided', 'bad_debt') and \
                 _stage(json.loads(c['steps'] or '{}')) == 'closed':
             _set_step(conn, c['id'], 'closed', at=_today().isoformat(), by='jobber sync')
+    _close_already_sent(conn)
+
+
+def _close_already_sent(conn):
+    """An item left on "Send invoice" whose invoice already went out from Jobber (Rosewood New 7.5 HP, Nov 2026:
+    #37310 sent Nov 16 and still asked for): closed - the invoice went out before the item's last step was done, so
+    no status change ever closed it. An invoice # typed on the item (no Jobber link) is looked up by number.
+    Only the item closes; nothing changes in Jobber or in what's paid."""
+    for c in conn.execute("SELECT id, steps, jobber, sei_invoice_number FROM pump_cases WHERE status='open'").fetchall():
+        if _stage(json.loads(c['steps'] or '{}')) != 'closed':
+            continue
+        j = json.loads(c['jobber'] or '{}')
+        inv = j.get('invoice') or {}
+        it = conn.execute("SELECT jobber_id, number, status, total, web_uri FROM pump_jobber_items WHERE jobber_id=?",
+                          (inv['id'],)).fetchone() if inv.get('id') else None
+        num = str(c['sei_invoice_number'] or '').strip().lstrip('#')
+        if not it and not inv.get('id') and re.fullmatch(r'\d{3,7}', num):
+            rows = conn.execute("SELECT jobber_id, number, status, total, web_uri FROM pump_jobber_items "
+                                "WHERE kind='invoice' AND number=?", (num,)).fetchall()
+            it = rows[0] if len(rows) == 1 else None
+            if it:
+                j['invoice'] = {'id': it['jobber_id'], 'number': it['number'], 'status': it['status'] or '',
+                                'uri': it['web_uri'] or '', 'total': it['total']}
+                conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
+        st = (it['status'] if it else '') or ''
+        if not st or st in ('draft', 'voided', 'bad_debt'):
+            continue
+        _set_step(conn, c['id'], 'closed', at=_today().isoformat(), by='jobber sync')
+        _event(conn, 'jobber sync', 'invoice already sent',
+               f"Jobber invoice #{it['number']} already went out ({st.replace('_', ' ')}) - nothing to send", case_id=c['id'])
 
 
 # How far back a closed or cancelled job's quote is still watched for approval.
