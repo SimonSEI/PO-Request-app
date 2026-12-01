@@ -14796,6 +14796,11 @@ def init_account_tables(c):
                   done_by TEXT DEFAULT '',
                   done_at TEXT,
                   UNIQUE(month, account, vendor))''')
+    # skipped: no visit that month on purpose (Quail Run, November 2026) - off the check, not a visit made.
+    try:
+        c.execute('ALTER TABLE pump_maint_done ADD COLUMN skipped INTEGER DEFAULT 0')
+    except sqlite3.OperationalError:
+        pass
     # Our invoice # for a maintenance visit, typed by hand when the Jobber sync can't find it (Nov 2026).
     c.execute('''CREATE TABLE IF NOT EXISTS pump_maint_invoices (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -18652,7 +18657,8 @@ def maint_schedule(conn, month_date):
                                 'how': 'jobber'}
                         break
             done = done_by_hand.get((a['name'], vendor))
-            visit_done = bool(done or ours or billed or report)
+            skipped = bool(done and done.get('skipped'))
+            visit_done = bool((done and not skipped) or ours or billed or report)
             if not n and visit_done:
                 # Done or billed: told, whatever the list says (Nov 2026 - finished visits showed "not told").
                 n = {'notified_at': '', 'notified_by': '', 'note': '', 'auto': True,
@@ -18660,7 +18666,7 @@ def maint_schedule(conn, month_date):
                             f"{vendor}'s invoice in" if billed else 'report in' if report else 'visit done'}
             rows.append({'account': a['name'], 'vendor': vendor, 'what': what, 'where': where, 'hold': hold,
                          'notified': n, 'approved': approved, 'report': report, 'billed': billed, 'frequency': freq,
-                         'done': done, 'our_invoice': ours, 'visit_done': visit_done})
+                         'done': done, 'skipped': skipped, 'our_invoice': ours, 'visit_done': visit_done})
     rows.sort(key=lambda r: (bool(r['notified']), r['vendor'], r['account'].lower()))
     return rows
 
@@ -18801,22 +18807,26 @@ def h_maint_our_invoice(actor):
 
 @api('/maint/done', methods=('POST',))
 def h_maint_done(actor):
-    """{"month": "YYYY-MM", "vendor", "account", "done": true|false, "note"}: a visit done (or not) by the office's
-    word - it drops off the maintenance check."""
+    """{"month": "YYYY-MM", "vendor", "account", "done": true|false, "skipped": true, "note"}: a visit done (or not)
+    by the office's word - it drops off the maintenance check. skipped: no visit that month on purpose (Quail Run,
+    November 2026) - off the check too, but not counted as a visit made."""
     d = _json()
     month_date = _month_arg(d.get('month'))
     vendor, name = str(d.get('vendor') or '').strip(), str(d.get('account') or '').strip()
     if vendor not in ('Wettech', 'Gulfshore') or not name:
         raise ValueError('Which account and subcontractor?')
     key, on = month_date.strftime('%Y-%m'), d.get('done', True) not in (False, 0, '0', 'false')
+    skipped = on and d.get('skipped') not in (None, False, 0, '0', 'false', '')
     conn = _conn()
     try:
         if on:
-            conn.execute('INSERT OR REPLACE INTO pump_maint_done (month, account, vendor, note, done_by, done_at) '
-                         'VALUES (?,?,?,?,?,?)', (key, name, vendor, str(d.get('note') or '')[:500], actor or '', _now_text()))
+            note = str(d.get('note') or ('Skipped - no visit this month' if skipped else ''))[:500]
+            conn.execute('INSERT OR REPLACE INTO pump_maint_done (month, account, vendor, note, done_by, done_at, skipped) '
+                         'VALUES (?,?,?,?,?,?,?)', (key, name, vendor, note, actor or '', _now_text(), 1 if skipped else 0))
         else:
             conn.execute('DELETE FROM pump_maint_done WHERE month=? AND account=? AND vendor=?', (key, name, vendor))
-        _event(conn, actor, f"{month_date.strftime('%B')} maintenance {'done' if on else 'not done'}", f'{name} ({vendor})')
+        _event(conn, actor, f"{month_date.strftime('%B')} maintenance "
+                            f"{'skipped' if skipped else 'done' if on else 'not done'}", f'{name} ({vendor})')
         conn.commit()
     finally:
         conn.close()
@@ -19186,8 +19196,9 @@ PM_AGENT_ACTIONS = {
     'link_quote': ('Link a synced Jobber quote to an item (replaces an archived or wrong-client one)',
                    {'case_id': 'the item', 'number': 'the Jobber quote #'}),
     'link_invoice': ('Link our Jobber invoice to an item (its vendor bill)', {'case_id': 'the item', 'number': 'our Jobber invoice #'}),
-    'visit_done': ("Mark a maintenance visit done (or not)", {'account': 'account name', 'vendor': 'Wettech | Gulfshore',
-                                                              'month': 'YYYY-MM', 'done': 'true | false'}),
+    'visit_done': ("Mark a maintenance visit done (or not), or skipped that month", {'account': 'account name', 'vendor': 'Wettech | Gulfshore',
+                                                              'month': 'YYYY-MM', 'done': 'true | false',
+                                                              'skipped': 'true = no visit that month on purpose (optional)'}),
     'our_invoice': ("Set our invoice # for an account's maintenance visit", {'account': 'account name', 'month': 'YYYY-MM',
                                                                            'number': 'our invoice # ("" clears it)'}),
     'told': ('Mark the vendor told (or not) of a maintenance visit', {'account': 'account name', 'vendor': 'Wettech | Gulfshore',
@@ -19243,8 +19254,10 @@ def agent_action(conn, a):
         raise ValueError('month is YYYY-MM')
     if t == 'visit_done':
         acc, vendor = account(), str(a.get('vendor') or 'Wettech')
-        return {'label': f"{acc} {month} {vendor} visit {'done' if truth('done') else 'not done'}", 'method': 'POST',
-                'path': '/maint/done', 'body': {'month': month, 'vendor': vendor, 'account': acc, 'done': truth('done')}}
+        sk = truth('skipped', False)
+        return {'label': f"{acc} {month} {vendor} visit {'skipped' if sk else 'done' if truth('done') else 'not done'}",
+                'method': 'POST', 'path': '/maint/done',
+                'body': {'month': month, 'vendor': vendor, 'account': acc, 'done': truth('done') or sk, 'skipped': sk}}
     if t == 'our_invoice':
         acc, num = account(), str(a.get('number') or '').strip().lstrip('#')
         return {'label': f"{acc} {month}: our invoice " + (f'#{num}' if num else 'cleared'), 'method': 'POST',
