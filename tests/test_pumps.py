@@ -2687,6 +2687,13 @@ class PumpsTest(unittest.TestCase):
             self.assertNotIn(cid, [c['id'] for c in q])
             self.assertEqual(self.case(cid)['vendor_paid_on'], P._today().isoformat())
 
+            # Sent once: never again (Dec 2026).
+            r = self.c.post(f'/pumps/api/cases/{cid}/pay_email/send', json={})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn('already emailed to Christian', r.get_json()['error'])
+            self.assertEqual(len(sent), 1)
+            P._state_set('pay_emailed', {})
+
             def refuse(*a, **k):
                 raise RuntimeError('Microsoft 365 said HTTP 403: Access is denied.')
             P.graph_send = refuse
@@ -7183,6 +7190,70 @@ PO Box 123
                 os.environ.pop('CHRISTIAN_EMAIL', None)
             else:
                 os.environ['CHRISTIAN_EMAIL'] = env
+
+    def test_bill_emailed_to_christian_only_once(self):
+        """Dec 1 2026: Christian got the same bills twice - both app workers sent the 8am email, and our own email read
+        back from the PO@ mailbox put its bills on the list again. A bill emailed once is never emailed again (even
+        back on an unpaid item), the day is claimed before sending, a failed send can go next time, and our pay
+        emails are never read as vendor bills."""
+        from datetime import datetime as _dt
+        self.extracts['b-once1.pdf'] = extraction('bill', '40771', client='Once Lakes HOA', subtotal=200)
+        b = self.upload('b-once1.pdf')
+        self.c.patch(f"/pumps/api/cases/{b['case_id']}", json={'sei_invoice_number': '37771'})
+        sent = []
+        saved, env = P.graph_send, os.environ.get('CHRISTIAN_EMAIL')
+        os.environ['CHRISTIAN_EMAIL'] = 'christian@example.com'
+        day = P._today()
+        while day.weekday() > 4:
+            day = day.fromordinal(day.toordinal() - 1)
+        nxt = day.fromordinal(day.toordinal() + 1)
+        while nxt.weekday() > 4:
+            nxt = nxt.fromordinal(nxt.toordinal() + 1)
+        keys = [f"auto_pay_email:{d.isoformat()}" for d in (day, nxt)]
+        try:
+            # a send that fails: not recorded, goes next time
+            def boom(*a, **k):
+                raise RuntimeError('Graph down')
+            P.graph_send = boom
+            for k in keys:
+                P._state_set(k, None)
+            self.assertIsNone(P._scheduled_pay_email(_dt(day.year, day.month, day.day, 9)))
+            self.assertFalse([k for k in P.pay_emailed() if k.endswith('#40771')])
+            P.graph_send = lambda to, subject, html, atts=None, sender=None: sent.append(subject)
+            r = P._scheduled_pay_email(_dt(day.year, day.month, day.day, 10))
+            self.assertIn(b['case_id'], r['case_ids'])
+            self.assertIsNone(P._scheduled_pay_email(_dt(day.year, day.month, day.day, 10)), 'the day is claimed')
+            self.assertTrue([k for k in P.pay_emailed() if k.endswith('#40771')])
+            # back on the list unpaid (read again from our own email, or Undo paid): never emailed again
+            conn = P._conn()
+            conn.execute('UPDATE pump_cases SET vendor_paid_on=NULL WHERE id=?', (b['case_id'],))
+            conn.commit()
+            conn.close()
+            row = next(x for g in self.c.get('/pumps/api/bills_to_pay').get_json()['vendors'] for x in g['bills']
+                       if x['case_id'] == b['case_id'])
+            self.assertFalse(row['ready'])
+            self.assertIn('already emailed to Christian', row['why'])
+            self.assertIsNone(P._scheduled_pay_email(_dt(nxt.year, nxt.month, nxt.day, 9)))
+            self.assertEqual(len(sent), 1, 'sent once')
+            with self.assertRaises(ValueError):
+                P.send_bills_to_pay([b['case_id']], 'test')
+            self.assertEqual(len(sent), 1)
+            for subj in ('Vendor bills to pay - 3 bills, $600.00', 'RE: Vendor bills to pay - 2 bills, $856.00',
+                         'Please pay Wettech invoice #29386'):
+                self.assertTrue(P.PAY_EMAIL_SUBJECT.search(subj), subj)
+            self.assertFalse(P.PAY_EMAIL_SUBJECT.search('Invoice 29400 from Water Equipment Technologies'))
+        finally:
+            P.graph_send = saved
+            for k in keys:
+                P._state_set(k, None)
+            if env is None:
+                os.environ.pop('CHRISTIAN_EMAIL', None)
+            else:
+                os.environ['CHRISTIAN_EMAIL'] = env
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (b['case_id'],))
+            conn.commit()
+            conn.close()
 
     def test_big_bill_waits_for_the_client_to_pay(self):
         """The office (Oct 2026): a vendor bill over $1,500 isn't good to pay until our Jobber invoice shows paid -

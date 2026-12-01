@@ -934,6 +934,14 @@ def fetch_emails_from_graph():
             if msg_id in processed_uids:
                 continue
 
+            if re.match(r'^\s*((re|fw|fwd)\s*:\s*)*(vendor\s+bills\s+to\s+pay\b|please\s+pay\s+[\w ]+invoice\b)',
+                        subject or '', re.I):
+                # Our own email to Christian to pay vendor bills (or a reply to it): the bills in it are ours
+                # already - not new vendor invoices (Dec 2026: read back, they were sent to him twice).
+                diagnostics['without_attachments'] += 1
+                print(f"  ⊘ Skipped (our own bills-to-pay email): {subject[:60]}")
+                continue
+
             diagnostics['unprocessed_checked'] += 1
 
             # Check for PDF attachments using expanded data (no extra API call needed)

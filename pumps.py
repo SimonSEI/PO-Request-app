@@ -4348,6 +4348,10 @@ def scan_mailbox(actor='system'):
                     sender, subject, when = msg.get('From', ''), msg.get('Subject', ''), msg.get('Date', '')
                     preview = _mail_preview(msg)
                     attachments = CFG['email_attachments'](msg)
+                if PAY_EMAIL_SUBJECT.search(subject or ''):
+                    # Our own "Vendor bills to pay" email (or a reply) back in the mailbox: its PDFs are bills we
+                    # have, already sent to Christian - read again they went back on the list (Dec 2026).
+                    attachments = []
                 for filename, data in attachments:
                     if not (filename or '').lower().endswith(('.pdf', '.docx', '.doc')) or not data:
                         continue
@@ -10325,6 +10329,17 @@ def send_vendor_pay_email(case_id, actor, body=None):
         raise ValueError('No such item')
     if not e['to']:
         raise ValueError("No email address is saved for Christian - add it in the main app's Settings")
+    conn = _conn()
+    try:
+        c = conn.execute('SELECT vendor, vendor_bill_number FROM pump_cases WHERE id=?', (case_id,)).fetchone()
+        led = pay_emailed(conn)
+    finally:
+        conn.close()
+    one = [{'vendor': (c['vendor'] if c else '') or 'Wettech', 'bill_number': e.get('number') or (c['vendor_bill_number'] if c else ''),
+            'bill_doc_id': e.get('bill_doc_id')}]
+    sent = next((led[k] for k in _pay_keys(one[0]['vendor'], one[0]['bill_number'], one[0]['bill_doc_id']) if k in led), '')
+    if sent:
+        raise ValueError(f"This bill was already emailed to Christian {sent[:10]} - it isn't sent twice")
     html = ('<div style="font-family:Arial,sans-serif;font-size:14px">'
             + '<br>'.join(_html.escape(line) for line in ((body or '').strip() or e['body']).split('\n')) + '</div>')
     atts = []
@@ -10339,6 +10354,13 @@ def send_vendor_pay_email(case_id, actor, body=None):
     except Exception as ex:
         error = str(ex)
     rec = {'at': _now_text(), 'to': e['to'], 'by': actor, **({'error': error} if error else {'sent': True})}
+    if not error:
+        conn = _conn()
+        try:
+            _pay_record(conn, one, rec['at'])
+            conn.commit()
+        finally:
+            conn.close()
     _state_set(f'pay_email:{case_id}', rec)
     conn = _conn()
     try:
@@ -10463,6 +10485,7 @@ def bills_to_pay(conn):
     once we've invoiced the client for it (our Jobber invoice exists - nearly
     always), or a report-only account's month is over. The rest wait."""
     groups = {}
+    led = pay_emailed(conn)
     for c in list_cases(conn, 'all'):
         if c['status'] == 'cancelled' or c['vendor_paid_on']:
             continue
@@ -10544,6 +10567,12 @@ def bills_to_pay(conn):
             # Read without an amount (Claude down, Nov 2026): not paid until someone checks it.
             payable = False
             why = "couldn't read the amount - check it (Edit on Vendor invoices) - " + why
+        sent_before = next((led[k] for k in _pay_keys(c.get('vendor') or 'Wettech', number, bill['id'] if bill else None)
+                            if k in led), '')
+        if sent_before:
+            # Emailed to Christian already (Dec 2026: the same bills went twice) - never again; mark it paid.
+            payable = False
+            why = f"already emailed to Christian {sent_before[:10]} - mark it paid, it isn't sent again"
         received = (_iso_date(bill['email_date']) or _iso_date((bill['created_at'] or '')[:10])) if bill else ''
         email_on = add_business_days(date.fromisoformat(received), PAY_WAIT_DAYS).isoformat() if received else ''
         ready = payable and (not email_on or email_on <= _today().isoformat())
@@ -10769,11 +10798,19 @@ def h_bills_to_pay_email(actor):
 
 def send_bills_to_pay(ids, actor, body=None):
     """Email Christian the ready bills (all, or the case ids given), the bills attached - and mark them paid, the
-    same as the office's Send. Returns {sent, total, to, case_ids}."""
+    same as the office's Send. Returns {sent, total, to, case_ids}. One send at a time across the app's workers;
+    each bill is recorded as emailed before the email goes, and never goes again (Dec 2026: duplicates)."""
+    with _FileLock('pay_email'):
+        return _send_bills_to_pay(ids, actor, body)
+
+
+def _send_bills_to_pay(ids, actor, body=None):
     import html as _html
     conn = _conn()
     try:
         e = bills_to_pay_email(conn, ids, actor)
+        going = [{**b, 'vendor': g['vendor']} for g in bills_to_pay(conn) for b in g['bills']
+                 if b['ready'] and (not ids or b['case_id'] in ids)]
         files = [dict(r) for r in conn.execute(
             f"SELECT file_name, file_path FROM pump_docs WHERE id IN ({','.join('?' * len(e['doc_ids'])) or 'NULL'})",
             e['doc_ids'])]
@@ -10782,6 +10819,13 @@ def send_bills_to_pay(ids, actor, body=None):
         conn.close()
     if not e['to']:
         raise ValueError("No email address is saved for Christian - add it in the main app's Settings")
+    at = _now_text()
+    conn = _conn()
+    try:
+        _pay_record(conn, going, at)
+        conn.commit()
+    finally:
+        conn.close()
     body = (body or '').strip() or e['body']
     html = '<div style="font-family:Arial,sans-serif;font-size:14px">' + '<br>'.join(
         _html.escape(l).replace('  ', '&nbsp;&nbsp;') for l in body.split('\n')) + '</div>'
@@ -10792,8 +10836,17 @@ def send_bills_to_pay(ids, actor, body=None):
                 atts.append({'@odata.type': '#microsoft.graph.fileAttachment', 'name': f['file_name'] or 'invoice.pdf',
                              'contentType': 'application/pdf' if (f['file_name'] or '').lower().endswith('.pdf')
                              else 'application/octet-stream', 'contentBytes': base64.b64encode(fh.read()).decode()})
-    graph_send(e['to'], e['subject'], html, atts or None)
-    rec = {'at': _now_text(), 'to': e['to'], 'by': actor, 'sent': True, 'batch': True}
+    try:
+        graph_send(e['to'], e['subject'], html, atts or None)
+    except Exception:
+        conn = _conn()
+        try:
+            _pay_unrecord(conn, going, at)   # not sent: free to go next time
+            conn.commit()
+        finally:
+            conn.close()
+        raise
+    rec = {'at': at, 'to': e['to'], 'by': actor, 'sent': True, 'batch': True}
     conn = _conn()
     try:
         for cid in cases:
@@ -10806,6 +10859,61 @@ def send_bills_to_pay(ids, actor, body=None):
     finally:
         conn.close()
     return {'sent': e['count'], 'total': e['total'], 'to': e['to'], 'case_ids': cases}
+
+
+def _pay_keys(vendor, number, doc_id):
+    """How a bill is known in the emailed-to-Christian ledger: its document, and its vendor + bill #."""
+    keys = [f'doc:{doc_id}'] if doc_id else []
+    if (number or '').strip():
+        keys.append(f"bill:{(vendor or '').strip().lower()}#{str(number).strip().lstrip('#').lower()}")
+    return keys
+
+
+def pay_emailed(conn=None):
+    """Every vendor bill ever emailed to Christian to pay: {key: when} (Dec 2026 - each one is sent once). The first
+    time, it's filled from the emails already sent (each item's pay_email record)."""
+    led = _state_get('pay_emailed', None, conn=conn)
+    if led is not None:
+        return led
+    own = conn is None
+    conn = conn or _conn()
+    try:
+        led = {}
+        for r in conn.execute("SELECT key, value FROM pump_state WHERE key LIKE 'pay_email:%'").fetchall():
+            rec = json.loads(r['value'] or '{}') or {}
+            cid = r['key'].split(':', 1)[1]
+            if not rec.get('sent') or not cid.isdigit():
+                continue
+            c = conn.execute('SELECT vendor, vendor_bill_number FROM pump_cases WHERE id=?', (int(cid),)).fetchone()
+            for d in conn.execute("SELECT id, vendor, doc_number FROM pump_docs WHERE case_id=? AND kind='bill' "
+                                  "AND status != 'dismissed'", (int(cid),)).fetchall():
+                for k in _pay_keys((c['vendor'] if c else '') or d['vendor'] or 'Wettech',
+                                   d['doc_number'] or (c['vendor_bill_number'] if c else ''), d['id']):
+                    led.setdefault(k, rec.get('at') or '')
+        _state_set('pay_emailed', led, conn=conn)
+        if own:
+            conn.commit()
+        return led
+    finally:
+        if own:
+            conn.close()
+
+
+def _pay_record(conn, bills, at):
+    led = pay_emailed(conn)
+    for b in bills:
+        for k in _pay_keys(b.get('vendor'), b.get('bill_number'), b.get('bill_doc_id')):
+            led.setdefault(k, at)
+    _state_set('pay_emailed', led, conn=conn)
+
+
+def _pay_unrecord(conn, bills, at):
+    led = pay_emailed(conn)
+    for b in bills:
+        for k in _pay_keys(b.get('vendor'), b.get('bill_number'), b.get('bill_doc_id')):
+            if led.get(k) == at:
+                led.pop(k)
+    _state_set('pay_emailed', led, conn=conn)
 
 
 AUTO_PAY_HOUR = 8   # weekdays from 8am Naples time
@@ -10824,26 +10932,46 @@ def _scheduled_pay_email(now=None):
     if now.weekday() > 4 or now.hour < AUTO_PAY_HOUR or not auto_pay_on():
         return None
     key = f"auto_pay_email:{now.date().isoformat()}"
-    if _state_get(key):
-        return None
-    conn = _conn()
-    try:
-        ready = [b for g in bills_to_pay(conn) for b in g['bills'] if b['ready'] and not b['asked_at']]
-        to = _app_setting(conn, 'christian_email', os.environ.get('CHRISTIAN_EMAIL', ''))
-    finally:
-        conn.close()
-    if not ready:
-        _state_set(key, {'at': _now_text(), 'sent': 0})
-        return None
-    if not to:
-        print('  ⚠ Pumps: bills to pay not emailed - no address saved for Christian')
-        return None
-    try:
-        r = send_bills_to_pay([b['case_id'] for b in ready], AUTO_PAY_ACTOR)
-    except Exception as e:
-        print(f'  ⚠ Pumps: bills to pay not emailed to Christian: {e}')
-        return None
-    _state_set(key, {'at': _now_text(), **r})
+    with _FileLock('pay_email_day', blocking=False) as got:
+        if not got:
+            return None             # the other worker is on it
+        conn = _conn()
+        try:
+            # Claimed before anything is sent: the app's two workers each run this (Dec 1 2026: sent twice).
+            conn.execute("DELETE FROM pump_state WHERE key=? AND value='null'", (key,))
+            claimed = conn.execute('INSERT OR IGNORE INTO pump_state (key, value) VALUES (?, ?)',
+                                   (key, json.dumps({'at': _now_text(), 'state': 'sending'}))).rowcount
+            conn.commit()
+            if not claimed:
+                return None
+            ready = [b for g in bills_to_pay(conn) for b in g['bills'] if b['ready'] and not b['asked_at']]
+            to = _app_setting(conn, 'christian_email', os.environ.get('CHRISTIAN_EMAIL', ''))
+        finally:
+            conn.close()
+        if not ready:
+            _state_set(key, {'at': _now_text(), 'sent': 0})
+            return None
+        if not to:
+            print('  ⚠ Pumps: bills to pay not emailed - no address saved for Christian')
+            conn = _conn()
+            try:
+                conn.execute('DELETE FROM pump_state WHERE key=?', (key,))
+                conn.commit()
+            finally:
+                conn.close()
+            return None
+        try:
+            r = send_bills_to_pay([b['case_id'] for b in ready], AUTO_PAY_ACTOR)
+        except Exception as e:
+            print(f'  ⚠ Pumps: bills to pay not emailed to Christian: {e}')
+            conn = _conn()
+            try:
+                conn.execute('DELETE FROM pump_state WHERE key=?', (key,))   # tried again next hour
+                conn.commit()
+            finally:
+                conn.close()
+            return None
+        _state_set(key, {'at': _now_text(), **r})
     print(f"  ✉ Pumps: emailed Christian {r['sent']} bill(s), ${r['total']:,.2f} - marked paid")
     return r
 
@@ -16829,7 +16957,8 @@ def service_call_summary(subject, preview=''):
 # Subjects of the emails this app sends: the daily email, the diver list, the
 # pay-the-vendor email and approved quotes. Read back from the mailbox they are
 # never a service call.
-OWN_SUBJECTS = re.compile(r'^\s*((re|fw|fwd)\s*:\s*)*(pumps today\b|diver schedule\b|please pay \w+ invoice\b|'
+PAY_EMAIL_SUBJECT = re.compile(r'^\s*((re|fw|fwd)\s*:\s*)*(vendor\s+bills\s+to\s+pay\b|please\s+pay\s+[\w ]+invoice\b)', re.I)
+OWN_SUBJECTS = re.compile(r'^\s*((re|fw|fwd)\s*:\s*)*(pumps today\b|diver schedule\b|please pay \w+ invoice\b|vendor bills to pay\b|'
                           r'approved\s*-\s|signed\s+quote\s*-\s|'
                           # The approval email (Oct 2026): "Quote #9152 approved - Lely: send it to Tom".
                           r'quote\s*(#\s*\d+\s*)?approved\s*-\s)', re.I)
