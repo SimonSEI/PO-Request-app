@@ -5597,6 +5597,20 @@ PO Box 123
             conn.close()
             self.assertNotIn('No invoice yet', t['detail'])
             self.assertNotIn('FGCU', t['detail'])
+            # Skipped this month (Quail Run, Nov 2026): off the list, but not a visit made.
+            self.c.post('/pumps/api/maint/done', json={'month': '2026-10', 'vendor': 'Wettech',
+                                                       'account': 'University Village CDD', 'done': False})
+            r = self.c.post('/pumps/api/maint/done', json={'month': '2026-10', 'vendor': 'Wettech',
+                                                           'account': 'University Village CDD', 'skipped': True}).get_json()
+            uv = next(x for x in r['rows'] if x['vendor'] == 'Wettech' and x['account'] == 'University Village CDD')
+            self.assertTrue(uv['skipped'])
+            self.assertFalse(uv['visit_done'], 'skipped is not a visit made')
+            self.assertEqual(uv['done']['note'], 'Skipped - no visit this month')
+            conn = P._conn()
+            t = conn.execute("SELECT detail FROM pump_todos WHERE key='maint-check:2026-10:Wettech:quarterly'").fetchone()
+            conn.close()
+            self.assertNotIn('University Village', t['detail'])
+            self.assertNotIn('No invoice yet', t['detail'])
             # Taken back: on the list again.
             self.c.post('/pumps/api/maint/done', json={'month': '2026-10', 'vendor': 'Wettech',
                                                        'account': 'University Village CDD', 'done': False})
