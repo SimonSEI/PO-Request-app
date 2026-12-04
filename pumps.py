@@ -6692,6 +6692,47 @@ def _delivery_in(text):
     return ''
 
 
+def parts_lead_days(lead):
+    """The longest the parts can take, in days: "7-10 days" -> 10, "2-3 weeks" -> 21, "1 month" -> 30, "a few
+    weeks" -> 21. None when it doesn't say."""
+    m = re.search(r'(\d+)(?:\s*(?:-|–|to)\s*(\d+))?\s*(weeks?|wks?|months?|days?)', lead or '', re.I)
+    if m:
+        n, unit = int(m.group(2) or m.group(1)), m.group(3).lower()
+    else:
+        m = re.search(r'\b(a\s+few|several)\s+(weeks?|months?)', lead or '', re.I)
+        if not m:
+            return None
+        n, unit = (3 if m.group(1).lower().startswith('a') else 4), m.group(2).lower()
+    return n * (30 if unit.startswith('month') else 7 if unit.startswith(('week', 'wk')) else 1)
+
+
+def parts_ready_on(case):
+    """(when the parts can be in, the lead, when they were ordered) for a job waiting on parts: the vendor's lead
+    time ("7-10 days") from when the approved quote went to the vendor (else the client's approval). None without
+    a lead time (Dec 2026, Lee Memorial: no follow-up before the parts can be in)."""
+    lead = (case.get('parts_lead') or '').strip()
+    days = parts_lead_days(lead)
+    if not days:
+        return None
+    j = case.get('jobber') if isinstance(case.get('jobber'), dict) else json.loads(case.get('jobber') or '{}')
+    steps = case.get('steps') if isinstance(case.get('steps'), dict) else json.loads(case.get('steps') or '{}')
+    start = _iso_date((j.get('quote_to_vendor_at') or '')[:10]) or _iso_date((steps.get('client_approved') or {}).get('at'))
+    if not start:
+        return None
+    return date.fromisoformat(start) + timedelta(days=days), lead, start
+
+
+def note_quote_to_vendor(conn, case_id, at=None):
+    """When the approved quote went to the vendor - the parts are ordered from then."""
+    row = conn.execute('SELECT jobber FROM pump_cases WHERE id=?', (case_id,)).fetchone()
+    if not row:
+        return
+    j = json.loads(row['jobber'] or '{}')
+    if not j.get('quote_to_vendor_at'):
+        j['quote_to_vendor_at'] = (at or _now_text())[:19]
+        conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), case_id))
+
+
 def parts_lead_in(text):
     """"2-3 weeks" when the text says delivery takes weeks or months, else ''."""
     m = re.search(r'(\d+\s*(?:-|–|to)\s*\d+|\d+|a\s+few|several)\s*(weeks?|wks?|months?|days?)', _delivery_in(text or ''), re.I)
@@ -8892,10 +8933,17 @@ def vendor_chase(case, today=None):
         check = since   # approved: ask them for a date straight away
     else:
         check = _workdays_after(since, VENDOR_FOLLOW_DAYS)
+    ready = parts_ready_on(case) if phase == 'job' and vendor != IN_HOUSE and not service_call else None
+    floor = _workdays_after(ready[0], 1) if ready else None
+    if floor and check < floor:
+        # The job can't be done before the parts are in (Lee Memorial, Dec 2026: "7-10 days" - ask after that).
+        check = floor
     contact = _vendor_contact(vendor)[0]
     who = f.get('who') or contact
     what = {'assessment': 'visit to look', 'vendor_quote': 'quote', 'scheduled': 'date', 'work_done': 'work'}[case['stage']]
-    if expect and date.fromisoformat(expect) < today:
+    if floor and today < floor:
+        reason = (f"parts take {ready[1]} from {ready[2]} - in by {ready[0].isoformat()}; ask {who} after that")
+    elif expect and date.fromisoformat(expect) < today:
         reason = f"{who} said by {expect} - the {what} isn't in yet"
     elif expect:
         reason = f"{who} said by {expect}"
@@ -8909,7 +8957,8 @@ def vendor_chase(case, today=None):
     return {'phase': phase, 'state': 'follow_up' if today >= check else 'waiting', 'check_on': check.isoformat(),
             'expect_by': expect or '', 'last_at': last or '', 'said': f.get('said') or '', 'who': who,
             'how': f.get('how') or '', 'by': f.get('by') or '', 'days': (today - since).days, 'reason': reason,
-            'contact': contact, 'parts': parts, 'parts_wait': parts_wait}
+            'contact': contact, 'parts': parts or (ready[1] if ready else ''), 'parts_wait': parts_wait,
+            'parts_in_by': ready[0].isoformat() if ready else ''}
 
 
 def log_vendor_follow(conn, case_id, actor, who='', how='call', said='', expect_by='', check_on='', today=None):
@@ -16417,6 +16466,7 @@ def sign_and_send_quote(case_id, actor, body=None, send=True):
     _save_doc_jobber(doc['id'], dj)
     conn = _conn()
     try:
+        note_quote_to_vendor(conn, case_id, dj['signed_sent_at'])
         _event(conn, actor, 'signed quote emailed', f"to {mail['name']} ({mail['to']}) - asked when it'll be done",
                case_id=case_id, doc_id=doc['id'])
         for key in (f'sign-quote:{case_id}', f"approved-quote:{doc['id']}"):
@@ -16439,10 +16489,15 @@ def _quote_sent_check_on(case):
     """When to ask again after the approved quote went to the vendor: two
     workdays, or PARTS_FOLLOW_DAYS after the approval when parts take weeks."""
     check = _workdays_after(_today(), 2)
-    approved = _iso_date((json.loads(case.get('steps') or '{}') if isinstance(case.get('steps'), str)
-                          else (case.get('steps') or {})).get('client_approved', {}).get('at'))
-    if case.get('parts_lead') and approved:
-        check = max(check, _weekday_from(date.fromisoformat(approved) + timedelta(days=PARTS_FOLLOW_DAYS)))
+    ready = parts_ready_on(case)
+    if ready:
+        # Not before the parts can be in: their lead time from now (Dec 2026).
+        check = max(check, _workdays_after(ready[0], 1))
+    elif case.get('parts_lead'):
+        approved = _iso_date((json.loads(case.get('steps') or '{}') if isinstance(case.get('steps'), str)
+                              else (case.get('steps') or {})).get('client_approved', {}).get('at'))
+        if approved:
+            check = max(check, _weekday_from(date.fromisoformat(approved) + timedelta(days=PARTS_FOLLOW_DAYS)))
     return check.isoformat()
 
 
@@ -16462,6 +16517,8 @@ def mark_quote_sent(case_id, actor, who='', how='email'):
             dj = {**(doc.get('jobber') or {}), 'signed_sent_at': _now_text(), 'signed_sent_to': name,
                   'signed_sent_by': actor, 'sent_by_hand': True}
             conn.execute('UPDATE pump_docs SET jobber=? WHERE id=?', (json.dumps(dj), doc['id']))
+        note_quote_to_vendor(conn, case_id)
+        case['jobber'] = conn.execute('SELECT jobber FROM pump_cases WHERE id=?', (case_id,)).fetchone()['jobber']
         for key in [f'sign-quote:{case_id}'] + ([f"approved-quote:{doc['id']}"] if doc else []):
             conn.execute("UPDATE pump_todos SET done_at=?, done_by=? WHERE key=? AND done_at IS NULL",
                          (_now_text(), actor, key))
@@ -17752,7 +17809,13 @@ def find_parts_leads():
     weeks to deliver after approval"). Looked for once per job."""
     conn = _conn()
     try:
-        rows = conn.execute("SELECT * FROM pump_cases WHERE status='open' AND stage='scheduled' "
+        for r in conn.execute("SELECT id, jobber FROM pump_cases WHERE status='open' AND stage IN ('scheduled', 'work_done') "
+                              "AND COALESCE(json_extract(jobber, '$.quote_to_vendor_at'), '')=''").fetchall():
+            d = _approved_quote_doc(conn, r['id'])
+            sent = ((d or {}).get('jobber') or {}).get('signed_sent_at')
+            if sent:
+                note_quote_to_vendor(conn, r['id'], sent)
+        rows = conn.execute("SELECT * FROM pump_cases WHERE status='open' AND stage IN ('scheduled', 'work_done') "
                             "AND parts_lead IS NULL").fetchall()
         found, live = {}, bool(rows) and jobber_status()['connected']
         for r in rows:
