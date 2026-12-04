@@ -2071,17 +2071,18 @@ class PumpsTest(unittest.TestCase):
         self.assertEqual(self.case(keep)['client_name'], 'Osprey Point', 'a community quoted under its landscaper keeps its name')
 
     def test_parts_lead_waits_then_follow_up_after_14_days(self):
-        """A quote saying "2-3 weeks": once approved the job waits on parts and
-        comes up to follow up with Tom 14 days after the approval."""
+        """A quote saying "2-3 weeks": once approved the job waits on parts and comes up to follow up with Tom once
+        they can be in (3 weeks after the approval - Dec 2026; with no lead time, 14 days)."""
         self.assertEqual(P.parts_lead_in('Delivery: 2-3 weeks after receipt of order'), '2-3 weeks')
         self.assertEqual(P.parts_lead_in('It will take 2-3 weeks to deliver after approval.'), '2-3 weeks')
         self.assertEqual(P.parts_lead_in('Delivery: 3-5 days after receipt of order'), '3-5 days')   # over 3 days counts (Oct 30 2026)
         case = {'id': 1, 'status': 'open', 'stage': 'scheduled', 'category': 'repair', 'vendor': 'Wettech',
                 'parts_lead': '2-3 weeks', 'opened_on': '2026-09-20',
                 'steps': {'client_approved': {'at': '2026-10-01'}}}
+        # Dec 2026: not before the parts can be in - 3 weeks from the approval (Oct 22), asked the next workday.
         ch = P.vendor_chase(case, today=P.date(2026, 10, 14))
-        self.assertEqual((ch['state'], ch['check_on'], ch['parts']), ('waiting', '2026-10-15', '2-3 weeks'))
-        ch = P.vendor_chase(case, today=P.date(2026, 10, 15))
+        self.assertEqual((ch['state'], ch['check_on'], ch['parts']), ('waiting', '2026-10-23', '2-3 weeks'))
+        ch = P.vendor_chase(case, today=P.date(2026, 10, 23))
         self.assertEqual(ch['state'], 'follow_up')
         self.assertIn('parts', ch['reason'])
         # No lead time on the quote: still waiting on the parts, followed up the same.
@@ -7190,6 +7191,40 @@ PO Box 123
                 os.environ.pop('CHRISTIAN_EMAIL', None)
             else:
                 os.environ['CHRISTIAN_EMAIL'] = env
+
+    def test_no_follow_up_before_the_parts_can_be_in(self):
+        """Dec 2026, Lee Memorial well 6: "Delivery: 7-10 days" and a follow-up came before the parts could be in. No
+        follow-up until the lead time has passed from when the approved quote went to Wettech - a date Tom gave
+        inside that window doesn't bring it forward; after it, the usual follow-up."""
+        self.assertEqual([P.parts_lead_days(x) for x in ('7-10 days', '2-3 weeks', '1 month', 'a few weeks', '')],
+                         [10, 21, 30, 21, None])
+        conn = P._conn()
+        cid = P.create_case(conn, {'title': 'Stuck pump well', 'client_name': 'Leadtime Memorial'}, 'test')
+        for k in ('assessment', 'vendor_quote', 'client_quote', 'client_approved', 'scheduled'):
+            P._set_step(conn, cid, k, at='2026-11-18', by='test')
+        conn.execute("UPDATE pump_cases SET parts_lead='7-10 days', jobber=? WHERE id=?",
+                     (json.dumps({'quote_to_vendor_at': '2026-11-20 09:00:00'}), cid))
+        P.log_vendor_follow(conn, cid, 'test', who='Tom', said='waiting on it to be scheduled', expect_by='2026-11-25',
+                            today=date(2026, 11, 21))
+        conn.commit()
+        conn.close()
+        try:
+            c = self.case(cid)
+            self.assertEqual(c['stage'], 'work_done')
+            ch = P.vendor_chase(c, today=date(2026, 11, 26))
+            self.assertEqual(ch['state'], 'waiting', ch)
+            self.assertEqual(ch['parts_in_by'], '2026-11-30')
+            self.assertEqual(ch['check_on'], '2026-12-01')
+            self.assertIn('parts take 7-10 days', ch['reason'])
+            self.assertEqual(P.vendor_chase(c, today=date(2026, 12, 1))['state'], 'follow_up')
+            # No lead time: as before (the day after the date Tom gave).
+            c2 = {**c, 'parts_lead': ''}
+            self.assertEqual(P.vendor_chase(c2, today=date(2026, 11, 26))['state'], 'follow_up')
+        finally:
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.commit()
+            conn.close()
 
     def test_bill_emailed_to_christian_only_once(self):
         """Dec 1 2026: Christian got the same bills twice - both app workers sent the 8am email, and our own email read
