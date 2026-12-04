@@ -6172,6 +6172,41 @@ PO Box 123
         finally:
             P.search_clients = saved
 
+    def test_reports_go_on_the_accounts_pump_job_and_log_all(self):
+        """Dec 2026: December's reports waited on "Log in Jobber". A report for an account with its pump job set on
+        the Accounts tab goes on that job by itself; "Log all pending reports" logs every one whose job is clear and
+        leaves the rest with why."""
+        conn = P._conn()
+        conn.execute("INSERT INTO pump_maint_accounts (name, jobber_job_id, jobber_job_label, active) "
+                     "VALUES ('Decemberlog Lakes', 'J-DEC', '#2001 Monthly Pump 400', 1)")
+        for name, f in (('Decemberlog Lakes', '12-26 Decemberlog Lakes.docx'), ('Nowhere Unknown Place', '12-26 Nowhere.docx')):
+            conn.execute("INSERT INTO pump_docs (kind, vendor, client_name, site, file_name, status, branded_path) "
+                         "VALUES ('report', 'Wettech', ?, '', ?, 'filed', '/tmp/x.docx')", (name, f))
+        conn.commit()
+        ids = [r[0] for r in conn.execute("SELECT id FROM pump_docs WHERE file_name LIKE '12-26 %' ORDER BY id")]
+        conn.close()
+        self.assertEqual(P.report_account_job({'client_name': 'Decemberlog Lakes'})['id'], 'J-DEC')
+        logged = []
+        saved = (P.log_report_to_jobber, P.search_clients, P.jobber_status, P.section_targets)
+        P.log_report_to_jobber = lambda doc_id, t, tid, actor, msg=None, section=None: logged.append((doc_id, tid)) or \
+            {'note_id': 'N-DEC'}
+        P.search_clients = lambda name, limit=8: []
+        P.jobber_status = lambda: {'connected': True}
+        P.section_targets = lambda doc, case: []
+        try:
+            r = self.c.post('/pumps/api/reports/log_all', json={}).get_json()
+            self.assertTrue(r['success'], r)
+            self.assertIn((ids[0], 'J-DEC'), logged)
+            self.assertIn(ids[1], [x['doc_id'] for x in r['left']])
+            self.assertNotIn(ids[1], [d for d, _ in logged])
+        finally:
+            P.log_report_to_jobber, P.search_clients, P.jobber_status, P.section_targets = saved
+            conn = P._conn()
+            conn.execute(f"UPDATE pump_docs SET status='dismissed' WHERE id IN ({ids[0]}, {ids[1]})")
+            conn.execute("DELETE FROM pump_maint_accounts WHERE name='Decemberlog Lakes'")
+            conn.commit()
+            conn.close()
+
     def test_log_report_remembers_the_client_and_job(self):
         """The client and pump job a report was logged on are remembered for the vendor's name: the next
         Log report window starts on them, and the next report goes there by itself."""
