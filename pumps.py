@@ -18795,11 +18795,12 @@ def maint_schedule(conn, month_date):
     after = (nxt + timedelta(days=32)).replace(day=1).isoformat()
     # A service report for the visit - or, for the diver (who sends no report), Gulfshore's bill for it.
     reports = [dict(r) for r in conn.execute(
-        "SELECT vendor, client_name, site, file_name, created_at FROM pump_docs WHERE (kind='report' "
+        "SELECT id, kind, vendor, client_name, site, file_name, doc_number, status, created_at FROM pump_docs WHERE (kind='report' "
         "OR (kind='bill' AND vendor='Gulfshore')) AND status != 'dismissed' AND created_at >= ? AND created_at < ?",
         (prev, after))]
     bills = [dict(r) for r in conn.execute(
-        "SELECT vendor, client_name, site, COALESCE(NULLIF(doc_date, ''), substr(created_at, 1, 10)) AS date FROM pump_docs "
+        "SELECT id, vendor, client_name, site, file_name, doc_number, status, "
+        "COALESCE(NULLIF(doc_date, ''), substr(created_at, 1, 10)) AS date FROM pump_docs "
         "WHERE kind='bill' AND status != 'dismissed' AND COALESCE(NULLIF(doc_date, ''), substr(created_at, 1, 10)) >= ? "
         "AND COALESCE(NULLIF(doc_date, ''), substr(created_at, 1, 10)) < ?", (prev, after))]
     in_month = lambda d: key <= (d or '')[:7] < nxt.isoformat()[:7]
@@ -18834,6 +18835,9 @@ def maint_schedule(conn, month_date):
             billed = next((b['date'] for b in bills if b['vendor'] == vendor and window(b['date']) and (
                 _is_account(names, b['client_name']) or any(site_name_matches(x, b['client_name']) or
                                                             site_name_matches(x, b['site']) for x in names))), '')
+            report_why = '' if report else _maint_why_missing(a, vendor, [r for r in reports if r['kind'] == 'report'],
+                                                              'report', window, lambda r: r['created_at'])
+            billed_why = '' if billed else _maint_why_missing(a, vendor, bills, 'invoice', window, lambda b: b['date'])
             # Our invoice to the client for the visit (Nov 2026): on the account's Jobber job, for the month - or
             # typed by hand. Separate from the vendor's invoice to us (billed).
             ours = None
@@ -18858,9 +18862,33 @@ def maint_schedule(conn, month_date):
                             f"{vendor}'s invoice in" if billed else 'report in' if report else 'visit done'}
             rows.append({'account': a['name'], 'vendor': vendor, 'what': what, 'where': where, 'hold': hold,
                          'notified': n, 'approved': approved, 'report': report, 'billed': billed, 'frequency': freq,
-                         'done': done, 'skipped': skipped, 'our_invoice': ours, 'visit_done': visit_done})
+                         'done': done, 'skipped': skipped, 'our_invoice': ours, 'visit_done': visit_done,
+                         'report_why': report_why, 'billed_why': billed_why})
     rows.sort(key=lambda r: (bool(r['notified']), r['vendor'], r['account'].lower()))
     return rows
+
+
+def _maint_why_missing(acct, vendor, docs, what, window, when):
+    """Why a site's report (or invoice) wasn't matched (Dec 2026): one came in that looks like this site but was read
+    as another name or is waiting to be looked at - or nothing came in from the vendor. {why, doc_id}."""
+    words = [w for w in re.findall(r'[a-z0-9]+', _core_name(acct['name']).lower())
+             if len(w) >= 4 and w not in ('lake', 'lakes', 'club', 'hoa', 'association', 'condo', 'village', 'pump')]
+    mine = [d for d in docs if d['vendor'] == vendor and window(when(d))]
+    hay = lambda d: ' '.join(str(d.get(k) or '') for k in ('client_name', 'site', 'file_name')).lower()
+    near = [d for d in mine if words and any(re.search(rf'\b{re.escape(w)}', hay(d)) for w in words)]
+    if near:
+        d = near[0]
+        name = d.get('client_name') or d.get('site') or ''
+        label = f"{vendor} {what}" + (f" #{d['doc_number']}" if d.get('doc_number') else f" {d.get('file_name') or ''}".rstrip())
+        if d.get('status') in ('new', 'review'):
+            return {'why': f"{label} came in but is waiting in Look at - file it", 'doc_id': d['id']}
+        return {'why': f"{label} came in read as \"{name or '?'}\" - not matched to this site; fix its client",
+                'doc_id': d['id']}
+    unread = [d for d in mine if d.get('status') in ('new', 'review') or not (d.get('client_name') or d.get('site'))]
+    if unread:
+        return {'why': f"no matching {what}; {len(unread)} {vendor} {what}{'s' if len(unread) != 1 else ''} in Look at "
+                       f"couldn't be read for a site - one may be this", 'doc_id': unread[0]['id']}
+    return {'why': f"no {what} email received from {vendor}", 'doc_id': None}
 
 
 MAINT_CHECK_FROM_DAY = 20   # from this day of the month, visits with no report yet are a to-do
@@ -18902,7 +18930,9 @@ def check_maintenance_done(today=None):
                         continue
                     names = lambda rs: ', '.join(r['account'] for r in rs[:40]) + (' …' if len(rs) > 40 else '')
                     link = {'label': 'Maintenance', 'tab': 'maint', 'month': ym, 'vendor': vendor,
-                            'accounts': [r['account'] for r in none + no_report][:40]}
+                            'accounts': [r['account'] for r in none + no_report][:40],
+                            'why': {r['account']: (r.get('billed_why') if r in none else r.get('report_why')) or {}
+                                    for r in (none + no_report)[:40]}}
                     diver = vendor == 'Gulfshore'
                     name = (dive_settings().get('diver_name') or 'Jordan') if diver else 'Wettech'
                     kind = 'diver' if diver else 'pump'
@@ -18911,12 +18941,20 @@ def check_maintenance_done(today=None):
                     else:
                         title = f"{label} {freq} pump maintenance: {len(no_report)} report{'s' if len(no_report) != 1 else ''} missing"
                     flag = lambda r: r['account'] + (' (report in)' if not diver and r['report'] else '')
+                    # One line per reason: "no report email received from Wettech: A, B" (Dec 2026).
+                    grouped = {}
+                    for r, w in [(r, r.get('billed_why')) for r in none[:40]] + [(r, r.get('report_why')) for r in no_report[:40]]:
+                        if w:
+                            grouped.setdefault(w['why'], []).append(r['account'])
+                    whys = [f"{why}: {', '.join(accts)}" if len(accts) > 1 else f"{accts[0]} - {why}"
+                            for why, accts in grouped.items()]
                     untold = [r['account'] for r in none if not r['notified']]
                     detail = ' '.join(x for x in (
                         f"{who}. No invoice yet: {', '.join(flag(r) for r in none[:40])}." if none else '',
                         "No invoice can mean the visit wasn't made or there was an issue - ask." if none else '',
                         f"Not told of the visit: {', '.join(untold[:20])}." if untold else '',
                         f"Invoice in, report missing: {names(no_report)}." if no_report else '',
+                        f"Why not matched: {'; '.join(whys)}." if whys else '',
                         "Each drops off as its invoice comes in, or when you mark it.") if x)
                     if none:
                         link['mailto'] = _invoice_mailto(m, [r['account'] for r in none], name,

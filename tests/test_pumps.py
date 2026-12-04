@@ -5588,6 +5588,21 @@ PO Box 123
             t = conn.execute("SELECT title, detail, link FROM pump_todos WHERE key='maint-check:2026-10:Wettech:quarterly'").fetchone()
             missing = t['detail'].split('No invoice yet: ')[1].split('.')[0].split(', ')
             self.assertEqual(sorted(missing), ['FGCU - PGA Program', 'University Village CDD'])
+            # Why each wasn't matched (Dec 2026): nothing came in, or one came in read as another name.
+            self.assertIn('Why not matched: ', t['detail'])
+            self.assertRegex(t['detail'], r'Why not matched: .*(no invoice email received from Wettech|no matching invoice)'
+                                          r'.*University Village CDD|Why not matched: .*University Village CDD - no ')
+            conn.execute("INSERT INTO pump_docs (kind, status, vendor, client_name, site, doc_number, doc_date, file_name, "
+                         "created_at) VALUES ('bill', 'filed', 'Wettech', 'University Plaza Shops', '', 'W-7701', '2026-10-20', "
+                         "'qbill.pdf', '2026-10-21 09:00:00')")
+            conn.commit()
+            row = next(r for r in P.maint_schedule(conn, date(2026, 10, 1))
+                       if r['account'] == 'University Village CDD' and r['vendor'] == 'Wettech')
+            self.assertFalse(row['billed'], 'read as another name: not matched')
+            self.assertIn('Wettech invoice #W-7701 came in read as "University Plaza Shops"', row['billed_why']['why'])
+            self.assertTrue(row['billed_why']['doc_id'])
+            conn.execute("DELETE FROM pump_docs WHERE doc_number='W-7701'")
+            conn.commit()
             self.assertIn('FGCU - PGA Program', json.loads(t['link'])['accounts'])
             # A monthly site isn't covered by next month's bill.
             self.assertFalse([r for r in P.maint_schedule(conn, date(2026, 10, 1))
