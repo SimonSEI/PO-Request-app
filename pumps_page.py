@@ -947,6 +947,9 @@ async function loadToday(){
     todo.push(todoItem('Follow up · ' + (ch.parts_wait ? 'parts' : ch.phase === 'job' ? 'job' : 'quote'), late ? 'r' : 'a', nextBox(c) + caseTitle(c), caseSub(c, esc(stageText(c))) + chaseLine(c),
       open(c), `<button class="btn s p" onclick="event.stopPropagation();logFollow(${c.id})">📞 Log follow-up</button><button class="btn s" onclick="event.stopPropagation();vendorEmail(${c.id})">✉ Email</button><button class="btn s" title="Postpone - back on the list next working day" onclick="event.stopPropagation();followUpTomorrow(${c.id})">⏭ Tomorrow</button>` + nextBtn(c) + `<button class="btn s" title="No follow-up needed at this step - off the list until the job moves on" onclick="event.stopPropagation();followUpOff(${c.id})">Not needed</button>`, c.todo_key)); });
   q.ready_to_close.forEach(c => todo.push(todoItem('Send invoice', 'a', caseTitle(c), caseSub(c, 'send the invoice from Jobber' + (c.sei_invoice_number ? ' · #' + esc(c.sei_invoice_number) : '')) + followUp(c.follow_up), open(c), invoiceLink(c) + stepBtn(c, 'closed'), c.todo_key)));
+  if (q.reports_to_log.length > 1) todo.push(todoItem('Log reports', 'b', `${q.reports_to_log.length} reports to log in Jobber`,
+    'Each goes on its pump job when the job is clear - the rest stay below with the reason', '',
+    `<button class="btn s p" onclick="logAllReports(this)">⇪ Log all pending reports</button>`, 'reports-log-all'));
   q.reports_to_log.forEach(d => todo.push(todoItem('Log report', 'b', esc(d.client_name || d.file_name), `${esc((d.report_fields||{}).title || 'Report')} · ${esc(d.doc_date)}${((d.jobber || {}).note_pending || {}).reason ? '<br><b class="warn">Not logged by itself: ' + esc(d.jobber.note_pending.reason) + '</b>' : ''}`, d.case_id ? `openCase(${d.case_id})` : `openDoc(${d.id})`,
     `<button class="btn s" onclick="logReport(${d.id})">Log in Jobber</button><button class="btn s" title="Already in Jobber - tick it on the job" onclick="askDone(event, () => reportDone(${d.id}, event))">✓ Done</button>`, d.todo_key)));
   q.review_docs.forEach(d => todo.push(todoItem('Look at', 'b', esc(d.client_name || d.file_name), esc(d.review_reason || 'Not filed yet') + ' · ' + esc(d.kind || 'document'), `openDoc(${d.id})`, '', d.todo_key)));
@@ -2179,6 +2182,16 @@ async function createQuote(){
 
 // ── log report ────────────────────────────────────────
 let rep = null;
+async function logAllReports(btn){
+  if (!JOBBER_OK) { toast('Connect Jobber first (top of the page).', true); return; }
+  if (!confirm('Log every pending report in Jobber?\n\nEach goes on its pump job as a note when the job is clear; the rest stay on the to-do with the reason.')) return;
+  btn.disabled = true; btn.textContent = 'Logging…';
+  const j = await api('/reports/log_all', {method: 'POST', body: {}});
+  btn.disabled = false; btn.textContent = '⇪ Log all pending reports';
+  if (!j.success) { toast(j.error, true); return; }
+  toast(`${j.logged.length} logged in Jobber` + (j.left.length ? ` · ${j.left.length} need a choice (see each one)` : ''));
+  loadToday();
+}
 async function logReport(docId){
   if (!JOBBER_OK) { toast('Connect Jobber first (top of the page).', true); return; }
   const j = await api('/docs/' + docId);

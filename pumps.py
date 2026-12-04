@@ -8372,6 +8372,11 @@ def resolve_report_target(doc, case=None):
         # The maintenance visit's own job - where its bill was invoiced.
         return {'type': 'job', 'id': j['job']['id'], 'label': f"#{j['job'].get('number') or ''}".strip(),
                 'how': "the item's Jobber job"}
+    acct_job = report_account_job(doc, case)
+    if acct_job:
+        # The account's own monthly pump job (Accounts tab) - every month's report goes on it (Dec 2026).
+        return {'type': 'job', 'id': acct_job['id'], 'label': f"{acct_job['account']} {acct_job['label']}".strip(),
+                'how': f"{acct_job['account']}'s pump job (Accounts)"}
     client_id = (alias or {}).get('client_id') or (j.get('client') or {}).get('id') or case.get('jobber_client_id')
     how = f'site name "{alias["place"]}"' if alias else 'the item'
     cands = []
@@ -8393,10 +8398,35 @@ def resolve_report_target(doc, case=None):
     return {'type': 'job', 'id': job['id'], 'label': f"#{job.get('number')} {job.get('title')}", 'how': how}
 
 
-def auto_log_report(doc_id, actor='Pumps (automatic)'):
+def report_account_job(doc, case=None):
+    """The pump maintenance account a report is for and its recurring Jobber job (the Accounts tab's), when there's
+    exactly one such account: {account, id, label} or None."""
+    conn = _conn()
+    try:
+        accts = accounts(conn)
+    finally:
+        conn.close()
+    case = case or {}
+    label = doc.get('client_name') or case.get('client_name') or ''
+    hay = f"{doc.get('site') or ''} {doc.get('file_name') or ''}"
+    hits = []
+    for a in accts:
+        p = a.get('pump') or {}
+        if not p.get('jobber_job_id') or not p.get('active', True):
+            continue
+        names = _account_aliases(a)
+        if (label and (_is_account(names, label) or any(site_name_matches(x, label) for x in names))) or \
+                fuzzy_has(_core_name(a['name']), hay):
+            hits.append({'account': a['name'], 'id': p['jobber_job_id'], 'label': p.get('jobber_job_label') or ''})
+    ids = {h['id'] for h in hits}
+    return hits[0] if len(ids) == 1 else None
+
+
+def auto_log_report(doc_id, actor='Pumps (automatic)', force=False):
     """Put a newly rebranded report on its pump job in Jobber, when the job is
-    clear. Otherwise say on the report what a person has to choose."""
-    if not AUTO_LOG_REPORTS or not jobber_status()['connected']:
+    clear. Otherwise say on the report what a person has to choose. force: even with automatic logging off
+    (the office's "Log all pending reports")."""
+    if not (AUTO_LOG_REPORTS or force) or not jobber_status()['connected']:
         return None
     conn = _conn()
     try:
@@ -8420,9 +8450,48 @@ def auto_log_report(doc_id, actor='Pumps (automatic)'):
         if t.get('id'):
             return {**log_report_to_jobber(doc_id, t['type'], t['id'], actor), 'target': t['label'], 'how': t['how']}
         reason = t['needs']
+        if not report_account_job(doc, case):
+            reason += " (Or set the account's pump job on the Accounts tab - every month's report then goes on it.)"
     except (JobberError, ValueError) as e:
         reason = f'Could not log it automatically: {e}'
     return _note_pending(doc, reason, actor)
+
+
+def pending_report_ids(conn):
+    return [r[0] for r in conn.execute(
+        "SELECT id FROM pump_docs WHERE kind='report' AND status NOT IN ('dismissed', 'review') "
+        "AND (jobber IS NULL OR jobber NOT LIKE '%note_id%') ORDER BY id")]
+
+
+def log_all_reports(actor, force=True, only_stale_hours=None):
+    """Every report not in Jobber yet: logged where its job is clear, the rest left with why (Dec 2026: "Log all
+    pending reports"). only_stale_hours: the hourly retry - a report tried within that many hours is left."""
+    conn = _conn()
+    try:
+        ids = pending_report_ids(conn)
+        docs = {r['id']: json.loads(r['jobber'] or '{}') for r in conn.execute(
+            f"SELECT id, jobber FROM pump_docs WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})", ids)}
+    finally:
+        conn.close()
+    logged, left = [], []
+    for i in ids:
+        if only_stale_hours:
+            at = ((docs.get(i) or {}).get('note_pending') or {}).get('at') or ''
+            try:
+                if at and (_now().replace(tzinfo=None) - datetime.strptime(at[:19], '%Y-%m-%d %H:%M:%S')) \
+                        < timedelta(hours=only_stale_hours):
+                    continue
+            except ValueError:
+                pass
+        try:
+            r = auto_log_report(i, actor, force=force) or {}
+        except Exception as e:
+            r = {'pending': str(e)}
+        if r.get('pending') or not r:
+            left.append({'doc_id': i, 'why': r.get('pending') or 'not logged'})
+        else:
+            logged.append({'doc_id': i, 'target': r.get('target') or ''})
+    return {'logged': logged, 'left': left}
 
 
 def _note_pending(doc, reason, actor):
@@ -12131,6 +12200,17 @@ def h_doc_bill_fields(actor, doc_id):
         return {'doc': _doc_dict(conn.execute('SELECT * FROM pump_docs WHERE id=?', (doc_id,)).fetchone())}
     finally:
         conn.close()
+
+
+@api('/reports/log_all', methods=('POST',))
+@jobber_button
+def h_reports_log_all(actor):
+    """Log every pending report in Jobber whose job is clear; the rest stay on the to-do with why."""
+    if actor == BOT:
+        return _office_only(actor, 'Logging reports in Jobber')
+    if not jobber_status()['connected']:
+        raise ValueError('Connect Jobber first')
+    return log_all_reports(actor)
 
 
 @api('/docs/<int:doc_id>/rebrand', methods=('POST',))
@@ -17847,6 +17927,12 @@ def _scheduled_hourly():
     """Every hour: the month's diver to-do / email, SCADA renewals coming due,
     parts lead times on approved jobs, and the weekday 8am email."""
     _scheduled_dive_email()
+    try:
+        # Reports not logged by themselves are tried again (a pump job set on the Accounts tab since) - every 6 hours.
+        if AUTO_LOG_REPORTS and jobber_status()['connected']:
+            log_all_reports('Pumps (automatic)', force=False, only_stale_hours=6)
+    except Exception as e:
+        print(f'  ⚠ Pumps: pending reports: {e}')
     try:
         _scheduled_pay_email()
     except Exception as e:
