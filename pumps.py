@@ -10458,6 +10458,15 @@ def send_vendor_pay_email(case_id, actor, body=None):
     sent = next((led[k] for k in _pay_keys(one[0]['vendor'], one[0]['bill_number'], one[0]['bill_doc_id']) if k in led), '')
     if sent:
         raise ValueError(f"This bill was already emailed to Christian {sent[:10]} - it isn't sent twice")
+    conn = _conn()
+    try:
+        wb = workbook_paid(conn, one[0]['vendor'], one[0]['bill_number'])
+    finally:
+        conn.close()
+    if wb:
+        raise ValueError("This bill is already " + (f"paid (Bill.com {wb['bill_com']})" if wb['bill_com'] else
+                                                     f"sent to Christian ({wb['to_christian']})") +
+                         " on the Vendor Invoices sheet - it isn't sent again")
     html = ('<div style="font-family:Arial,sans-serif;font-size:14px">'
             + '<br>'.join(_html.escape(line) for line in ((body or '').strip() or e['body']).split('\n')) + '</div>')
     atts = []
@@ -10691,6 +10700,13 @@ def bills_to_pay(conn):
             # Emailed to Christian already (Dec 2026: the same bills went twice) - never again; mark it paid.
             payable = False
             why = f"already emailed to Christian {sent_before[:10]} - mark it paid, it isn't sent again"
+        wb = workbook_paid(conn, c.get('vendor') or 'Wettech', number)
+        if wb:
+            # Paid (or sent to Christian) on the Vendor Invoices sheet already (Dec 2026) - never emailed again.
+            payable = False
+            why = (f"already paid - in Bill.com {wb['bill_com']}" if wb['bill_com'] else
+                   f"already sent to Christian {wb['to_christian']}") + \
+                  f" (Vendor Invoices{' ' + wb['tab'] if wb['tab'] else ''}) - mark it paid, it isn't sent again"
         received = (_iso_date(bill['email_date']) or _iso_date((bill['created_at'] or '')[:10])) if bill else ''
         email_on = add_business_days(date.fromisoformat(received), PAY_WAIT_DAYS).isoformat() if received else ''
         ready = payable and (not email_on or email_on <= _today().isoformat())
@@ -10977,6 +10993,31 @@ def _send_bills_to_pay(ids, actor, body=None):
     finally:
         conn.close()
     return {'sent': e['count'], 'total': e['total'], 'to': e['to'], 'case_ids': cases}
+
+
+_VENDOR_FAMILY = {'Wettech': r'wet|water\s*equip', 'Gulfshore': r'gulf\s*shore', 'Naples Electric': r'naples\s*elec',
+                  'SiteOne': r'site\s*one'}
+
+
+def workbook_paid(conn, vendor, number):
+    """The Vendor Invoices sheet's row for this vendor bill, when it says it went to Christian or into Bill.com
+    (Dec 2026: never email Christian a bill already paid). {'bill_com', 'to_christian', 'tab'} or None."""
+    num = re.sub(r'[^0-9a-z]', '', str(number or '').lower()).lstrip('0')
+    if not num:
+        return None
+    try:
+        rows = conn.execute("SELECT r.vendor, r.inv_no, r.bill_com, r.to_christian, t.label FROM vib_rows r "
+                            "LEFT JOIN vib_tabs t ON t.id=r.tab_id WHERE (COALESCE(r.bill_com, '')!='' OR "
+                            "COALESCE(r.to_christian, '')!='') AND r.inv_no LIKE ?", (f'%{num[-4:]}%',)).fetchall()
+    except sqlite3.Error:
+        return None                 # no Vendor Invoices sheet here
+    fam = _VENDOR_FAMILY.get(vendor or 'Wettech') or re.escape((vendor or '').lower()[:6])
+    for r in rows:
+        if re.sub(r'[^0-9a-z]', '', (r['inv_no'] or '').lower()).lstrip('0') == num and \
+                re.search(fam, r['vendor'] or '', re.I):
+            return {'bill_com': (r['bill_com'] or '').strip(), 'to_christian': (r['to_christian'] or '').strip(),
+                    'tab': r['label'] or ''}
+    return None
 
 
 def _pay_keys(vendor, number, doc_id):
