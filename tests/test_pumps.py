@@ -7276,6 +7276,48 @@ PO Box 123
             conn.commit()
             conn.close()
 
+    def test_bill_paid_on_vendor_invoices_sheet_is_not_sent(self):
+        """Dec 8 2026: never email Christian a bill that's already paid - the Vendor Invoices sheet's row for it (Wet
+        Tec #40881) has a Bill.com date: not ready to pay, says why, and the single pay email refuses it."""
+        self.extracts['b-wbpaid.pdf'] = extraction('bill', '40881', client='Sheetpaid Lakes HOA', subtotal=200)
+        b = self.upload('b-wbpaid.pdf')
+        self.c.patch(f"/pumps/api/cases/{b['case_id']}", json={'sei_invoice_number': '37881'})
+        conn = P._conn()
+        tab = conn.execute("INSERT INTO vib_tabs (label, position) VALUES ('DEC 2026 TEST', 999)").lastrowid
+        conn.execute("INSERT INTO vib_rows (tab_id, position, vendor, inv_no, bill_com) VALUES (?, 1, 'WET TEC', '40881', "
+                     "'12/05/2026')", (tab,))
+        conn.commit()
+        conn.close()
+        saved, env = P.graph_send, os.environ.get('CHRISTIAN_EMAIL')
+        sent = []
+        P.graph_send = lambda *a, **k: sent.append(a)
+        os.environ['CHRISTIAN_EMAIL'] = 'christian@example.com'
+        try:
+            row = next(x for g in self.c.get('/pumps/api/bills_to_pay').get_json()['vendors'] for x in g['bills']
+                       if x['case_id'] == b['case_id'])
+            self.assertFalse(row['ready'])
+            self.assertIn('already paid - in Bill.com 12/05/2026', row['why'])
+            r = self.c.post(f"/pumps/api/cases/{b['case_id']}/pay_email/send", json={})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn('already paid', r.get_json()['error'])
+            self.assertEqual(sent, [])
+            # Another vendor's #40881 is not this one.
+            conn = P._conn()
+            self.assertIsNone(P.workbook_paid(conn, 'Gulfshore', '40881'))
+            conn.close()
+        finally:
+            P.graph_send = saved
+            if env is None:
+                os.environ.pop('CHRISTIAN_EMAIL', None)
+            else:
+                os.environ['CHRISTIAN_EMAIL'] = env
+            conn = P._conn()
+            conn.execute('DELETE FROM vib_rows WHERE tab_id=?', (tab,))
+            conn.execute('DELETE FROM vib_tabs WHERE id=?', (tab,))
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (b['case_id'],))
+            conn.commit()
+            conn.close()
+
     def test_bill_emailed_to_christian_only_once(self):
         """Dec 1 2026: Christian got the same bills twice - both app workers sent the 8am email, and our own email read
         back from the PO@ mailbox put its bills on the list again. A bill emailed once is never emailed again (even
