@@ -2694,6 +2694,9 @@ class PumpsTest(unittest.TestCase):
             self.assertIn('already emailed to Christian', r.get_json()['error'])
             self.assertEqual(len(sent), 1)
             P._state_set('pay_emailed', {})
+            # Sending marked it paid. Undo that so the next try is an unpaid bill Microsoft refuses,
+            # not one already marked paid.
+            self.c.patch(f'/pumps/api/cases/{cid}', json={'vendor_paid_on': ''})
 
             def refuse(*a, **k):
                 raise RuntimeError('Microsoft 365 said HTTP 403: Access is denied.')
@@ -7273,6 +7276,47 @@ PO Box 123
         finally:
             conn = P._conn()
             conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.commit()
+            conn.close()
+
+    def test_per_job_pay_email_refuses_when_already_marked_paid(self):
+        """A bill marked paid by hand is already off the bulk and 8am emails (bills_to_pay skips
+        vendor_paid_on). The per-job Email Christian send must refuse the same way, and not call Microsoft."""
+        self.extracts['b-paidhand.pdf'] = extraction('bill', '41991', client='Handpaid Lakes HOA', subtotal=180)
+        b = self.upload('b-paidhand.pdf')
+        self.c.patch(f"/pumps/api/cases/{b['case_id']}", json={'sei_invoice_number': '37991',
+                                                              'vendor_paid_on': '2026-10-08'})
+        saved, env = P.graph_send, os.environ.get('CHRISTIAN_EMAIL')
+        sent = []
+        P.graph_send = lambda *a, **k: sent.append(a)
+        os.environ['CHRISTIAN_EMAIL'] = 'christian@example.com'
+        try:
+            on_list = [x['case_id'] for g in self.c.get('/pumps/api/bills_to_pay').get_json()['vendors']
+                       for x in g['bills']]
+            self.assertNotIn(b['case_id'], on_list, 'bills_to_pay already skips a paid bill')
+            mail = self.c.get(f"/pumps/api/cases/{b['case_id']}/pay_email").get_json()['email']
+            self.assertEqual(mail['paid_on'], '2026-10-08')
+            r = self.c.post(f"/pumps/api/cases/{b['case_id']}/pay_email/send", json={})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn('already marked paid on 2026-10-08', r.get_json()['error'])
+            self.assertEqual(sent, [])
+            self.assertEqual(self.case(b['case_id'])['vendor_paid_on'], '2026-10-08', 'a refused send leaves it paid')
+            self.assertFalse([k for k in P.pay_emailed() if k.endswith('#41991') or k == f"doc:{b['doc_id']}"],
+                             'a refused send is not recorded')
+            # Undo paid: the same bill can still be emailed.
+            self.c.patch(f"/pumps/api/cases/{b['case_id']}", json={'vendor_paid_on': ''})
+            r = self.c.post(f"/pumps/api/cases/{b['case_id']}/pay_email/send", json={'body': 'Please pay it.'})
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(self.case(b['case_id'])['vendor_paid_on'], P._today().isoformat())
+        finally:
+            P.graph_send = saved
+            if env is None:
+                os.environ.pop('CHRISTIAN_EMAIL', None)
+            else:
+                os.environ['CHRISTIAN_EMAIL'] = env
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (b['case_id'],))
             conn.commit()
             conn.close()
 

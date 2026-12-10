@@ -1186,12 +1186,13 @@ async function payEmail(id){
   if (!j.success) { toast(j.error, true); return; }
   const e = j.email;
   window._payMail = e;
+  const paid = (e.paid_on || '').slice(0, 10);
   openModal('Email Christian to pay the vendor', `
-    <div class="note">${e.to ? `<b>Send email</b> sends it from the PO mailbox${e.bill_doc_id ? ' with the vendor\'s invoice attached' : ''} - edit it first if you like. Or copy` : 'Copy'} it into Outlook yourself. Press <b>Mark paid</b> once it's paid.</div>
+    <div class="note">${paid ? `<b class="bad">Already marked paid on ${esc(paid)}</b> - this isn't sent again. ` : ''}${e.to ? `<b>Send email</b> sends it from the PO mailbox${e.bill_doc_id ? ' with the vendor\'s invoice attached' : ''} - edit it first if you like. Or copy` : 'Copy'} it into Outlook yourself.${paid ? '' : ' Press <b>Mark paid</b> once it\'s paid.'}</div>
     <div class="note">To <b>${esc(e.to || 'Christian (no email address saved)')}</b> ${e.to ? `<a href="#" onclick="event.preventDefault();navigator.clipboard.writeText(_payMail.to);toast('Address copied')">copy</a>` : ''} · Subject <b>${esc(e.subject)}</b> <a href="#" onclick="event.preventDefault();navigator.clipboard.writeText(_payMail.subject);toast('Subject copied')">copy</a></div>
     <textarea id="payMailBody" style="width:100%;min-height:220px;font:inherit">${esc(e.body)}</textarea>
     ${e.bill_doc_id ? `<div><a class="btn s" target="_blank" href="/pumps/api/docs/${e.bill_doc_id}/file">⬇ ${esc(e.bill_file || 'Vendor invoice')}</a></div>` : ''}`,
-    `<button class="btn" onclick="closeModal()">Close</button>${e.to ? `<a class="btn" href="mailto:${encodeURIComponent(e.to)}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}">Open in email</a>` : ''}<button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('payMailBody').value);toast('Email copied - paste it into Outlook')">Copy email</button>${e.to ? `<button class="btn p" onclick="sendPayEmail(${id}, this)">✉ Send email</button>` : ''}`);
+    `<button class="btn" onclick="closeModal()">Close</button>${e.to && !paid ? `<a class="btn" href="mailto:${encodeURIComponent(e.to)}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}">Open in email</a>` : ''}<button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('payMailBody').value);toast('Email copied - paste it into Outlook')">Copy email</button>${e.to ? (paid ? `<button class="btn p" disabled title="Already marked paid on ${esc(paid)} - not sent again">✉ Send email</button>` : `<button class="btn p" onclick="sendPayEmail(${id}, this)">✉ Send email</button>`) : ''}`);
 }
 async function sendPayEmail(id, btn){
   if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
