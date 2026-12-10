@@ -1,0 +1,2 @@
+Goulds impeller wear shows up as low pressure. Sample manual page one.
+Check valve stuck shut will also show zero pressure. Sample manual page two.

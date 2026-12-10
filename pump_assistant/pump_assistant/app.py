@@ -1,0 +1,299 @@
+"""HTTP and WebSocket entrypoint. The phone talks only to this process."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import secrets
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
+from pump_assistant.config import Settings
+from pump_assistant.db import Database
+from pump_assistant.latency import LatencyLog
+from pump_assistant.library_index import Library
+from pump_assistant.notes import NoteLedger
+from pump_assistant.pumps_api import PumpsClient, PumpsError, UpstreamAuthError
+from pump_assistant.realtime import REALTIME_IMAGE_FINDING, XAIConnection
+from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
+from pump_assistant.session import VoiceSession
+from pump_assistant.vision import build_vision
+
+log = logging.getLogger("pump_assistant")
+
+
+def _secret(settings: Settings) -> str:
+    if settings.session_secret:
+        return settings.session_secret
+    path = settings.data_dir / "session_secret"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        return path.read_text(encoding="utf-8").strip()
+    value = secrets.token_hex(32)
+    path.write_text(value)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return value
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    pumps_transport=None,
+    vision_transport=None,
+    realtime_factory=None,
+) -> FastAPI:
+    settings = settings or Settings.from_env()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await asyncio.to_thread(app.state.library.rebuild)
+        yield
+        await app.state.pumps.aclose()
+        closer = getattr(app.state.vision, "aclose", None)
+        if closer:
+            await closer()
+
+    app = FastAPI(title="Pump Assistant", docs_url=None, redoc_url=None, lifespan=lifespan)
+    db = Database(settings.data_dir / "pump_assistant.sqlite")
+    auth = DeviceAuth(db)
+    auth.seed(settings.device_tokens)
+    pumps = PumpsClient(settings.pumps_base_url, settings.pumps_api_key, transport=pumps_transport)
+    vision = build_vision(settings, transport=vision_transport)
+    app.state.settings = settings
+    app.state.db = db
+    app.state.auth = auth
+    app.state.secret = _secret(settings)
+    app.state.pumps = pumps
+    app.state.vision = vision
+    app.state.scada = build_scada(settings.scada_provider, pumps)
+    app.state.library = Library(settings.pump_library_dir, settings.data_dir / "library.sqlite")
+    app.state.ledger = NoteLedger(db, pumps, settings.data_dir / "photo_stubs")
+    app.state.latency = LatencyLog(db)
+    app.state.probe = dict(REALTIME_IMAGE_FINDING)
+    app.state.realtime_factory = realtime_factory or (lambda _resume=None: XAIConnection(settings))
+
+    static = settings.static_dir
+    if static.is_dir():
+        app.mount("/static", StaticFiles(directory=static), name="static")
+
+    def device_from(request: Request):
+        header = request.headers.get("authorization") or ""
+        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        found = auth.verify(token) if token else None
+        if found:
+            return found
+        device_id = read_device_cookie(app.state.secret, request.cookies.get("pa_device"))
+        if device_id is None:
+            return None
+        return auth.by_id(device_id)
+
+    @app.get("/health")
+    def health():
+        return {
+            "ok": True,
+            "voice_configured": bool(settings.xai_api_key),
+            "pumps_configured": bool(settings.pumps_api_key),
+            "vision_provider": vision.provider,
+            "vision_model": vision.model,
+            "scada_provider": app.state.scada.name,
+            "scada_read_only": True,
+            "library": app.state.library.status,
+            "realtime_image_input": app.state.probe,
+        }
+
+    @app.get("/")
+    def index():
+        return FileResponse(static / "index.html")
+
+    @app.get("/dashboard")
+    def dashboard():
+        return FileResponse(static / "dashboard.html")
+
+    @app.post("/api/login")
+    async def login(request: Request):
+        body = await request.json()
+        found = auth.verify(str(body.get("token") or ""))
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        response = JSONResponse({"ok": True, "name": found["name"]})
+        response.set_cookie(
+            "pa_device",
+            sign_device(app.state.secret, found["id"]),
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            max_age=60 * 60 * 24 * 180,
+            path="/",
+        )
+        return response
+
+    @app.get("/api/me")
+    def me(request: Request):
+        found = device_from(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        return {"name": found["name"]}
+
+    @app.get("/api/config")
+    def config():
+        return {
+            "watch_interval_s": settings.watch_interval_s,
+            "audio_rate_browser": 24000,
+            "audio_rate_glasses": 16000,
+            "vision_provider": vision.provider,
+            "vision_model": vision.model,
+            "scada_provider": app.state.scada.name,
+        }
+
+    @app.get("/api/latency")
+    def latency(request: Request):
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        return {"turns": app.state.latency.recent(), "stats": app.state.latency.stats()}
+
+    @app.get("/api/properties")
+    async def properties(request: Request, q: str = ""):
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        jobs = []
+        error = ""
+        try:
+            payload = await pumps.search_jobs(q)
+            jobs = (payload or {}).get("jobs") or []
+        except UpstreamAuthError:
+            error = "Pumps rejected the key"
+        except PumpsError as exc:
+            error = str(exc)[:200]
+        sites = app.state.library.site_equipment(q).get("results", []) if q.strip() else []
+        return {"jobs": jobs[:20], "sites": sites[:8], "error": error}
+
+    @app.post("/api/locate")
+    async def locate(request: Request):
+        """GPS / Jobber-visit matching is a later hook. Stage 1 always asks the tech to pick."""
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        return {
+            "matched": False,
+            "hook": "gps_jobber_visit",
+            "message": "Pick the property. GPS matching is not on yet.",
+        }
+
+    @app.get("/api/scada-setup")
+    def scada_setup(request: Request):
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        return {"provider": app.state.scada.name, "netbiter": NETBITER_CREDENTIALS_NOTE, "read_only": True}
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket):
+        await ws.accept()
+        try:
+            raw = await ws.receive_json()
+        except Exception:
+            await ws.close(code=4400)
+            return
+        token = str(raw.get("token") or "")
+        # A token that was sent and is wrong is a rejection. The cookie is only
+        # a fallback when the phone did not send a token.
+        if token:
+            found = auth.verify(token)
+        else:
+            device_id = read_device_cookie(app.state.secret, ws.cookies.get("pa_device"))
+            found = auth.by_id(device_id) if device_id is not None else None
+        if not found:
+            await ws.send_json({"type": "error", "error": "Unknown device", "code": "auth"})
+            return
+        session = VoiceSession(
+            settings=settings,
+            xai=app.state.realtime_factory(raw.get("conversation_id")),
+            pumps=pumps,
+            library=app.state.library,
+            vision=vision,
+            scada=app.state.scada,
+            ledger=app.state.ledger,
+            latency=app.state.latency,
+            audio_rate=int(raw.get("audio_rate") or 24000),
+            mic_profile=str(raw.get("mic_profile") or "browser"),
+            resume_id=str(raw.get("conversation_id") or "") or None,
+        )
+        reader = None
+        try:
+            try:
+                await session.start()
+            except Exception:
+                log.exception("voice connect failed")
+                await ws.send_json({"type": "error", "error": "Voice did not connect.", "code": "voice"})
+                return
+            await session.replay_keys(raw.get("replay_commits") or [])
+            reader = asyncio.create_task(_xai_reader(session))
+            while True:
+                incoming = await _next_client(ws, session)
+                if incoming is None:
+                    continue
+                if incoming["type"] == "websocket.disconnect":
+                    break
+                if incoming.get("text"):
+                    await session.on_client_message(json.loads(incoming["text"]))
+                elif incoming.get("bytes"):
+                    await session.on_client_message({
+                        "type": "audio",
+                        "pcm_b64": base64.b64encode(incoming["bytes"]).decode("ascii"),
+                        "rate": int(raw.get("audio_rate") or 24000),
+                    })
+        except Exception:
+            log.exception("websocket ended")
+        finally:
+            await session.close()
+            if reader is not None:
+                reader.cancel()
+
+    return app
+
+
+async def _next_client(ws: WebSocket, session: VoiceSession):
+    """Send queued server messages, then wait for the phone or another one.
+
+    One task does both so a TestClient (and a slow phone) cannot deadlock a
+    background writer against receive().
+    """
+    while True:
+        while not session.out.empty():
+            await ws.send_json(session.out.get_nowait())
+        inbound = asyncio.create_task(ws.receive())
+        outbound = asyncio.create_task(session.out.get())
+        done, _pending = await asyncio.wait({inbound, outbound}, return_when=asyncio.FIRST_COMPLETED)
+        if inbound not in done:
+            await ws.send_json(outbound.result())
+            inbound.cancel()
+            continue
+        if outbound in done:
+            session.out.put_nowait(outbound.result())
+        else:
+            outbound.cancel()
+        return inbound.result()
+
+
+async def _xai_reader(session: VoiceSession) -> None:
+    try:
+        while not session.closed:
+            event = await session.xai.recv()
+            await session.on_xai_event(event)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        await session.on_xai_down()
+
+
+def app():
+    """ASGI app. Uvicorn is started with --factory so import does not touch /data."""
+    return create_app()
