@@ -2,7 +2,7 @@
 
 Hands-free voice helper for Stahlman-England Irrigation field techs. A tech opens this page on an iPhone, taps **Talk**, and walks through a simple pump problem with the Pump Manager assistant. Simon can test the same page from a laptop with a webcam and microphone.
 
-This is its own service. It does not change the Office App or the Pumps app.
+This is its own service. Voice still runs here. Photo mode saves stills through the Pumps agent API so they show on the job card.
 
 Crane-truck pump pulls and anything inside a WetTech panel beyond reading a fault and resetting it once go to WetTech. The assistant says so.
 
@@ -94,6 +94,21 @@ Tests (mocked xAI and Pumps, no network):
 pytest
 ```
 
+## Photo mode
+
+A separate full-screen camera on the same page, opened from the **Photos** tab. Talk mode works as before. Photo mode does not call a vision model or any other paid API.
+
+On an allow-listed iPhone, in Safari, with the page open:
+
+1. Tap **Photos** and allow the camera and location. The camera fills the screen with the controls laid over it. Nothing is recorded as video.
+2. The phone's location is matched to a pump. Jobber property coordinates are used when that API returns them; otherwise addresses are geocoded once with the US Census geocoder (no key) and cached on the Pumps service. The best match and nearer pumps are shown with distance. Tap **Confirm this pump** (or another nearby pump) before any photo is tied to a job. That on-site tap saves one GPS pin on that pump so the next visit is more precise. The app does not store a trail of locations.
+   Or type in **Search clients and properties**. It autocompletes as you type and allows partial names and typos ("rosa" or "cors" finds Corsa), and shows each client or property with its pumps. Picking one sets the job the same way, but **never saves a GPS pin**: only an on-site confirm from the location match does. The list comes from `GET /api/directory`, a read-only route that returns the open jobs and the Pumps site list; the phone does the matching. If nothing matches, it falls back to the Pumps job search (PO and invoice numbers, notes).
+3. While the page is visible, a still is taken every `PHOTO_INTERVAL_S` seconds (default 5). If the picture has not changed, it is not uploaded. **Take photo** always uploads. **Camera roll** sends an existing photo. Each still is compressed and stored on the Pumps job with the time, the device name, an optional caption, and the lat/lng.
+4. Type a question, or tap **Speak** (Web Speech on the phone, or the keyboard microphone). **Ask Pump Manager** sends the question plus the latest distinct stills and any tapped photos. **Visit done** does the same for the end of the visit. The screen says **Pump Manager is looking...** until an answer arrives. The answer is read aloud with the phone's own speech (the mute switch turns that off) and numbered steps are a checklist. **Done**, or a reading typed into the box, sends the next turn with a fresh still.
+5. Hidden, relevant, and invoice flags are set later from the Pumps job card or the agent API. There is no delete.
+
+Permanent files live on the Pumps service (the Office App, or the standalone Pumps service if that is what `PUMPS_BASE_URL` points at), under `DATA_DIR/pump_photos/` on the existing `/data` volume. This service only forwards them. Set `PUMP_MANAGER_REVIEW_WEBHOOK_URL` on that Pumps service if Pump Manager should get a POST when a tech asks or finishes; leave it unset and the request still waits on `GET /pumps/api/agent/reviews`.
+
 ## Railway
 
 Create a **new service** in the project **po request app**. Do not change the Office App or Pumps start command.
@@ -125,6 +140,9 @@ Variables:
 | `XAI_REALTIME_MODEL` | `grok-voice-latest` |
 | `XAI_VOICE` | `eve` (optional) |
 | `WATCH_INTERVAL_S` | `3` (optional) |
+| `PHOTO_INTERVAL_S` | `5` (optional). How often photo mode grabs a still while the page is on screen |
+| `PHOTO_REVIEW_RECENT` | `8` (optional). Distinct interval stills sent with Ask / Visit done, plus every tapped photo |
+| `PHOTO_DUP_THRESHOLD` | `18` (optional). On-phone difference below this skips an automatic still. A tap always uploads |
 | `SESSION_SECRET` | optional long random string for the login cookie |
 
 `PORT` is set by Railway. Do not put secrets in the repo.
@@ -154,7 +172,7 @@ The Railway address is HTTPS. Safari on the iPhone needs that for the microphone
 2. Paste the token (or the one minted for that phone).
 3. Tap **Talk** and allow the microphone and camera. The rear camera is preferred.
 4. Same checks as the laptop: a property, a spoken question, one look, watch mode, and a note with Confirm.
-5. You can Add to Home Screen if that is easier in the field. It is still this web page.
+5. You can Add to Home Screen if that is easier in the field. It opens full screen as **Pump Assistant** with its own icon, follows the phone's light or dark mode, and is still this web page.
 
 ## Why a few pieces differ from the first sketch
 

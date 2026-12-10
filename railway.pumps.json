@@ -4,6 +4,7 @@
     "builder": "RAILPACK",
     "watchPatterns": [
       "/pumps.py",
+      "/pump_photos.py",
       "/pumps_page.py",
       "/pump_reports.py",
       "/pumps_server.py",

@@ -279,3 +279,30 @@ def test_client_has_source_interfaces_and_loss_copy():
     assert "Connection lost. Reconnecting." in text
     assert "replay_commits" in text
     assert "getUserMedia" in text
+    assert "speechSynthesis" in text
+    assert "geolocation" in text
+    assert "photo_dup_threshold" in text
+    assert "source === \"interval\"" in text
+    html = (root.parent / "index.html").read_text()
+    assert "Pump Manager is looking" in html
+    assert "photo-preview" in html
+
+
+def test_typed_search_pick_never_saves_a_pin():
+    root = Path(__file__).resolve().parents[1] / "static"
+    text = (root / "app.js").read_text()
+    # The pin is posted in one place, and only for a pick made from the phone's own GPS match.
+    assert text.count("/api/sites/confirm") == 1
+    assert "if (pin && lastFix)" in text
+    assert "confirmJob(job, { pin: true })" in text
+    assert "confirmJob(alt, { pin: true })" in text
+    search = text[text.index("// ---------- Typed client search"):]
+    assert "pin: true" not in search
+    assert "{ pin: false }" in search
+    assert "/api/directory" in search
+    # Still no way to delete a photo from the phone.
+    assert "DELETE" not in text and "delete_photo" not in text
+    html = (root / "index.html").read_text()
+    assert 'rel="manifest"' in html and "apple-touch-icon" in html
+    assert 'apple-mobile-web-app-title" content="Pump Assistant"' in html
+    assert "viewport-fit=cover" in html

@@ -329,6 +329,65 @@ details.fold[open] > summary h4::before { content: '▾ '; }
 .svc.off { background: #f3f4f6; color: #6b7280; border: 1px dashed #cbd5e1; cursor: pointer; }
 .svc.off:hover { background: #e5e7eb; color: #111827; border-style: solid; }
 .svc.none { background: #f3f4f6; color: #c0c4cc; border: 1px solid #e5e7eb; }
+/* Field photos on a job: thumbnail grid and a lightbox (Dec 2026). Nothing here deletes a photo. */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;}
+.ptile{position:relative;display:block;aspect-ratio:1;border-radius:var(--radius);overflow:hidden;background:#0F172A;border:1px solid var(--border);
+       cursor:zoom-in;padding:0;transition:box-shadow .15s,transform .15s;}
+.ptile:hover{box-shadow:var(--shadow-lg);transform:translateY(-1px);}
+.ptile:focus-visible{outline:none;box-shadow:0 0 0 3px var(--brand-ring);border-color:var(--brand);}
+.ptile img{width:100%;height:100%;object-fit:cover;display:block;}
+.ptile .pt-meta{position:absolute;left:0;right:0;bottom:0;padding:16px 6px 5px;background:linear-gradient(transparent,rgba(15,23,42,.78));
+       color:#fff;font-size:11px;font-weight:500;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ptile .pt-flags{position:absolute;top:5px;left:5px;display:flex;gap:3px;flex-wrap:wrap;}
+.ptile.hid img{opacity:.45;}
+.flag{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--slate-bg);color:var(--navy);line-height:17px;}
+.flag.on{background:var(--green-bg);color:var(--green);}
+.flag.inv{background:var(--blue-bg);color:var(--blue);}
+.flag.hid{background:var(--amber-bg);color:var(--amber);}
+.ptile .flag{box-shadow:0 1px 2px rgba(0,0,0,.25);}
+.phead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px;margin-bottom:10px;}
+.phead h4{margin-bottom:0!important;white-space:nowrap;}
+.pempty{display:flex;align-items:center;gap:10px;padding:14px;border:1px dashed var(--border-2);border-radius:var(--radius);color:var(--muted);font-size:13px;background:#F8FAFC;}
+.pempty svg{flex:none;color:var(--faint);}
+/* lightbox */
+.lb{position:fixed;inset:0;z-index:80;background:rgba(2,6,23,.92);display:flex;flex-direction:column;animation:fade .15s ease;color:#fff;}
+.lb-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;}
+.lb-top .lb-count{font-size:13px;color:#CBD5E1;font-weight:600;}
+.lb-x,.lb-nav{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;
+       display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s;}
+.lb-x:hover,.lb-nav:hover{background:rgba(255,255,255,.18);}
+.lb-x:focus-visible,.lb-nav:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(96,165,250,.6);}
+.lb-nav:disabled{opacity:.3;cursor:default;}
+.lb-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:12px;padding:0 12px;}
+.lb-stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;box-shadow:0 20px 60px rgba(0,0,0,.5);background:#0F172A;}
+.lb-imgwrap{flex:1;min-width:0;height:100%;display:flex;align-items:center;justify-content:center;}
+.lb-info{background:#fff;color:var(--text);padding:14px 20px 18px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:flex-start;justify-content:space-between;}
+.lb-info .lb-cap{font-size:14px;font-weight:600;max-width:640px;overflow-wrap:anywhere;}
+.lb-info .lb-sub{font-size:12.5px;color:var(--muted);margin-top:3px;}
+.lb-info .lb-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+.btn.tog.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-d);}
+@media (max-width:640px){.lb-nav{display:none;} .lb-stage{padding:0;} .pgrid{grid-template-columns:repeat(3,1fr);}}
+/* Pump Manager thread on a job */
+.pthread{display:flex;flex-direction:column;gap:8px;}
+.pmsg{max-width:min(640px,92%);display:flex;flex-direction:column;gap:3px;}
+.pmsg .pm-who{font-size:12px;color:var(--muted);font-weight:600;padding:0 4px;}
+.pmsg .pm-who b{color:var(--navy);}
+.pmsg .pm-body{padding:9px 13px;border-radius:12px;font-size:13.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;}
+.pmsg.tech{align-self:flex-end;align-items:flex-end;}
+.pmsg.tech .pm-body{background:var(--brand);color:#fff;border-bottom-right-radius:4px;}
+.pmsg.manager{align-self:flex-start;}
+.pmsg.manager .pm-body{background:var(--violet-bg);color:var(--text);border-bottom-left-radius:4px;}
+.pmsg.pending .pm-body{opacity:.7;}
+.psteps{margin-top:4px;border:1px solid var(--border);border-radius:var(--radius);background:#fff;overflow:hidden;}
+.psteps .ps-head{display:flex;justify-content:space-between;padding:7px 12px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);background:#F8FAFC;border-bottom:1px solid var(--border);}
+.psteps .ps{display:flex;gap:9px;align-items:flex-start;padding:7px 12px;font-size:13px;border-top:1px solid var(--border);}
+.psteps .ps:first-of-type{border-top:none;}
+.psteps .ps .tk{width:18px;height:18px;flex:none;border-radius:50%;border:1.5px solid var(--border-2);display:inline-flex;align-items:center;justify-content:center;margin-top:1px;}
+.psteps .ps.done .tk{background:var(--green);border-color:var(--green);color:#fff;}
+.psteps .ps.done .st{color:var(--muted);text-decoration:line-through;}
+.pwait{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--amber);background:var(--amber-bg);border-radius:999px;padding:4px 10px;margin-bottom:8px;}
+.pwait::before{content:'';width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite;}
+@keyframes spin{to{transform:rotate(360deg);}}
 </style>
 <script>
 (function(){
@@ -1043,6 +1102,103 @@ async function pmMatch(docId, action){
   toast(action === 'accept' ? 'Linked.' : action === 'reject' ? 'Rejected.' : 'Sent to Pump Manager again.');
   if (curCase) openCase(curCase.id);
 }
+// ── Field photos: thumbnail grid, lightbox, and the Pump Manager thread (Dec 2026). No delete anywhere. ──
+const PH_IC = {
+  check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  camera: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h2l1.6-2.2h5.8L16.5 6h2A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="12.8" r="3.6"/></svg>',
+  x: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
+  prev: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>',
+  next: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>',
+};
+let lbList = [], lbAt = 0;
+function photoWhen(p){ return (p.created_at || '').slice(5, 16).replace('T', ' '); }
+function photoFlags(p){
+  return (p.relevant ? '<span class="flag on">relevant</span>' : '') + (p.for_invoice ? '<span class="flag inv">for invoice</span>' : '')
+    + (p.hidden ? '<span class="flag hid">hidden</span>' : '');
+}
+function photosHtml(c){
+  const all = c.photos || [];
+  const shown = all.filter(p => !p.hidden);
+  const hidden = all.filter(p => p.hidden);
+  lbList = shown.concat(hidden);
+  const tile = p => `<button type="button" class="ptile${p.hidden ? ' hid' : ''}" onclick="openPhoto(${p.id})" title="${esc(p.caption || p.created_at)}">
+      <img src="${esc(p.thumb_url)}" alt="${esc(p.caption || 'Field photo')}" loading="lazy">
+      <span class="pt-flags">${photoFlags(p)}</span>
+      <span class="pt-meta">${esc(photoWhen(p))}${p.caption ? ' · ' + esc(p.caption) : ''}</span></button>`;
+  const grid = list => `<div class="pgrid">${list.map(tile).join('')}</div>`;
+  const body = shown.length ? grid(shown)
+    : `<div class="pempty">${PH_IC.camera}<span>${all.length ? 'Every photo on this job is hidden. They are still kept below.' : 'No photos yet. Stills from the tech\'s phone show up here.'}</span></div>`;
+  const hiddenBlock = hidden.length ? `<details class="fold" style="margin-top:10px"><summary><h4>Hidden photos</h4> <span class="note">${hidden.length} collapsed, still kept</span></summary><div style="margin-top:8px">${grid(hidden)}</div></details>` : '';
+  return `<div class="sec"><div class="phead"><h4>Field photos${all.length ? ` <span class="note" style="font-weight:500">${all.length}</span>` : ''}</h4>
+    <span class="note">Click a photo to open it. Hidden ones stay on the job. Nothing here deletes a photo.</span></div>${body}${hiddenBlock}</div>`;
+}
+function flagBtn(p, key, label){
+  const on = key === 'for_invoice' ? p.for_invoice : p[key];
+  return `<button class="btn s tog${on ? ' on' : ''}" aria-pressed="${on ? 'true' : 'false'}" onclick="photoFlag(${p.id}, '${key}', ${on ? 'false' : 'true'})">${on ? PH_IC.check : ''}${label}</button>`;
+}
+function openPhoto(id){
+  const i = lbList.findIndex(p => p.id === id);
+  if (i < 0) return;
+  lbAt = i;
+  let lb = document.getElementById('lightbox');
+  if (!lb) {
+    lb = document.createElement('div');
+    lb.id = 'lightbox';
+    lb.className = 'lb';
+    lb.setAttribute('role', 'dialog');
+    lb.setAttribute('aria-modal', 'true');
+    lb.addEventListener('click', e => { if (e.target === lb || e.target.classList.contains('lb-imgwrap')) closePhoto(); });
+    document.body.appendChild(lb);
+  }
+  renderPhoto();
+}
+function renderPhoto(){
+  const lb = document.getElementById('lightbox');
+  const p = lbList[lbAt];
+  if (!lb || !p) return;
+  const sub = [photoWhen(p), p.device_name, p.source === 'interval' ? 'auto still' : p.source === 'upload' ? 'from camera roll' : p.source ? 'tapped' : '']
+    .filter(Boolean).map(esc).join(' · ');
+  lb.innerHTML = `<div class="lb-top"><span class="lb-count">Photo ${lbAt + 1} of ${lbList.length}</span>
+      <button class="lb-x" onclick="closePhoto()" aria-label="Close">${PH_IC.x}</button></div>
+    <div class="lb-stage"><button class="lb-nav" onclick="stepPhoto(-1)" aria-label="Previous photo" ${lbAt ? '' : 'disabled'}>${PH_IC.prev}</button>
+      <div class="lb-imgwrap"><img src="${esc(p.url)}" alt="${esc(p.caption || 'Field photo')}"></div>
+      <button class="lb-nav" onclick="stepPhoto(1)" aria-label="Next photo" ${lbAt < lbList.length - 1 ? '' : 'disabled'}>${PH_IC.next}</button></div>
+    <div class="lb-info"><div><div class="lb-cap">${p.caption ? esc(p.caption) : '<span class="note">No caption</span>'} ${photoFlags(p)}</div>
+      <div class="lb-sub">${sub}${p.note ? ' · ' + esc(p.note) : ''} · <a href="${esc(p.url)}" target="_blank" rel="noopener">Open full size</a></div></div>
+      <div class="lb-acts">${flagBtn(p, 'relevant', 'Relevant')}${flagBtn(p, 'for_invoice', 'For invoice')}${flagBtn(p, 'hidden', p.hidden ? 'Hidden' : 'Hide')}</div></div>`;
+  const x = lb.querySelector('.lb-x');
+  if (x) x.focus();
+}
+function stepPhoto(d){ const n = lbAt + d; if (n < 0 || n >= lbList.length) return; lbAt = n; renderPhoto(); }
+function closePhoto(){ const lb = document.getElementById('lightbox'); if (lb) lb.remove(); }
+document.addEventListener('keydown', e => {
+  if (!document.getElementById('lightbox')) return;
+  if (e.key === 'Escape') { e.stopImmediatePropagation(); closePhoto(); }
+  else if (e.key === 'ArrowLeft') stepPhoto(-1);
+  else if (e.key === 'ArrowRight') stepPhoto(1);
+}, true);
+async function photoFlag(id, key, value){
+  const body = {}; body[key] = value;
+  const j = await api('/photos/' + id + '/flags', {method:'POST', body});
+  if (!j.success) { toast(j.error || 'Could not update the photo', true); return; }
+  const open = document.getElementById('lightbox') ? id : null;
+  if (curCase) await openCase(curCase.id);
+  if (open) openPhoto(open);
+}
+function threadHtml(c){
+  const t = c.thread || {}, msgs = t.messages || [];
+  if (!msgs.length) return '';
+  const blocks = msgs.map(m => {
+    const steps = m.steps || [];
+    const done = steps.filter(s => s.done).length;
+    const list = steps.length ? `<div class="psteps"><div class="ps-head"><span>Steps</span><span>${done} of ${steps.length} done</span></div>
+      ${steps.map(s => `<div class="ps${s.done ? ' done' : ''}"><span class="tk">${s.done ? PH_IC.check : ''}</span><span class="st"><b>${esc(s.n)}.</b> ${esc(s.text)}</span></div>`).join('')}</div>` : '';
+    const role = m.role === 'manager' ? 'manager' : 'tech';
+    return `<div class="pmsg ${role}${m.pending ? ' pending' : ''}"><span class="pm-who"><b>${m.role === 'manager' ? 'Pump Manager' : esc(m.device_name || 'Tech')}</b> · ${esc((m.created_at || '').slice(5, 16))}${m.pending ? ' · waiting' : ''}</span>
+      <div class="pm-body">${esc(m.text)}</div>${list}</div>`;
+  }).join('');
+  return `<div class="sec"><h4>Pump Manager thread</h4>${t.waiting ? '<div class="pwait">Pump Manager is looking…</div>' : ''}<div class="pthread">${blocks}</div></div>`;
+}
 function renderCase(){
   const c = curCase, v = c.vendor || 'Wettech';
   const J = c.jobber || {};
@@ -1087,6 +1243,8 @@ function renderCase(){
       ${c.status === 'open' ? `<button class="btn p" onclick="caseDone(${c.id})">✓ Mark done</button><button class="btn danger" onclick="caseRemove(${c.id})">✕ Remove</button><button class="btn" title="Our own work or irrigation - take it off Pumps and don't track its Jobber records again" onclick="caseUntrack(${c.id})">Not a Wettech job - don't track</button>` : c.status === 'cancelled' ? `<button class="btn p" onclick="caseRestore(${c.id})">↺ Restore</button>` : `<button class="btn" onclick="caseReopen(${c.id})">↺ Reopen</button>`}
     </div></div>
     <div class="sec"><h4>Documents</h4><div class="docs">${docs}</div></div>
+    ${photosHtml(c)}
+    ${threadHtml(c)}
     ${statusSec(c)}
     <details class="sec fold"><summary><h4>History</h4> <span class="note">everything that has happened, oldest first</span></summary>${journeyHtml(c, 'history')}</details>
   </div>`;

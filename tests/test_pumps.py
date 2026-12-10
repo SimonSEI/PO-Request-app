@@ -9299,5 +9299,163 @@ W/O No. 41105'''
         row = next(x for x in r.get_json()['todos'] if x['title'] == 'Send Allura the pump quote by Friday')
         self.assertEqual((row['detail'], row['due_on'], row['kind']), ('They asked on the phone.', '2026-10-16', 'manual'))
 
+
+class PhotoApiTest(unittest.TestCase):
+    """Agent API for field stills, flags, the tech thread, and pump locations."""
+
+    def setUp(self):
+        self.c = A.app.test_client()
+        A.app.config['WTF_CSRF_ENABLED'] = False
+        with self.c.session_transaction() as s:
+            s['username'], s['role'], s['full_name'] = 'office1', 'office', 'Office Tester'
+        self._key = P.PUMP_MANAGER_WEBHOOK_KEY
+        P.PUMP_MANAGER_WEBHOOK_KEY = 'pm-photo-key'
+        self.H = {'Authorization': 'Bearer pm-photo-key'}
+        self._geo = os.environ.get('PUMP_GEOCODE')
+        os.environ['PUMP_GEOCODE'] = '0'
+        self._hook = os.environ.pop('PUMP_MANAGER_REVIEW_WEBHOOK_URL', None)
+
+    def tearDown(self):
+        P.PUMP_MANAGER_WEBHOOK_KEY = self._key
+        if self._geo is None:
+            os.environ.pop('PUMP_GEOCODE', None)
+        else:
+            os.environ['PUMP_GEOCODE'] = self._geo
+        if self._hook is None:
+            os.environ.pop('PUMP_MANAGER_REVIEW_WEBHOOK_URL', None)
+        else:
+            os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_URL'] = self._hook
+
+    def _jpeg(self, color=(20, 40, 180), size=(2400, 1800)):
+        import base64
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', size, color).save(buf, format='JPEG', quality=85)
+        return base64.b64encode(buf.getvalue()).decode('ascii')
+
+    def _case(self, title='Field pump'):
+        conn = P._conn()
+        try:
+            cid = P.create_case(conn, {'title': title, 'client_name': 'Photo Oaks', 'site': '9 Palm St, Naples',
+                                       'vendor': 'Wettech'}, 'test')
+            conn.commit()
+            return cid
+        finally:
+            conn.close()
+
+    def test_agent_photos_flags_thread_and_location(self):
+        import base64
+        import pumps_page
+        page = pumps_page.PUMPS_PAGE
+        self.assertIn('Field photos', page)
+        self.assertIn('for invoice', page.lower())
+        self.assertNotIn('deletePhoto', page)
+        self.assertNotIn('Delete photo', page)
+        self.assertEqual(self.c.get('/pumps/api/agent/photos/unreviewed').status_code, 401)
+        cid = self._case()
+        act = lambda body: self.c.post('/pumps/api/agent/actions', json=body, headers=self.H)
+        bad = act({'type': 'upload_photo', 'case_id': cid, 'content_base64': base64.b64encode(b'\x00\x00\x00\x18ftypisom' + b'\x00' * 40).decode(),
+                   'source': 'tap'})
+        self.assertEqual(bad.status_code, 400)
+        big = act({'type': 'upload_photo', 'case_id': cid, 'content_base64': self._jpeg(), 'source': 'interval',
+                   'device_name': 'Tech iPhone', 'caption': 'VFD', 'lat': 26.31, 'lng': -81.72})
+        self.assertTrue(big.get_json()['success'], big.get_json())
+        photo = big.get_json()['photo']
+        self.assertLessEqual(max(photo['width'], photo['height']), 1920)
+        self.assertGreaterEqual(min(photo['width'], photo['height']), 1000)
+        self.assertEqual((photo['lat'], photo['lng'], photo['device_name'], photo['caption']), (26.31, -81.72, 'Tech iPhone', 'VFD'))
+        dup = act({'type': 'upload_photo', 'case_id': cid, 'content_base64': self._jpeg(), 'source': 'interval'})
+        self.assertTrue(dup.get_json()['skipped'])
+        tap = act({'type': 'upload_photo', 'case_id': cid, 'content_base64': self._jpeg((200, 10, 10)), 'source': 'tap',
+                   'caption': 'nameplate'})
+        self.assertFalse(tap.get_json()['skipped'])
+        listed = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos', headers=self.H).get_json()
+        self.assertEqual(len(listed['photos']), 2)
+        self.assertTrue(listed['photos'][0]['url'].startswith('/pumps/api/agent/photos/'))
+        img = self.c.get(photo['url'], headers=self.H)
+        self.assertEqual(img.status_code, 200)
+        self.assertTrue(img.data.startswith(b'\xff\xd8'))
+        packed = self.c.get(photo['url'] + '?format=json', headers=self.H).get_json()
+        self.assertTrue(packed['content_base64'])
+        flags = act({'type': 'set_photo_flags', 'photo_id': photo['id'], 'relevant': True, 'for_invoice': True, 'note': 'keep'})
+        self.assertTrue(flags.get_json()['photo']['reviewed'])
+        self.assertTrue(flags.get_json()['photo']['for_invoice'])
+        invoice = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos?for_invoice=1', headers=self.H).get_json()['photos']
+        self.assertEqual([p['id'] for p in invoice], [photo['id']])
+        hidden = act({'type': 'set_photo_flags', 'photo_id': tap.get_json()['photo_id'], 'hidden': True, 'reviewed': True})
+        self.assertTrue(hidden.get_json()['photo']['hidden'])
+        still = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos', headers=self.H).get_json()['photos']
+        self.assertEqual(len(still), 2)
+        self.assertEqual(self.c.delete(f'/pumps/api/agent/photos/{photo["id"]}', headers=self.H).status_code, 405)
+        self.assertEqual(act({'type': 'delete_photo', 'photo_id': photo['id']}).status_code, 400)
+        office = self.c.get(f'/pumps/api/cases/{cid}').get_json()['case']
+        self.assertEqual(len(office['photos']), 2)
+        self.assertIn('messages', office['thread'])
+        ask = act({'type': 'request_review', 'case_id': cid, 'request_type': 'ask', 'question': 'No pressure',
+                   'photo_ids': [p['id'] for p in still], 'device_name': 'Tech iPhone'})
+        body = ask.get_json()
+        self.assertTrue(body['success'], body)
+        self.assertEqual(body['webhook'], 'unset')
+        self.assertEqual(body['review']['photo_ids'], [p['id'] for p in still])
+        pending = self.c.get('/pumps/api/agent/reviews?status=pending', headers=self.H).get_json()['reviews']
+        self.assertTrue(any(r['id'] == body['review']['id'] for r in pending))
+        calls = []
+
+        class _Resp:
+            status_code = 204
+
+        def fake_post(url, json=None, headers=None, timeout=None):
+            calls.append(json)
+            return _Resp()
+
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_URL'] = 'https://hooks.example.test/review'
+        saved_post = P.http_requests.post
+        P.http_requests.post = fake_post
+        try:
+            done = act({'type': 'request_review', 'case_id': cid, 'request_type': 'visit_done', 'question': '',
+                        'device_name': 'Tech iPhone'})
+        finally:
+            P.http_requests.post = saved_post
+        self.assertEqual(done.get_json()['webhook'], 'sent')
+        self.assertEqual(calls[0]['job_id'], cid)
+        self.assertEqual(calls[0]['request_type'], 'visit_done')
+        self.assertEqual(set(calls[0]), {'job_id', 'request_type', 'question', 'photo_ids', 'review_id'})
+        reply = act({'type': 'reply_to_tech', 'case_id': cid, 'request_id': body['review']['id'],
+                     'text': '1. Open the disconnect\n2. Read suction pressure',
+                     'steps': ['Open the disconnect', 'Read suction pressure']})
+        self.assertTrue(reply.get_json()['success'], reply.get_json())
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        managers = [m for m in thread['messages'] if m['role'] == 'manager']
+        self.assertTrue(managers)
+        self.assertEqual(managers[0]['steps'][0]['text'], 'Open the disconnect')
+        tick = act({'type': 'tick_steps', 'case_id': cid, 'message_id': reply.get_json()['message']['id'], 'done': [1]})
+        self.assertTrue(tick.get_json()['message']['steps'][0]['done'])
+        case = self.case_events(cid)
+        self.assertTrue(any(e['action'] == 'note' and 'disconnect' in (e['detail'] or '').lower() for e in case))
+        pin = act({'type': 'confirm_pump_location', 'case_id': cid, 'lat': 26.31, 'lng': -81.72, 'device_name': 'Tech iPhone'})
+        act({'type': 'confirm_pump_location', 'case_id': cid, 'lat': 26.311, 'lng': -81.721})
+        conn = P._conn()
+        try:
+            pins = conn.execute('SELECT * FROM pump_sites WHERE case_id=?', (cid,)).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(len(pins), 1)
+        self.assertEqual(pins[0]['source'], 'tech')
+        loc = self.c.get('/pumps/api/agent/locate?lat=26.311&lng=-81.721', headers=self.H).get_json()
+        self.assertTrue(loc['matched'])
+        self.assertEqual(loc['job']['case_id'], cid)
+        sites = self.c.get('/pumps/api/agent/sites', headers=self.H).get_json()['sites']
+        self.assertTrue(any(s['case_id'] == cid for s in sites))
+        self.assertTrue(pin.get_json()['success'])
+        flagged = self.c.post(f"/pumps/api/photos/{photo['id']}/flags", json={'hidden': False, 'relevant': True})
+        self.assertTrue(flagged.get_json()['success'], flagged.get_json())
+        thumb = self.c.get(f"/pumps/api/photos/{photo['id']}/file?thumb=1")
+        self.assertEqual(thumb.status_code, 200)
+        self.assertTrue(thumb.data.startswith(b'\xff\xd8'))
+
+    def case_events(self, cid):
+        return self.c.get(f'/pumps/api/cases/{cid}').get_json()['case']['events']
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

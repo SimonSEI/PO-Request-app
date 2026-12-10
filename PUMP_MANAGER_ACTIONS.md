@@ -71,6 +71,13 @@ the app sends with questions; find its value in Railway → Office App → Varia
 | `/pumps/api/agent/scada` | SCADA rows: state (incl. Awaiting payment), years, renewal quote/job/invoice, a renewal found in Jobber to confirm |
 | `/pumps/api/agent/todos` | Open to-dos |
 | `/pumps/api/agent/actions` | The action types and their params |
+| `/pumps/api/agent/jobs/<id>/photos` | Field stills on that job. `?for_invoice=1` keeps only photos flagged for an invoice. Each row has metadata and `url` (same Bearer token). `GET` that url for the JPEG; add `?format=json` for base64 and `?thumb=1` for the thumbnail |
+| `/pumps/api/agent/photos/unreviewed` | Stills not yet reviewed, across jobs |
+| `/pumps/api/agent/photos/<id>` | One JPEG, or `?format=json` for metadata plus base64 |
+| `/pumps/api/agent/jobs/<id>/thread` | The full tech / Pump Manager conversation for that job, including checklist steps |
+| `/pumps/api/agent/reviews?status=pending` | Review requests waiting on Pump Manager |
+| `/pumps/api/agent/sites` | Pump-site pins: client, address, pump name, lat/lng, and whether the pin came from Jobber, the Census geocoder, or a tech |
+| `/pumps/api/agent/locate?lat=&lng=` | Best matching job and the nearest alternatives, with distance in metres |
 
 ### Act
 
@@ -97,6 +104,12 @@ already on the item answers success (`"already": true`) and adds nothing to its 
 | `no_track_account` | `account`, `on` | An account that isn't Wettech's pump work: its Jobber records aren't tracked |
 | `attach_doc` | `case_id`, `filename`, `content_base64`, `kind` (report, bill or quote), `jobber_note` (optional) | Files the document on the item like an upload; a report on a maintenance item ticks "Report logged"; `jobber_note: true` also adds it to the item's Jobber job as a note with the file (our rebranded report only) |
 | `bill_fields` | `doc_id`, `vendor`, `total`, `bill_date` (any of them) | Corrects a vendor bill as read (e.g. read without Claude: vendor and amount blank). Never marks it paid |
+| `upload_photo` | `case_id`, `content_base64`, `source` (`interval`, `tap`, or `upload`), `caption`, `device_name`, `lat`, `lng` | Saves a still on the job. An interval frame that matches the previous one is skipped. Never deletes |
+| `set_photo_flags` | `photo_id`, `relevant`, `hidden`, `for_invoice`, `reviewed`, `note` | Marks a still. Hidden stays on the job. There is no delete |
+| `request_review` | `case_id`, `request_type` (`ask`, `visit_done`, `followup`), `question`, `photo_ids` | Opens a turn on the job thread. If `PUMP_MANAGER_REVIEW_WEBHOOK_URL` is set, a small JSON POST goes there |
+| `reply_to_tech` | `case_id`, `text`, `request_id` (optional), `steps` (optional list) | Pump Manager's answer. Numbered lines become a checklist. Also a note on the job |
+| `tick_steps` | `case_id`, `message_id`, `done` (step numbers) | The tech ticks a step. The step stays |
+| `confirm_pump_location` | `case_id`, `lat`, `lng` | Saves the GPS point the tech confirmed onto that pump (one pin, updated in place — not a trail) |
 
 `status` also takes `waiting_quote`, `quote_received` and `waiting_approval`.
 

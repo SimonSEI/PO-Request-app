@@ -148,20 +148,30 @@ class BrowserMicAudioSource extends AudioSource {
 
 const OUTBOX_KEY = "pa_outbox";
 const TOKEN_KEY = "pa_token";
+const SVG_NS = "http://www.w3.org/2000/svg";
 
-const loginForm = document.getElementById("login");
-const callPane = document.getElementById("call");
-const loginError = document.getElementById("login-error");
-const statusEl = document.getElementById("status");
-const lostEl = document.getElementById("lost");
-const talkBtn = document.getElementById("talk");
-const captions = document.getElementById("captions");
-const confirmBox = document.getElementById("confirm");
-const confirmText = document.getElementById("confirm-text");
-const confirmTitle = document.getElementById("confirm-title");
-const resultsEl = document.getElementById("results");
-const loadedEl = document.getElementById("loaded");
-const preview = document.getElementById("preview");
+const $ = (id) => document.getElementById(id);
+const loginScreen = $("login-screen");
+const loginForm = $("login");
+const loginSubmit = $("login-submit");
+const callPane = $("call");
+const loginError = $("login-error");
+const statusEl = $("status");
+const lostEl = $("lost");
+const talkBtn = $("talk");
+const talkLabel = $("talk-label");
+const captions = $("captions");
+const confirmWrap = $("confirm-wrap");
+const confirmBox = $("confirm");
+const confirmText = $("confirm-text");
+const confirmTitle = $("confirm-title");
+const confirmYes = $("confirm-yes");
+const resultsEl = $("results");
+const loadedEl = $("loaded");
+const preview = $("preview");
+const connEl = $("conn");
+const connText = $("conn-text");
+const offlineEl = $("offline");
 
 let ws = null;
 let intentionalClose = false;
@@ -192,17 +202,55 @@ function enqueue(key) {
 }
 function dequeue(key) { saveOutbox(outbox().filter((item) => item !== key)); }
 
+// ---------- Small DOM helpers ----------
+
+function icon(name, extra) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "ic" + (extra ? " " + extra : ""));
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function setBusy(button, busy) {
+  if (!button) return;
+  button.classList.toggle("is-busy", !!busy);
+  button.disabled = !!busy;
+}
+
 function speak(text) {
   if (!window.speechSynthesis) return;
   window.speechSynthesis.cancel();
   window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 }
 
-function setStatus(text) { statusEl.textContent = text; }
+// ---------- Connection and status ----------
+
+function setStatus(text, kind) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle("is-error", kind === "error");
+  statusEl.classList.toggle("is-live", kind === "live");
+}
+
+function setConn(state) {
+  const labels = { wait: "Connecting", ok: "Online", lost: "Reconnecting", offline: "Offline" };
+  connText.textContent = labels[state] || state;
+  connEl.className = "pill " + (state === "ok" ? "pill-ok" : state === "wait" ? "pill-wait" : "pill-bad");
+}
 
 function showLost() {
   lostEl.hidden = false;
-  setStatus("Connection lost");
+  setConn(navigator.onLine === false ? "offline" : "lost");
+  setStatus("Connection lost", "error");
   if (!announcedLoss) {
     announcedLoss = true;
     speak("Connection lost. Reconnecting.");
@@ -213,7 +261,17 @@ function hideLost() {
   lostEl.hidden = true;
   announcedLoss = false;
   backoff = 500;
+  setConn("ok");
 }
+
+function updateOnline() {
+  offlineEl.hidden = navigator.onLine !== false;
+  document.body.classList.toggle("is-offline", navigator.onLine === false);
+  if (navigator.onLine === false) setConn("offline");
+  else if (ws && ws.readyState === WebSocket.OPEN && lostEl.hidden) setConn("ok");
+}
+window.addEventListener("online", updateOnline);
+window.addEventListener("offline", updateOnline);
 
 function b64(bytes) {
   let bin = "";
@@ -271,10 +329,11 @@ function sendFrame(bytes, purpose, requestId) {
 function connect() {
   if (!token()) return;
   intentionalClose = false;
+  if (lostEl.hidden) setConn("wait");
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(scheme + "://" + location.host + "/ws");
   ws.onopen = () => {
-    const glasses = document.getElementById("glasses").checked;
+    const glasses = $("glasses").checked;
     send({
       type: "hello",
       token: token(),
@@ -297,15 +356,43 @@ function connect() {
   ws.onerror = () => {};
 }
 
+function addCaption(text) {
+  captions.textContent += text;
+  captions.scrollTop = captions.scrollHeight;
+}
+
+function showConfirm() {
+  confirmWrap.hidden = false;
+  confirmBox.hidden = false;
+  setBusy(confirmYes, false);
+}
+function hideConfirm() {
+  confirmBox.hidden = true;
+  confirmWrap.hidden = true;
+  setBusy(confirmYes, false);
+}
+
+function showLogin(message) {
+  callPane.hidden = true;
+  loginScreen.hidden = false;
+  if (message) {
+    loginError.hidden = false;
+    loginError.textContent = message;
+  }
+}
+
+function showApp(name) {
+  loginScreen.hidden = true;
+  callPane.hidden = false;
+  $("who").textContent = name || "";
+}
+
 function handle(msg) {
   if (msg.type === "error" && msg.code === "auth") {
     intentionalClose = true;
     if (ws) ws.close();
     localStorage.removeItem(TOKEN_KEY);
-    callPane.hidden = true;
-    loginForm.hidden = false;
-    loginError.hidden = false;
-    loginError.textContent = "That token is not on the list.";
+    showLogin("That token is not on the list.");
     return;
   }
   if (msg.type === "ready") {
@@ -313,7 +400,7 @@ function handle(msg) {
     conversationId = msg.conversation_id || "";
     sessionStorage.setItem("pa_conversation", conversationId);
     if (msg.watch_interval_s) watchIntervalMs = msg.watch_interval_s * 1000;
-    setStatus(live ? "Listening" : "Connected");
+    setStatus(live ? "Listening" : "Connected", live ? "live" : "");
     send({ type: "pong", server_ms: msg.server_ms, client_ms: Date.now() });
     return;
   }
@@ -329,7 +416,7 @@ function handle(msg) {
   }
   if (msg.type === "status") {
     const labels = { listening: "Listening", thinking: "Thinking", speaking: "Speaking", looking: "Looking now", watching: "Watching" };
-    setStatus(labels[msg.status] || msg.status);
+    setStatus(labels[msg.status] || msg.status, live ? "live" : "");
     return;
   }
   if (msg.type === "audio" && msg.pcm_b64) {
@@ -337,7 +424,7 @@ function handle(msg) {
     return;
   }
   if (msg.type === "caption") {
-    captions.textContent += msg.text;
+    addCaption(msg.text);
     return;
   }
   if (msg.type === "need_frame") {
@@ -349,30 +436,31 @@ function handle(msg) {
     pendingKey = msg.idempotency_key;
     confirmTitle.textContent = msg.kind === "photo" ? "Keep this photo?" : "Save this note?";
     confirmText.textContent = msg.text;
-    confirmBox.hidden = false;
+    showConfirm();
     return;
   }
   if (msg.type === "note_result") {
     if (["committed", "already_committed", "cancelled", "not_found", "timeout"].includes(msg.status)) {
       dequeue(msg.idempotency_key);
     }
-    if (msg.idempotency_key === pendingKey && msg.status !== "failed") confirmBox.hidden = true;
-    if (msg.detail) captions.textContent += "\n" + msg.detail;
+    if (msg.idempotency_key === pendingKey && msg.status !== "failed") hideConfirm();
+    else if (msg.idempotency_key === pendingKey) setBusy(confirmYes, false);
+    if (msg.detail) addCaption("\n" + msg.detail);
     return;
   }
   if (msg.type === "property_loaded") {
-    loadedEl.textContent = "Loaded " + msg.title;
+    loadedEl.replaceChildren(icon("check"), document.createTextNode("Loaded " + msg.title));
     return;
   }
   if (msg.type === "error") {
-    captions.textContent += "\n" + (msg.error || "Error");
+    addCaption("\n" + (msg.error || "Error"));
   }
 }
 
 function startWatch() {
   stopWatch();
   watchTimer = setInterval(() => {
-    if (!document.getElementById("watch").checked) return;
+    if (!$("watch").checked) return;
     const frame = frameSource && frameSource.latest();
     if (frame) sendFrame(frame, "watch", "");
   }, watchIntervalMs);
@@ -382,8 +470,16 @@ function stopWatch() {
   watchTimer = null;
 }
 
+function setTalkButton(isLive) {
+  talkLabel.textContent = isLive ? "End" : "Talk";
+  talkBtn.setAttribute("aria-label", isLive ? "End" : "Talk");
+  talkBtn.classList.toggle("live", isLive);
+  talkBtn.querySelector("use").setAttribute("href", isLive ? "#i-stop" : "#i-mic");
+  preview.parentElement.classList.toggle("is-live", isLive);
+}
+
 async function startCall() {
-  const glasses = document.getElementById("glasses").checked;
+  const glasses = $("glasses").checked;
   const rate = glasses ? 16000 : 24000;
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -398,10 +494,9 @@ async function startCall() {
   }, stream);
   ensurePlayer();
   live = true;
-  talkBtn.textContent = "End";
-  talkBtn.classList.add("live");
-  setStatus("Listening");
-  if (document.getElementById("watch").checked) {
+  setTalkButton(true);
+  setStatus("Listening", "live");
+  if ($("watch").checked) {
     send({ type: "watch", enabled: true });
     startWatch();
   }
@@ -414,19 +509,34 @@ function endCall() {
   if (frameSource) frameSource.stop();
   audioSource = null;
   frameSource = null;
-  talkBtn.textContent = "Talk";
-  talkBtn.classList.remove("live");
+  setTalkButton(false);
   setStatus("Connected");
 }
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const value = document.getElementById("token").value.trim();
-  const response = await fetch("/api/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: value }),
-  });
+  const value = $("token").value.trim();
+  loginError.hidden = true;
+  if (!value) {
+    loginError.hidden = false;
+    loginError.textContent = "Paste the device token first.";
+    return;
+  }
+  setBusy(loginSubmit, true);
+  let response = null;
+  try {
+    response = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: value }),
+    });
+  } catch (_err) {
+    setBusy(loginSubmit, false);
+    loginError.hidden = false;
+    loginError.textContent = "No connection. Try again when you have signal.";
+    return;
+  }
+  setBusy(loginSubmit, false);
   if (!response.ok) {
     loginError.hidden = false;
     loginError.textContent = "That token is not on the list.";
@@ -434,107 +544,1133 @@ loginForm.addEventListener("submit", async (event) => {
   }
   const body = await response.json();
   localStorage.setItem(TOKEN_KEY, value);
-  loginForm.hidden = true;
-  callPane.hidden = false;
-  document.getElementById("who").textContent = body.name || "";
+  showApp(body.name || "");
   connect();
 });
 
 if (token()) {
-  loginForm.hidden = true;
-  callPane.hidden = false;
+  showApp("");
   fetch("/api/me", { headers: { Authorization: "Bearer " + token() } })
     .then((response) => response.ok ? response.json() : Promise.reject())
-    .then((body) => { document.getElementById("who").textContent = body.name || ""; })
+    .then((body) => { $("who").textContent = body.name || ""; })
     .catch(() => {});
   connect();
 }
+updateOnline();
 
 talkBtn.addEventListener("click", async () => {
   talkBtn.disabled = true;
   try {
     if (live) endCall();
-    else await startCall();
+    else {
+      setStatus("Starting camera and mic");
+      await startCall();
+    }
   } catch (err) {
-    setStatus("Camera or mic permission was blocked");
+    setStatus("Camera or mic permission was blocked", "error");
     captions.textContent = err && err.message ? err.message : "Permission blocked";
   } finally {
     talkBtn.disabled = false;
   }
 });
 
-document.getElementById("watch").addEventListener("change", (event) => {
+$("watch").addEventListener("change", (event) => {
   send({ type: "watch", enabled: event.target.checked });
   if (event.target.checked && live) startWatch();
   else stopWatch();
 });
 
-document.getElementById("search").addEventListener("click", async () => {
-  const q = document.getElementById("property").value.trim();
-  const response = await fetch("/api/properties?q=" + encodeURIComponent(q), {
-    headers: { Authorization: "Bearer " + token() },
-  });
-  const data = await response.json();
+function pickButton(title, sub, meta, onClick) {
+  const button = el("button", "pick");
+  button.type = "button";
+  const text = el("span", "pick-text");
+  text.append(el("span", "pick-title", title));
+  if (sub) text.append(el("span", "pick-sub", sub));
+  button.append(text);
+  if (meta) button.append(el("span", "pick-meta", meta));
+  button.append(icon("chevron-right", "pick-chev"));
+  if (onClick) button.addEventListener("click", onClick);
+  else button.disabled = true;
+  return button;
+}
+
+function stateRow(text, kind) {
+  const row = el("li", "search-state" + (kind === "error" ? " is-error" : ""));
+  if (kind === "loading") row.append(el("span", "spinner"));
+  else if (kind === "error") row.append(icon("alert"));
+  row.append(document.createTextNode(text));
+  return row;
+}
+
+$("property-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const q = $("property").value.trim();
+  const searchBtn = $("search");
+  setBusy(searchBtn, true);
+  resultsEl.replaceChildren(stateRow("Searching", "loading"));
+  let data = {};
+  try {
+    const response = await fetch("/api/properties?q=" + encodeURIComponent(q), {
+      headers: { Authorization: "Bearer " + token() },
+    });
+    data = await response.json();
+  } catch (_err) {
+    data = { error: "No connection. Try again." };
+  }
+  setBusy(searchBtn, false);
   resultsEl.replaceChildren();
+  const pick = (button) => {
+    resultsEl.querySelectorAll(".pick").forEach((b) => b.classList.remove("on"));
+    loadedEl.replaceChildren(el("span", "spinner"), document.createTextNode("Loading " + button.querySelector(".pick-title").textContent));
+  };
   (data.jobs || []).forEach((job) => {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = (job.client_name || job.title || "Job") + (job.site ? " — " + job.site : "") + " #" + job.id;
-    button.addEventListener("click", () => send({
-      type: "select_property",
-      case_id: job.id,
-      q: job.client_name || "",
-      site: job.site || "",
-    }));
+    const li = el("li");
+    const button = pickButton(job.client_name || job.title || "Job", job.site || "", "#" + job.id, () => {
+      pick(button);
+      send({ type: "select_property", case_id: job.id, q: job.client_name || "", site: job.site || "" });
+    });
     li.append(button);
     resultsEl.append(li);
   });
   (data.sites || []).forEach((site) => {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = site.title || site.path;
-    button.addEventListener("click", () => send({ type: "select_property", q: site.title || q, site: site.title || q }));
+    const li = el("li");
+    const button = pickButton(site.title || site.path, "From the library", "", () => {
+      pick(button);
+      send({ type: "select_property", q: site.title || q, site: site.title || q });
+    });
     li.append(button);
     resultsEl.append(li);
   });
-  if (data.error) captions.textContent = data.error;
+  if (data.error) resultsEl.append(stateRow(data.error, "error"));
+  else if (!resultsEl.children.length) resultsEl.append(stateRow("Nothing found. Try part of the name."));
 });
 
-document.getElementById("locate").addEventListener("click", () => {
+$("locate").addEventListener("click", () => {
   if (!navigator.geolocation) {
     loadedEl.textContent = "This browser has no location.";
     return;
   }
+  const locateBtn = $("locate");
+  setBusy(locateBtn, true);
   navigator.geolocation.getCurrentPosition(async (pos) => {
-    const response = await fetch("/api/locate", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
-      body: JSON.stringify({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-    });
-    const data = await response.json();
-    loadedEl.textContent = data.message || "Pick the property.";
-  }, () => { loadedEl.textContent = "Location permission was blocked. Search for the property."; });
+    try {
+      const response = await fetch("/api/locate", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      });
+      const data = await response.json();
+      loadedEl.textContent = data.message || "Pick the property.";
+    } catch (_err) {
+      loadedEl.textContent = "No connection. Search for the property.";
+    }
+    setBusy(locateBtn, false);
+  }, () => {
+    setBusy(locateBtn, false);
+    loadedEl.textContent = "Location permission was blocked. Search for the property.";
+  });
 });
 
-document.getElementById("confirm-yes").addEventListener("click", () => {
+confirmYes.addEventListener("click", () => {
   if (!pendingKey) return;
   enqueue(pendingKey);
   send({ type: "confirm", idempotency_key: pendingKey });
+  setBusy(confirmYes, true);
   if (!ws || ws.readyState !== WebSocket.OPEN) showLost();
 });
-document.getElementById("confirm-no").addEventListener("click", () => {
+$("confirm-no").addEventListener("click", () => {
   if (pendingKey) send({ type: "cancel", idempotency_key: pendingKey });
-  confirmBox.hidden = true;
+  hideConfirm();
 });
 
-document.getElementById("typed").addEventListener("submit", (event) => {
+$("typed").addEventListener("submit", (event) => {
   event.preventDefault();
-  const input = document.getElementById("typed-text");
+  const input = $("typed-text");
   const text = input.value.trim();
   if (!text) return;
-  captions.textContent += "\nYou: " + text + "\n";
+  addCaption("\nYou: " + text + "\n");
   send({ type: "user_text", text: text });
   input.value = "";
+});
+
+// ---------- Field photos ----------
+// Live preview is the video element. Only JPEG stills are uploaded.
+// A near-duplicate interval frame is skipped on the phone (no model call).
+const photoOpen = $("photo-open");
+const photoPane = $("photos");
+const photoPreview = $("photo-preview");
+const photoStatus = $("photo-status");
+const photoJobEl = $("photo-job");
+const jobPill = $("job-pill");
+const whereEl = $("where");
+const placeAlts = $("place-alts");
+const placeSheet = $("place-sheet");
+const threadEl = $("thread");
+const threadSheet = $("thread-sheet");
+const threadBadge = $("thread-badge");
+const composer = $("composer");
+const lookingEl = $("looking");
+const camBlocked = $("cam-blocked");
+const photoResults = $("photo-results");
+let photoCfg = { photo_interval_s: 5, photo_review_recent: 8, photo_dup_threshold: 18 };
+let photoStream = null;
+let photoTimer = null;
+let photoPoll = null;
+let photoWatch = null;
+let photoCase = null;
+let photoConfirmed = false;
+let lastFinger = null;
+let lastFix = null;
+let confirmFix = null;
+let intervalIds = [];
+let tapIds = [];
+let spokenIds = new Set();
+let seenIds = new Set();
+let heardThread = false;
+let matchToken = 0;
+let statusTimer = null;
+
+function authHeaders(json) {
+  const headers = { Authorization: "Bearer " + token() };
+  if (json) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
+/** Camera toast. kind: "", "ok" or "error". Short messages fade after a few seconds. */
+function setPhotoStatus(text, kind, sticky) {
+  photoStatus.textContent = text || "";
+  photoStatus.classList.toggle("is-ok", kind === "ok");
+  photoStatus.classList.toggle("is-error", kind === "error");
+  if (statusTimer) clearTimeout(statusTimer);
+  statusTimer = null;
+  if (text && !sticky) {
+    statusTimer = setTimeout(() => { photoStatus.textContent = ""; }, kind === "error" ? 6000 : 3500);
+  }
+}
+
+function haversineM(a, b) {
+  const r = 6371000;
+  const p1 = a.lat * Math.PI / 180, p2 = b.lat * Math.PI / 180;
+  const dphi = (b.lat - a.lat) * Math.PI / 180;
+  const dl = (b.lng - a.lng) * Math.PI / 180;
+  const h = Math.sin(dphi / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function formatDistance(meters) {
+  if (meters == null || Number.isNaN(meters)) return "";
+  const feet = meters * 3.28084;
+  if (feet < 1000) return Math.round(feet) + " ft";
+  return (meters / 1609.344).toFixed(1) + " mi";
+}
+
+function gray16(video) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, 16, 16);
+  const data = ctx.getImageData(0, 0, 16, 16).data;
+  const out = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const o = i * 4;
+    out[i] = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) | 0;
+  }
+  return out;
+}
+
+function meanAbs(a, b) {
+  if (!a || !b || a.length !== b.length) return 999;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function captureStill() {
+  const video = photoPreview;
+  if (!video.videoWidth) return null;
+  const maxEdge = 1600;
+  const scale = Math.min(maxEdge / video.videoWidth, maxEdge / video.videoHeight, 1);
+  const width = Math.max(16, Math.round(video.videoWidth * scale));
+  const height = Math.max(16, Math.round(video.videoHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d").drawImage(video, 0, 0, width, height);
+  let quality = 0.82;
+  let url = canvas.toDataURL("image/jpeg", quality);
+  while (url.length > 500000 && quality > 0.5) {
+    quality -= 0.08;
+    url = canvas.toDataURL("image/jpeg", quality);
+  }
+  return { b64: url.split(",")[1], fingerprint: gray16(video) };
+}
+
+async function uploadStill(source, force) {
+  if (!photoConfirmed || !photoCase) {
+    setPhotoStatus("Confirm the pump before a photo is saved.", "error");
+    if (source !== "interval") openPlaceSheet();
+    return null;
+  }
+  const shot = captureStill();
+  if (!shot) {
+    setPhotoStatus("Camera is not ready.", "error");
+    return null;
+  }
+  if (source === "interval" && !force && lastFinger && meanAbs(lastFinger, shot.fingerprint) < photoCfg.photo_dup_threshold) {
+    setPhotoStatus("Unchanged — not uploaded.");
+    return null;
+  }
+  const response = await fetch("/api/photos", {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      case_id: photoCase.id,
+      jpeg_base64: shot.b64,
+      caption: source === "interval" ? "" : $("caption").value.trim(),
+      source: source,
+      lat: lastFix ? lastFix.lat : null,
+      lng: lastFix ? lastFix.lng : null,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    setPhotoStatus(data.error || "Photo was not saved.", "error");
+    return null;
+  }
+  if (data.skipped) {
+    setPhotoStatus("Unchanged — not uploaded.");
+    lastFinger = shot.fingerprint;
+    return null;
+  }
+  lastFinger = shot.fingerprint;
+  const id = data.photo_id || (data.photo && data.photo.id);
+  if (id) {
+    if (source === "interval") intervalIds.push(id);
+    else tapIds.push(id);
+  }
+  setPhotoStatus(source === "interval" ? "Saved a still." : "Photo saved.", "ok");
+  return id;
+}
+
+function reviewPhotoIds() {
+  const recent = intervalIds.slice(-photoCfg.photo_review_recent);
+  const ids = [];
+  recent.concat(tapIds).forEach((id) => { if (!ids.includes(id)) ids.push(id); });
+  return ids;
+}
+
+async function sendReview(requestType, question) {
+  if (!photoConfirmed || !photoCase) {
+    setPhotoStatus("Confirm the pump first.", "error");
+    openPlaceSheet();
+    return;
+  }
+  const askBtn = $("ask");
+  setBusy(askBtn, true);
+  try {
+    const fresh = await uploadStill("tap", true).catch(() => null);
+    const ids = reviewPhotoIds();
+    if (fresh && !ids.includes(fresh)) ids.push(fresh);
+    let response = null;
+    try {
+      response = await fetch("/api/reviews", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          case_id: photoCase.id,
+          request_type: requestType,
+          question: question,
+          photo_ids: ids,
+        }),
+      });
+    } catch (_err) {
+      setPhotoStatus("No connection. Your question was not sent.", "error");
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setPhotoStatus(data.error || "Could not reach Pump Manager.", "error");
+      return;
+    }
+    $("caption").value = "";
+    lookingEl.hidden = false;
+    setPhotoStatus("Sent to Pump Manager.", "ok");
+    pollThread();
+  } finally {
+    setBusy(askBtn, false);
+  }
+}
+
+function speakManager(text) {
+  const mute = $("speech-mute");
+  if (!text || (mute && mute.checked) || !window.speechSynthesis) return;
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "en-US";
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utter);
+}
+
+function threadOpen() { return !threadSheet.hidden; }
+
+function updateBadge(messages, waiting) {
+  const unseen = messages.filter((msg) => msg.role === "manager" && !seenIds.has(msg.id)).length;
+  if (threadOpen()) {
+    messages.forEach((msg) => seenIds.add(msg.id));
+    threadBadge.hidden = true;
+    return;
+  }
+  threadBadge.classList.toggle("is-wait", !unseen && !!waiting);
+  threadBadge.textContent = unseen ? String(unseen) : "";
+  threadBadge.hidden = !unseen && !waiting;
+}
+
+function stepRow(msg, step) {
+  const row = el("label", "step" + (step.done ? " done" : ""));
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = !!step.done;
+  input.disabled = !!step.done;
+  input.addEventListener("change", () => {
+    row.classList.add("busy");
+    tickStep(msg.id, step.n);
+  });
+  const tick = el("span", "tick");
+  tick.append(icon("check"));
+  const text = el("span", "step-text");
+  text.append(el("span", "step-n", step.n + "."), document.createTextNode(step.text));
+  row.append(input, tick, text);
+  return row;
+}
+
+function renderThread(thread) {
+  const messages = (thread && thread.messages) || [];
+  const waiting = !!(thread && thread.waiting);
+  lookingEl.hidden = !waiting;
+  const body = threadEl.parentElement;
+  const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+  threadEl.replaceChildren();
+  const firstPaint = !heardThread;
+  messages.forEach((msg) => {
+    const role = msg.role === "manager" ? "manager" : "tech";
+    const box = el("div", "msg " + role + (msg.pending ? " pending" : ""));
+    box.append(el("b", "who", msg.role === "manager" ? "Pump Manager" : (msg.device_name || "You")));
+    box.append(el("div", "bubble", msg.text || ""));
+    const steps = msg.steps || [];
+    if (steps.length) {
+      const list = el("div", "steps");
+      const doneCount = steps.filter((step) => step.done).length;
+      const head = el("div", "steps-head");
+      head.append(el("span", "", "Steps"), el("span", "", doneCount + " of " + steps.length));
+      list.append(head);
+      steps.forEach((step) => list.append(stepRow(msg, step)));
+      if (msg.role === "manager") {
+        const done = el("button", "btn btn-plain steps-done");
+        done.type = "button";
+        done.append(icon("done"), document.createTextNode("Done"));
+        done.addEventListener("click", () => sendReview("followup", "Done"));
+        list.append(done);
+      }
+      box.append(list);
+    }
+    threadEl.append(box);
+    if (msg.role === "manager" && !firstPaint && !spokenIds.has(msg.id)) {
+      spokenIds.add(msg.id);
+      const spoken = steps.map((step) => "Step " + step.n + ". " + step.text).join(" ");
+      speakManager((msg.text || "") + (spoken ? " " + spoken : ""));
+    } else if (msg.role === "manager") {
+      spokenIds.add(msg.id);
+    }
+    if (firstPaint) seenIds.add(msg.id);
+  });
+  if (waiting) {
+    const box = el("div", "msg manager pending");
+    box.append(el("b", "who", "Pump Manager"));
+    const bubble = el("div", "bubble");
+    bubble.append(el("span", "spinner"), document.createTextNode(" Pump Manager is looking..."));
+    box.append(bubble);
+    threadEl.append(box);
+  }
+  $("thread-empty").hidden = !!threadEl.children.length;
+  heardThread = true;
+  updateBadge(messages, waiting);
+  if (nearBottom || firstPaint) body.scrollTop = body.scrollHeight;
+}
+
+async function tickStep(messageId, n) {
+  if (!photoCase) return;
+  try {
+    await fetch("/api/steps", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ case_id: photoCase.id, message_id: messageId, done: [n] }),
+    });
+  } catch (_err) {
+    setPhotoStatus("No connection. The step was not ticked.", "error");
+  }
+  pollThread();
+}
+
+async function pollThread() {
+  if (!photoCase || !photoConfirmed) return;
+  let response = null;
+  try {
+    response = await fetch("/api/thread?case_id=" + photoCase.id, { headers: authHeaders(false) });
+  } catch (_err) {
+    return;
+  }
+  if (!response.ok) return;
+  const data = await response.json();
+  renderThread(data.thread || data);
+}
+
+function jobTitle(job) {
+  return job.client_name || job.pump_name || job.title || "Job";
+}
+
+function jobSub(job) {
+  const parts = [];
+  const pump = job.pump_name || job.title || "";
+  if (pump && pump !== jobTitle(job)) parts.push(pump);
+  if (job.address || job.site) parts.push(job.address || job.site);
+  if (job.id || job.case_id) parts.push("#" + (job.case_id || job.id));
+  return parts.join(" · ");
+}
+
+function jobLabel(job) {
+  return (job.client_name || job.pump_name || job.title || "Job") + (job.address || job.site ? " — " + (job.address || job.site) : "")
+    + (job.distance_m != null ? " · " + formatDistance(job.distance_m) : "")
+    + (job.id || job.case_id ? " #" + (job.case_id || job.id) : "");
+}
+
+/**
+ * Set the job photos go on. `pin` is true only for a pick made from the phone's own GPS match
+ * while on site: that saves the pump's location. A pick from typed search never saves a pin.
+ */
+async function confirmJob(job, options) {
+  const pin = !!(options && options.pin);
+  photoCase = {
+    id: job.case_id || job.id,
+    title: job.pump_name || job.title || "",
+    client_name: job.client_name || "",
+    address: job.address || job.site || "",
+  };
+  photoConfirmed = true;
+  heardThread = false;
+  spokenIds = new Set();
+  seenIds = new Set();
+  intervalIds = [];
+  tapIds = [];
+  threadEl.replaceChildren();
+  $("thread-empty").hidden = false;
+  confirmFix = lastFix ? { lat: lastFix.lat, lng: lastFix.lng } : null;
+  photoJobEl.textContent = jobTitle(photoCase) + (photoCase.title && photoCase.title !== jobTitle(photoCase) ? " · " + photoCase.title : "");
+  jobPill.classList.add("is-set");
+  jobPill.classList.remove("is-unset");
+  placeSheet.hidden = true;
+  setPhotoStatus("Photos go on " + jobLabel(photoCase), "ok");
+  if (pin && lastFix) {
+    fetch("/api/sites/confirm", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        case_id: photoCase.id,
+        lat: lastFix.lat,
+        lng: lastFix.lng,
+        pump_name: photoCase.title,
+        client_name: photoCase.client_name,
+        address: photoCase.address,
+      }),
+    }).catch(() => {});
+  }
+  pollThread();
+}
+
+function clearJob(message) {
+  photoConfirmed = false;
+  photoCase = null;
+  confirmFix = null;
+  photoJobEl.textContent = "No pump confirmed";
+  jobPill.classList.remove("is-set");
+  jobPill.classList.add("is-unset");
+  lookingEl.hidden = true;
+  threadBadge.hidden = true;
+  if (message) setPhotoStatus(message, "error", true);
+}
+
+function showMatches(data) {
+  placeAlts.replaceChildren();
+  const job = data.job;
+  const alts = data.alternatives || [];
+  if (job) {
+    whereEl.textContent = (data.matched ? "Best match" : "Nearest place") + (job.distance_m != null ? " · " + formatDistance(job.distance_m) : "");
+    const best = el("div", "best-card");
+    best.append(el("span", "eyebrow", data.matched ? "You're here" : "Closest pump"));
+    best.append(el("span", "best-title", jobTitle(job)));
+    const sub = jobSub(job);
+    if (sub) best.append(el("span", "best-sub", sub));
+    const go = el("button", "btn btn-primary btn-block best");
+    go.type = "button";
+    go.append(icon("check"), document.createTextNode("Confirm this pump"));
+    go.addEventListener("click", () => confirmJob(job, { pin: true }));
+    best.append(go);
+    placeAlts.append(best);
+  } else {
+    whereEl.textContent = data.message || "Search for the job.";
+  }
+  if (alts.length) placeAlts.append(el("p", "alts-label", "Other pumps nearby"));
+  alts.forEach((alt) => {
+    const button = pickButton(jobTitle(alt), jobSub(alt) || (alt.case_id ? "" : "No open job"),
+      alt.distance_m != null ? formatDistance(alt.distance_m) : "",
+      alt.case_id ? () => confirmJob(alt, { pin: true }) : null);
+    placeAlts.append(button);
+  });
+}
+
+async function refreshMatch() {
+  if (!lastFix || photoConfirmed) return;
+  const tokenNow = ++matchToken;
+  let response = null;
+  try {
+    response = await fetch("/api/locate", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ lat: lastFix.lat, lng: lastFix.lng }),
+    });
+  } catch (_err) {
+    if (tokenNow === matchToken) whereEl.textContent = "No connection. Search for the job below.";
+    return;
+  }
+  if (tokenNow !== matchToken || photoConfirmed) return;
+  const data = await response.json().catch(() => ({}));
+  showMatches(data);
+}
+
+function onFix(pos) {
+  const fix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  const moved = !lastFix || haversineM(lastFix, fix) > 30;
+  lastFix = fix;
+  if (photoConfirmed && confirmFix && haversineM(confirmFix, fix) > 150) {
+    clearJob("You moved. Confirm the pump again.");
+    openPlaceSheet();
+  }
+  if (!photoConfirmed && moved) refreshMatch();
+}
+
+function startFix() {
+  if (!navigator.geolocation || photoWatch != null) return;
+  if (!lastFix) whereEl.textContent = "Finding where you are...";
+  photoWatch = navigator.geolocation.watchPosition(onFix, () => {
+    whereEl.textContent = "Location is off. Search for the job, then tap it.";
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+
+function stopFix() {
+  if (photoWatch != null && navigator.geolocation) navigator.geolocation.clearWatch(photoWatch);
+  photoWatch = null;
+}
+
+async function startPhotoCamera() {
+  if (photoStream) return;
+  photoStream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false,
+  });
+  photoPreview.srcObject = photoStream;
+  await photoPreview.play();
+}
+
+function stopPhotoCamera() {
+  if (photoTimer) clearInterval(photoTimer);
+  photoTimer = null;
+  if (photoStream) photoStream.getTracks().forEach((track) => track.stop());
+  photoStream = null;
+  photoPreview.srcObject = null;
+}
+
+function startPhotoTimer() {
+  if (photoTimer) clearInterval(photoTimer);
+  const ms = Math.max(2000, (photoCfg.photo_interval_s || 5) * 1000);
+  photoTimer = setInterval(() => {
+    if (document.visibilityState !== "visible" || !photoConfirmed) return;
+    uploadStill("interval", false).catch(() => {});
+  }, ms);
+}
+
+async function openCamera() {
+  try {
+    await startPhotoCamera();
+    camBlocked.hidden = true;
+    $("snap").disabled = false;
+    setPhotoStatus("Live camera. A still is saved every " + photoCfg.photo_interval_s + " seconds when the picture changes.");
+  } catch (err) {
+    camBlocked.hidden = false;
+    $("snap").disabled = true;
+    setPhotoStatus("Camera permission was blocked.", "error");
+  }
+}
+
+function setTab(name) {
+  $("tab-talk").classList.toggle("on", name === "talk");
+  photoOpen.classList.toggle("on", name === "photos");
+  if (name === "talk") $("tab-talk").setAttribute("aria-current", "page");
+  else $("tab-talk").removeAttribute("aria-current");
+  if (name === "photos") photoOpen.setAttribute("aria-current", "page");
+  else photoOpen.removeAttribute("aria-current");
+}
+
+function openPlaceSheet() {
+  closeThread();
+  placeSheet.hidden = false;
+  if (!photoConfirmed) refreshMatch();
+  loadDirectory();
+}
+
+function closePhotos() {
+  photoPane.hidden = true;
+  setTab("talk");
+  stopPhotoCamera();
+  stopFix();
+  if (photoPoll) clearInterval(photoPoll);
+  photoPoll = null;
+  closeThread();
+}
+
+async function openPhotos() {
+  photoPane.hidden = false;
+  setTab("photos");
+  if (!photoConfirmed) {
+    clearJob("");
+    openPlaceSheet();
+  }
+  try {
+    const cfg = await fetch("/api/config").then((r) => r.json());
+    photoCfg = {
+      photo_interval_s: cfg.photo_interval_s || 5,
+      photo_review_recent: cfg.photo_review_recent || 8,
+      photo_dup_threshold: cfg.photo_dup_threshold || 18,
+    };
+  } catch (_err) { /* defaults stand */ }
+  await openCamera();
+  startPhotoTimer();
+  startFix();
+  if (photoPoll) clearInterval(photoPoll);
+  photoPoll = setInterval(() => { if (document.visibilityState === "visible") pollThread(); }, 4000);
+  pollThread();
+}
+
+photoOpen.addEventListener("click", () => {
+  if (photoPane.hidden) openPhotos();
+  else closePhotos();
+});
+$("tab-talk").addEventListener("click", () => { if (!photoPane.hidden) closePhotos(); });
+$("photo-close").addEventListener("click", closePhotos);
+$("cam-retry").addEventListener("click", openCamera);
+jobPill.addEventListener("click", openPlaceSheet);
+$("place-close").addEventListener("click", () => {
+  if (photoConfirmed) placeSheet.hidden = true;
+  else closePhotos();
+});
+
+function openThread() {
+  if (!photoConfirmed) {
+    setPhotoStatus("Confirm the pump first.", "error");
+    openPlaceSheet();
+    return;
+  }
+  threadSheet.hidden = false;
+  $("thread-composer-slot").append(composer);
+  threadBadge.hidden = true;
+  pollThread();
+}
+
+function closeThread() {
+  if (threadSheet.hidden) return;
+  threadSheet.hidden = true;
+  document.querySelector(".cam-bottom").prepend(composer);
+}
+$("thread-open").addEventListener("click", () => { if (threadOpen()) closeThread(); else openThread(); });
+$("thread-close").addEventListener("click", closeThread);
+
+document.addEventListener("visibilitychange", () => {
+  if (photoPane.hidden) return;
+  if (document.visibilityState === "hidden") stopFix();
+  else startFix();
+});
+
+$("snap").addEventListener("click", () => {
+  const snap = $("snap");
+  snap.classList.add("is-flash");
+  setTimeout(() => snap.classList.remove("is-flash"), 150);
+  uploadStill("tap", true).catch((err) => {
+    setPhotoStatus(err && err.message ? err.message : "Photo was not saved.", "error");
+  });
+});
+
+$("roll").addEventListener("change", async (event) => {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.type && file.type.startsWith("video/")) {
+    setPhotoStatus("Video is not saved. Choose a photo.", "error");
+    return;
+  }
+  if (!photoConfirmed || !photoCase) {
+    setPhotoStatus("Confirm the pump before a photo is saved.", "error");
+    openPlaceSheet();
+    return;
+  }
+  setPhotoStatus("Saving the photo...", "", true);
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxEdge = 1600;
+    const scale = Math.min(maxEdge / bitmap.width, maxEdge / bitmap.height, 1);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(16, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(16, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const b64 = canvas.toDataURL("image/jpeg", 0.82).split(",")[1];
+    const response = await fetch("/api/photos", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        case_id: photoCase.id,
+        jpeg_base64: b64,
+        caption: $("caption").value.trim(),
+        source: "upload",
+        lat: lastFix ? lastFix.lat : null,
+        lng: lastFix ? lastFix.lng : null,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setPhotoStatus(data.error || "Photo was not saved.", "error");
+      return;
+    }
+    const id = data.photo_id || (data.photo && data.photo.id);
+    if (id) tapIds.push(id);
+    setPhotoStatus("Photo from the camera roll saved.", "ok");
+  } catch (_err) {
+    setPhotoStatus("That photo could not be read. Choose a JPEG.", "error");
+  }
+});
+
+$("dictate").addEventListener("click", () => {
+  const input = $("caption");
+  const button = $("dictate");
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) {
+    input.focus();
+    setPhotoStatus("Tap the microphone on the keyboard to dictate.");
+    return;
+  }
+  const rec = new Rec();
+  rec.lang = "en-US";
+  rec.interimResults = false;
+  rec.onresult = (ev) => {
+    const said = ev.results[0][0].transcript;
+    input.value = (input.value ? input.value + " " : "") + said;
+  };
+  rec.onerror = () => {
+    input.focus();
+    setPhotoStatus("Tap the microphone on the keyboard to dictate.");
+  };
+  rec.onend = () => button.classList.remove("is-on");
+  try {
+    rec.start();
+    button.classList.add("is-on");
+    setPhotoStatus("Listening...");
+  } catch (_err) {
+    button.classList.remove("is-on");
+    input.focus();
+    setPhotoStatus("Tap the microphone on the keyboard to dictate.");
+  }
+});
+
+$("ask").addEventListener("click", () => {
+  const text = $("caption").value.trim();
+  if (!text) {
+    setPhotoStatus("Type or speak the question first.", "error");
+    $("caption").focus();
+    return;
+  }
+  const kind = (threadEl.querySelector(".msg:not(.pending)")) ? "followup" : "ask";
+  sendReview(kind, text);
+});
+
+$("caption").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    $("ask").click();
+  }
+});
+
+$("visit-done").addEventListener("click", () => {
+  const text = $("caption").value.trim();
+  sendReview("visit_done", text || "Visit done");
+});
+
+$("speech-mute").addEventListener("change", (event) => {
+  localStorage.setItem("pa_speech_mute", event.target.checked ? "1" : "0");
+  if (event.target.checked && window.speechSynthesis) window.speechSynthesis.cancel();
+});
+if (localStorage.getItem("pa_speech_mute") === "1") $("speech-mute").checked = true;
+
+// ---------- Typed client search on the confirm screen ----------
+// The phone holds every client, property and pump (GET /api/directory) and matches as you type:
+// partial names, missing letters, swapped letters ("rosa" or "cors" finds Corsa).
+// A pick here sets the job but never saves a GPS pin.
+
+let directory = null;
+let directoryLoading = null;
+let directoryError = "";
+let searchSeq = 0;
+let searchTimer = null;
+
+function norm(text) {
+  return String(text || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** Fewest edits (insert, delete, change, swap two letters) to find `q` somewhere inside `t`. */
+function editsToFind(q, t) {
+  const m = q.length, n = t.length;
+  if (!m) return 0;
+  let prev2 = null;
+  let prev = new Array(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) {
+    const cur = new Array(n + 1);
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = q[i - 1] === t[j - 1] ? 0 : 1;
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (prev2 && j > 1 && q[i - 1] === t[j - 2] && q[i - 2] === t[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur[j] = v;
+    }
+    prev2 = prev;
+    prev = cur;
+  }
+  return Math.min.apply(null, prev);
+}
+
+function allowedEdits(word) {
+  if (word.length <= 3) return 0;
+  if (word.length <= 5) return 1;
+  if (word.length <= 8) return 2;
+  return 3;
+}
+
+/** Cost of one typed word against one field: 0 word start, 0.5 inside a word, 1+ per typo. */
+function wordCost(word, field) {
+  if (!field) return Infinity;
+  if (field.startsWith(word) || field.includes(" " + word)) return 0;
+  if (field.includes(word)) return 0.5;
+  const squashed = field.replace(/ /g, "");
+  if (squashed.includes(word)) return 0.6;
+  const edits = editsToFind(word, squashed);
+  return edits <= allowedEdits(word) ? 1 + edits : Infinity;
+}
+
+function scoreEntry(words, entry) {
+  let total = 0;
+  for (const word of words) {
+    const best = Math.min(
+      wordCost(word, entry._client),
+      wordCost(word, entry._account),
+      wordCost(word, entry._pump) + 0.2,
+      wordCost(word, entry._address) + 0.4,
+      entry._case === word ? 0 : Infinity,
+    );
+    if (best === Infinity) return Infinity;
+    total += best;
+  }
+  return total;
+}
+
+function loadDirectory(force) {
+  if (directoryLoading) return directoryLoading;
+  if (directory && !force) return Promise.resolve(directory);
+  directoryLoading = fetch("/api/directory", { headers: authHeaders(false) })
+    .then((response) => response.json().then((data) => ({ ok: response.ok, data })))
+    .then(({ ok, data }) => {
+      directoryError = ok ? (data.error || "") : (data.error || "Could not load clients.");
+      const list = (data && data.pumps) || [];
+      directory = list.map((item) => ({
+        ...item,
+        _client: norm(item.client_name),
+        _account: norm(item.account_name),
+        _pump: norm(item.pump_name),
+        _address: norm(item.address),
+        _case: item.case_id ? String(item.case_id) : "",
+      }));
+      return directory;
+    })
+    .catch(() => {
+      directoryError = "No connection. Search needs signal.";
+      return directory;
+    })
+    .finally(() => {
+      directoryLoading = null;
+      const q = $("photo-property").value.trim();
+      if (q && !placeSheet.hidden) runSearch(q);
+    });
+  return directoryLoading;
+}
+
+function groupResults(scored) {
+  const groups = new Map();
+  scored.forEach(({ entry, score }) => {
+    const key = entry._client || entry._address || "job " + entry.case_id;
+    let group = groups.get(key);
+    if (!group) {
+      group = { name: entry.client_name || entry.address || "Job", score, items: [], addresses: new Set() };
+      groups.set(key, group);
+    }
+    group.score = Math.min(group.score, score);
+    group.items.push({ entry, score });
+    if (entry.address) group.addresses.add(entry.address);
+  });
+  return Array.from(groups.values()).sort((a, b) => a.score - b.score || a.name.localeCompare(b.name));
+}
+
+function highlight(text, words) {
+  const span = el("span");
+  const lower = String(text || "").toLowerCase();
+  let at = -1, len = 0;
+  for (const word of words) {
+    const i = lower.indexOf(word);
+    if (i >= 0 && word.length > len) { at = i; len = word.length; }
+  }
+  if (at < 0) { span.textContent = text; return span; }
+  span.append(document.createTextNode(text.slice(0, at)), el("mark", "", text.slice(at, at + len)), document.createTextNode(text.slice(at + len)));
+  return span;
+}
+
+function pumpButton(entry, words) {
+  const button = el("button", "pump");
+  button.type = "button";
+  button.append(icon("drop"));
+  const text = el("span", "pump-text");
+  const name = el("span", "pump-name");
+  name.append(highlight(entry.pump_name || "Pump job", words));
+  text.append(name);
+  const bits = [];
+  if (entry.address) bits.push(entry.address);
+  if (entry.case_id) bits.push("#" + entry.case_id);
+  if (entry.pinned) bits.push("GPS pinned");
+  if (bits.length) text.append(el("span", "pump-sub", bits.join(" · ")));
+  button.append(text);
+  if (entry.case_id) {
+    button.append(el("span", "pump-go", "Use"));
+    button.addEventListener("click", () => {
+      confirmJob({
+        case_id: entry.case_id,
+        pump_name: entry.pump_name,
+        client_name: entry.client_name,
+        address: entry.address,
+      }, { pin: false });
+    });
+  } else {
+    button.disabled = true;
+    button.append(el("span", "pump-sub", "No open job"));
+  }
+  return button;
+}
+
+function renderGroups(groups, words) {
+  photoResults.replaceChildren();
+  groups.slice(0, 8).forEach((group) => {
+    const li = el("li", "result");
+    const head = el("div", "result-head");
+    head.append(el("span", "row-ic tint-gray"));
+    head.firstChild.append(icon("person"));
+    const text = el("div", "row-text");
+    const name = el("span", "result-name");
+    name.append(highlight(group.name, words));
+    text.append(name);
+    const addrs = Array.from(group.addresses).filter((addr) => addr !== group.name);
+    const pumpCount = group.items.length;
+    const summary = (addrs.length > 1 ? addrs.length + " properties · " : addrs.length ? addrs[0] + " · " : "")
+      + pumpCount + (pumpCount === 1 ? " pump" : " pumps");
+    text.append(el("span", "result-addr", summary));
+    head.append(text);
+    li.append(head);
+    const items = group.items.sort((a, b) => (b.entry.case_id ? 1 : 0) - (a.entry.case_id ? 1 : 0) || a.score - b.score);
+    items.slice(0, 6).forEach(({ entry }) => li.append(pumpButton(entry, words)));
+    if (items.length > 6) li.append(el("p", "result-more", "+" + (items.length - 6) + " more pumps. Type more of the name."));
+    photoResults.append(li);
+  });
+}
+
+/** Server search for things the directory does not hold (PO, invoice numbers, notes). */
+async function serverSearch(q, seq) {
+  let data = {};
+  try {
+    const response = await fetch("/api/properties?q=" + encodeURIComponent(q), { headers: authHeaders(false) });
+    data = await response.json().catch(() => ({}));
+  } catch (_err) {
+    data = { error: "No connection. Search needs signal." };
+  }
+  if (seq !== searchSeq) return;
+  photoResults.replaceChildren();
+  (data.jobs || []).forEach((job) => {
+    const li = el("li");
+    li.append(pickButton(jobTitle(job), jobSub(job), "", () => confirmJob(job, { pin: false })));
+    photoResults.append(li);
+  });
+  if (data.error) photoResults.append(stateRow(data.error, "error"));
+  else if (!photoResults.children.length) photoResults.append(stateRow("No client, property or pump matches “" + q + "”."));
+}
+
+function runSearch(raw) {
+  const seq = ++searchSeq;
+  const q = norm(raw);
+  if (!q) {
+    photoResults.replaceChildren();
+    return;
+  }
+  if (!directory) {
+    if (directoryLoading) {
+      photoResults.replaceChildren(stateRow("Loading clients", "loading"));
+      return;
+    }
+    photoResults.replaceChildren(stateRow("Searching", "loading"));
+    serverSearch(raw.trim(), seq);
+    return;
+  }
+  const words = q.split(" ").filter(Boolean);
+  const scored = [];
+  directory.forEach((entry) => {
+    const score = scoreEntry(words, entry);
+    if (score !== Infinity) scored.push({ entry, score });
+  });
+  scored.sort((a, b) => a.score - b.score);
+  if (scored.length) {
+    renderGroups(groupResults(scored.slice(0, 60)), words);
+    if (directoryError) photoResults.append(stateRow(directoryError, "error"));
+    return;
+  }
+  photoResults.replaceChildren(stateRow("Searching", "loading"));
+  serverSearch(raw.trim(), seq);
+}
+
+$("photo-property").addEventListener("focus", () => {
+  // Keep the field and its first results above the keyboard.
+  const form = $("photo-search-form");
+  setTimeout(() => form.scrollIntoView({ block: "start", behavior: "smooth" }), 250);
+});
+
+$("photo-property").addEventListener("input", (event) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  const value = event.target.value;
+  searchTimer = setTimeout(() => runSearch(value), 120);
+});
+
+$("photo-search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (searchTimer) clearTimeout(searchTimer);
+  const input = $("photo-property");
+  input.blur();
+  runSearch(input.value);
 });

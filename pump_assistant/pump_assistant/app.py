@@ -18,7 +18,7 @@ from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
 from pump_assistant.library_index import Library
 from pump_assistant.notes import NoteLedger
-from pump_assistant.pumps_api import PumpsClient, PumpsError, UpstreamAuthError
+from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, XAIConnection
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
@@ -153,6 +153,9 @@ def create_app(
             "vision_provider": vision.provider,
             "vision_model": vision.model,
             "scada_provider": app.state.scada.name,
+            "photo_interval_s": settings.photo_interval_s,
+            "photo_review_recent": settings.photo_review_recent,
+            "photo_dup_threshold": settings.photo_dup_threshold,
         }
 
     @app.get("/api/latency")
@@ -177,16 +180,204 @@ def create_app(
         sites = app.state.library.site_equipment(q).get("results", []) if q.strip() else []
         return {"jobs": jobs[:20], "sites": sites[:8], "error": error}
 
-    @app.post("/api/locate")
-    async def locate(request: Request):
-        """GPS / Jobber-visit matching is a later hook. Stage 1 always asks the tech to pick."""
+    @app.get("/api/directory")
+    async def directory(request: Request):
+        """Every client, property and pump the phone can pick from, for typed search on the confirm screen.
+
+        Read-only: the open-job list and the Pumps site list, both already on the allowlist. The phone
+        matches typos and partial names itself. Picking from this list never saves a GPS pin.
+        """
         if not device_from(request):
             return JSONResponse({"error": "Unknown device"}, status_code=401)
-        return {
-            "matched": False,
-            "hook": "gps_jobber_visit",
-            "message": "Pick the property. GPS matching is not on yet.",
-        }
+
+        async def read(call):
+            try:
+                return await call, ""
+            except UpstreamAuthError:
+                return None, "Pumps rejected the key"
+            except PumpsError as exc:
+                return None, str(exc)[:200]
+
+        (jobs_payload, jobs_error), (sites_payload, sites_error) = await asyncio.gather(
+            read(pumps.search_jobs("")), read(pumps.sites()))
+        pumps_by_case: dict[int, dict] = {}
+        others: list[dict] = []
+        for job in (jobs_payload or {}).get("jobs") or []:
+            if not isinstance(job, dict) or not str(job.get("id") or "").isdigit():
+                continue
+            prop = job.get("property") if isinstance(job.get("property"), dict) else {}
+            pumps_by_case[int(job["id"])] = {
+                "case_id": int(job["id"]),
+                "client_name": str(job.get("client_name") or job.get("account_name") or ""),
+                "account_name": str(job.get("account_name") or ""),
+                "address": str(job.get("site") or prop.get("label") or ""),
+                "pump_name": str(job.get("title") or ""),
+                "pinned": False,
+            }
+        for site in (sites_payload or {}).get("sites") or []:
+            if not isinstance(site, dict):
+                continue
+            case_id = site.get("case_id")
+            entry = {
+                "case_id": int(case_id) if str(case_id or "").isdigit() else None,
+                "client_name": str(site.get("client_name") or ""),
+                "account_name": "",
+                "address": str(site.get("address") or ""),
+                "pump_name": str(site.get("pump_name") or ""),
+                "pinned": site.get("source") == "tech",
+            }
+            known = pumps_by_case.get(entry["case_id"]) if entry["case_id"] else None
+            if known:
+                known["pinned"] = entry["pinned"]
+                known["address"] = known["address"] or entry["address"]
+                known["client_name"] = known["client_name"] or entry["client_name"]
+            elif entry["case_id"] is None:
+                # A maintenance property with no open job. Shown so the tech knows it exists, not pickable.
+                others.append(entry)
+            # A site whose job is closed is left out: photos go on open jobs.
+        error = jobs_error or sites_error
+        return {"pumps": list(pumps_by_case.values()) + others, "error": error if not pumps_by_case else ""}
+
+    @app.post("/api/locate")
+    async def locate(request: Request):
+        """Match the phone's current fix to a pump. Nothing is stored here (no location trail)."""
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = {}
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        lat, lng = body.get("lat"), body.get("lng", body.get("lon"))
+        base = {"matched": False, "hook": "gps_jobber_visit", "job": None, "alternatives": [], "sites": []}
+        if lat is None or lng is None:
+            base["message"] = "Location is off. Search for the job, then confirm it."
+            return base
+        try:
+            found = await pumps.locate(float(lat), float(lng))
+        except Exception:
+            base["message"] = "Could not match this spot. Search for the job."
+            return base
+        if not isinstance(found, dict):
+            base["message"] = "Could not match this spot. Search for the job."
+            return base
+        message = "Confirm this pump before photos are saved."
+        if not found.get("matched"):
+            message = "No pump pin is close. Pick the job, then confirm it."
+        return {**base, **found, "hook": "gps_jobber_visit", "message": message}
+
+    def _device(request: Request):
+        return device_from(request)
+
+    @app.post("/api/photos")
+    async def post_photo(request: Request):
+        found = _device(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Photo was empty"}, status_code=400)
+        try:
+            result = await pumps.upload_photo(
+                case_id=int(body.get("case_id") or 0),
+                content_base64=str(body.get("jpeg_base64") or body.get("content_base64") or ""),
+                caption=str(body.get("caption") or ""),
+                device_name=found["name"],
+                source=str(body.get("source") or "tap"),
+                lat=body.get("lat"),
+                lng=body.get("lng"),
+            )
+        except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+        return result
+
+    @app.get("/api/photos")
+    async def get_photos(request: Request, case_id: int = 0):
+        if not _device(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        try:
+            return await pumps.job_photos(case_id)
+        except (PumpsError, DisallowedAction, ValueError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+
+    @app.get("/api/thread")
+    async def get_thread(request: Request, case_id: int = 0):
+        if not _device(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        try:
+            return await pumps.job_thread(case_id)
+        except (PumpsError, DisallowedAction, ValueError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+
+    @app.post("/api/reviews")
+    async def post_review(request: Request):
+        found = _device(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Nothing to send"}, status_code=400)
+        ids = []
+        for item in body.get("photo_ids") or []:
+            try:
+                ids.append(int(item))
+            except (TypeError, ValueError):
+                continue
+        try:
+            return await pumps.request_review(
+                case_id=int(body.get("case_id") or 0),
+                request_type=str(body.get("request_type") or ""),
+                question=str(body.get("question") or ""),
+                photo_ids=ids,
+                device_name=found["name"],
+            )
+        except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+
+    @app.post("/api/steps")
+    async def post_steps(request: Request):
+        if not _device(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Nothing to tick"}, status_code=400)
+        done = []
+        for item in body.get("done") or []:
+            try:
+                done.append(int(item))
+            except (TypeError, ValueError):
+                continue
+        try:
+            return await pumps.tick_steps(
+                case_id=int(body.get("case_id") or 0),
+                message_id=int(body.get("message_id") or 0),
+                done=done,
+            )
+        except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+
+    @app.post("/api/sites/confirm")
+    async def confirm_site(request: Request):
+        found = _device(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "No location"}, status_code=400)
+        try:
+            return await pumps.confirm_pump_location(
+                case_id=int(body.get("case_id") or 0),
+                lat=float(body.get("lat")),
+                lng=float(body.get("lng")),
+                pump_name=str(body.get("pump_name") or ""),
+                client_name=str(body.get("client_name") or ""),
+                address=str(body.get("address") or ""),
+                device_name=found["name"],
+            )
+        except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
 
     @app.get("/api/scada-setup")
     def scada_setup(request: Request):

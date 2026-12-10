@@ -48,7 +48,11 @@ def test_every_disallowed_write_is_blocked_before_http():
     asyncio.run(run())
     assert seen == []
     assert "add_note" not in UPSTREAM_WRITE_ACTIONS
-    assert ALLOWED_WRITE_ACTIONS == frozenset({"add_note"})
+    assert ALLOWED_WRITE_ACTIONS == frozenset({
+        "add_note", "upload_photo", "request_review", "tick_steps", "confirm_pump_location",
+    })
+    for blocked in ("set_photo_flags", "reply_to_tech", "delete_photo", "delete"):
+        assert blocked not in ALLOWED_WRITE_ACTIONS
     for name in ("ok_to_pay", "untrack", "attach_doc", "scada_renewal", "set_step", "link_quote", "link_invoice"):
         assert name in UPSTREAM_WRITE_ACTIONS
 
