@@ -183,6 +183,7 @@ let watchIntervalMs = 3000;
 let player = null;
 let playAt = 0;
 let playCtx = null;
+const playing = new Set();
 let frameSource = null;
 let audioSource = null;
 let live = false;
@@ -308,6 +309,15 @@ function playPcm(int16, rate) {
   const start = Math.max(ctx.currentTime + 0.05, playAt);
   source.start(start);
   playAt = start + buffer.duration;
+  playing.add(source);
+  source.onended = () => playing.delete(source);
+}
+
+/** Barge-in: drop everything already queued so the tech can talk over the assistant. */
+function stopPlayback() {
+  playing.forEach((source) => { try { source.stop(); } catch (_err) { /* already ended */ } });
+  playing.clear();
+  playAt = 0;
 }
 
 function send(obj) {
@@ -419,6 +429,10 @@ function handle(msg) {
     setStatus(labels[msg.status] || msg.status, live ? "live" : "");
     return;
   }
+  if (msg.type === "interrupt") {
+    stopPlayback();
+    return;
+  }
   if (msg.type === "audio" && msg.pcm_b64) {
     playPcm(pcmFromB64(msg.pcm_b64), msg.rate || 24000);
     return;
@@ -453,6 +467,7 @@ function handle(msg) {
     return;
   }
   if (msg.type === "error") {
+    if (msg.code === "vision") setStatus("Camera can't be read", "error");
     addCaption("\n" + (msg.error || "Error"));
   }
 }

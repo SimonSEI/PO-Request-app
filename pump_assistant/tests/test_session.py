@@ -306,3 +306,56 @@ def test_typed_search_pick_never_saves_a_pin():
     assert 'rel="manifest"' in html and "apple-touch-icon" in html
     assert 'apple-mobile-web-app-title" content="Pump Assistant"' in html
     assert "viewport-fit=cover" in html
+
+
+def test_talking_over_the_assistant_stops_its_reply(tmp_path, settings):
+    async def run():
+        session, xai, _pumps = build(tmp_path, settings)
+        await session.start()
+        await session.on_xai_event({"type": "response.created", "response": {"id": "r1"}})
+        await session.on_xai_event({"type": "response.output_audio.delta", "response_id": "r1", "delta": "AAAA"})
+        assert any(m.get("type") == "audio" for m in session.emitted)
+        before = len(session.emitted)
+        await session.on_xai_event({"type": "input_audio_buffer.speech_started"})
+        assert {"type": "interrupt"} in session.emitted[before:]
+        assert {"type": "response.cancel"} in xai.sent
+        # Late audio and captions from the reply that was talked over are dropped.
+        after = len(session.emitted)
+        await session.on_xai_event({"type": "response.output_audio.delta", "response_id": "r1", "delta": "AAAA"})
+        await session.on_xai_event({"type": "response.output_audio_transcript.delta", "response_id": "r1", "delta": "late"})
+        assert session.emitted[after:] == []
+        # The next reply plays.
+        mark = len(session.emitted)
+        await session.on_xai_event({"type": "response.created", "response": {"id": "r2"}})
+        await session.on_xai_event({"type": "response.output_audio.delta", "response_id": "r2", "delta": "AAAA"})
+        assert any(m.get("type") == "audio" for m in session.emitted[mark:])
+
+    asyncio.run(run())
+
+
+def test_vision_out_of_credit_is_shown_once_and_watch_backs_off(tmp_path, settings):
+    from pump_assistant.vision import VisionError
+
+    clock = Clock()
+
+    class Broke(ScriptedVision):
+        async def describe(self, request):
+            self.calls += 1
+            raise VisionError("Vision is out of credit. The xAI account needs credit added before the camera can be read.")
+
+    async def run():
+        vision = Broke(clock)
+        session, xai, _pumps = build(tmp_path, settings, vision=vision, clock=clock)
+        await session.start()
+        session.watch_enabled = True
+        await session.on_client_message({"type": "frame", "purpose": "watch", "jpeg_b64": jpeg_b64("white")})
+        await asyncio.wait_for(session.idle.wait(), 1)
+        clock.advance(5)
+        await session.on_client_message({"type": "frame", "purpose": "watch", "jpeg_b64": jpeg_b64("black")})
+        await asyncio.sleep(0.01)
+        assert vision.calls == 1  # paused after the failure, not retried every frame
+        errors = [m for m in session.emitted if m.get("code") == "vision"]
+        assert len(errors) == 1
+        assert "out of credit" in errors[0]["error"]
+
+    asyncio.run(run())

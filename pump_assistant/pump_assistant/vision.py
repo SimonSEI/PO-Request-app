@@ -125,6 +125,10 @@ class XaiVisionProvider:
         )
         if response.status_code == 401:
             raise VisionError("Vision rejected the key")
+        if response.status_code == 402:
+            raise VisionError("Vision is out of credit. The xAI account needs credit added before the camera can be read.")
+        if response.status_code == 429:
+            raise VisionError("Vision is busy (rate limited). Try again in a moment.")
         if response.status_code >= 400:
             raise VisionError(f"Vision returned {response.status_code}")
         text = extract_output_text(response.json())

@@ -98,6 +98,11 @@ class VoiceSession:
         self._turn: dict | None = None
         self._ping_sent_ms: float | None = None
         self._response_open = False
+        self._current_rid = ""
+        # A reply the tech talked over. Its remaining audio and captions are dropped.
+        self._drop_rid = ""
+        self._vision_error = ""
+        self._watch_pause_until = 0.0
 
     def emit(self, msg: dict) -> None:
         self.emitted.append(msg)
@@ -222,6 +227,12 @@ class VoiceSession:
             return
         if etype == "input_audio_buffer.speech_started":
             self.hold_model_audio = False
+            # Barge-in: the tech started talking. The phone stops what it is playing, and the
+            # reply in progress is cancelled, unless it is a forced read-back (a note being confirmed).
+            self.emit({"type": "interrupt"})
+            if self._response_open and self._current_rid and self._current_rid not in self._force_ids:
+                self._drop_rid = self._current_rid
+                await self.xai.send({"type": "response.cancel"})
             self.emit({"type": "status", "status": "listening"})
             return
         if etype == "conversation.item.input_audio_transcription.completed":
@@ -231,6 +242,7 @@ class VoiceSession:
         if etype == "response.created":
             self._response_open = True
             rid = str(event.get("response_id") or (event.get("response") or {}).get("id") or "")
+            self._current_rid = rid
             if self._pending_force and rid:
                 self._pending_force -= 1
                 self._force_ids.add(rid)
@@ -239,6 +251,8 @@ class VoiceSession:
             await self._audio_out(event)
             return
         if etype in {"response.output_audio_transcript.delta", "response.audio_transcript.delta"}:
+            if self._drop_rid and str(event.get("response_id") or "") == self._drop_rid:
+                return
             if not self.hold_model_audio:
                 delta = str(event.get("delta") or "")
                 if delta:
@@ -282,6 +296,8 @@ class VoiceSession:
 
     async def _audio_out(self, event: dict) -> None:
         rid = str(event.get("response_id") or "")
+        if self._drop_rid and rid == self._drop_rid:
+            return
         forced = rid in self._force_ids or (self._pending_force and not rid)
         if self.hold_model_audio and not forced:
             return
@@ -517,7 +533,8 @@ class VoiceSession:
                 task_context=self._task_context(),
             ))
         except VisionError as exc:
-            return {"error": str(exc), "saw": False}
+            self._report_vision_error(str(exc))
+            return {"error": str(exc) + " Say you cannot see right now and why.", "saw": False}
         vision_ms = (self.clock() - vision_started) * 1000.0
         if self._turn is not None:
             self._turn.update({
@@ -530,6 +547,7 @@ class VoiceSession:
                 "kind": "vision",
             })
         self.frame_gate.remember(frame["jpeg"], self.clock())
+        self._vision_error = ""
         return {
             "saw": True,
             "provider": result.provider,
@@ -538,7 +556,15 @@ class VoiceSession:
             "note": "This is the only thing you can see. Do not add details.",
         }
 
+    def _report_vision_error(self, message: str) -> None:
+        """Show a vision failure on the phone once, not on every frame."""
+        if message != self._vision_error:
+            self._vision_error = message
+            self.emit({"type": "error", "error": message, "code": "vision"})
+
     async def _watch(self, frame: dict) -> None:
+        if frame["received"] < self._watch_pause_until:
+            return
         if not self.frame_gate.allow_watch(frame["jpeg"], frame["received"]):
             return
         vision_started = self.clock()
@@ -550,8 +576,11 @@ class VoiceSession:
                 task_context=self._task_context(),
                 previous_note=self.last_watch_note,
             ))
-        except VisionError:
-            log.info("watch vision failed provider=%s model=%s", self.vision.provider, self.vision.model)
+        except VisionError as exc:
+            log.info("watch vision failed provider=%s model=%s error=%s", self.vision.provider, self.vision.model, exc)
+            self._report_vision_error(str(exc))
+            # Do not retry a failing paid call every few seconds.
+            self._watch_pause_until = self.clock() + 60.0
             return
         vision_ms = (self.clock() - vision_started) * 1000.0
         upload = self.clock_sync.upload_ms(client_sent_ms=frame.get("client_sent_ms"), server_recv_ms=frame["received"] * 1000.0)
