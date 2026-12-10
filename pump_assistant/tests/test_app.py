@@ -70,3 +70,52 @@ def test_websocket_ready(tmp_path, settings):
             update = holder["xai"].sent[0]["session"]
             assert update["turn_detection"]["type"] == "server_vad"
             assert update["resumption"]["enabled"] is True
+
+
+def test_directory_lists_clients_and_pumps_read_only(tmp_path, settings):
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/agent/jobs"):
+            return httpx.Response(200, json={"jobs": [
+                {"id": 7, "title": "Main pump", "client_name": "Corsa HOA", "site": "1 Corsa Way",
+                 "property": {"id": "p1", "label": ""}},
+                {"id": 8, "title": "Booster", "client_name": "", "account_name": "Coral Ridge", "site": "",
+                 "property": {"id": "", "label": "5 Ridge Rd"}},
+            ]})
+        if request.url.path.endswith("/agent/sites"):
+            return httpx.Response(200, json={"sites": [
+                {"site_id": 1, "case_id": 7, "client_name": "Corsa HOA", "address": "1 Corsa Way",
+                 "pump_name": "Main pump", "source": "tech"},
+                {"site_id": 2, "case_id": 99, "client_name": "Old Job", "address": "x", "pump_name": "Closed",
+                 "source": "address"},
+                {"site_id": 3, "case_id": None, "client_name": "Bonita Bay", "address": "2 Bay Rd",
+                 "pump_name": "", "source": "address"},
+            ]})
+        return httpx.Response(404, json={"success": False})
+
+    application = create_app(settings, pumps_transport=httpx.MockTransport(handler))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        assert client.get("/api/directory").status_code == 401
+        body = client.get("/api/directory", headers={"Authorization": "Bearer " + token}).json()
+    assert body["error"] == ""
+    by_case = {item["case_id"]: item for item in body["pumps"]}
+    assert by_case[7]["pinned"] is True
+    assert by_case[7]["client_name"] == "Corsa HOA"
+    assert by_case[8]["client_name"] == "Coral Ridge"
+    assert by_case[8]["address"] == "5 Ridge Rd"
+    assert 99 not in by_case  # a closed job's site is not offered
+    assert by_case[None]["client_name"] == "Bonita Bay"  # shown, not pickable
+    assert all(method == "GET" for method, _path, _params in seen)
+    assert ("GET", "/pumps/api/agent/jobs", {"status": "open", "q": ""}) in seen
+
+
+def test_directory_reports_upstream_error(tmp_path, settings):
+    application = create_app(settings, pumps_transport=httpx.MockTransport(lambda request: httpx.Response(401)))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        body = client.get("/api/directory", headers={"Authorization": "Bearer " + token}).json()
+    assert body["pumps"] == []
+    assert body["error"] == "Pumps rejected the key"

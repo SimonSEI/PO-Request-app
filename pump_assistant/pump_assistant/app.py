@@ -180,6 +180,64 @@ def create_app(
         sites = app.state.library.site_equipment(q).get("results", []) if q.strip() else []
         return {"jobs": jobs[:20], "sites": sites[:8], "error": error}
 
+    @app.get("/api/directory")
+    async def directory(request: Request):
+        """Every client, property and pump the phone can pick from, for typed search on the confirm screen.
+
+        Read-only: the open-job list and the Pumps site list, both already on the allowlist. The phone
+        matches typos and partial names itself. Picking from this list never saves a GPS pin.
+        """
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+
+        async def read(call):
+            try:
+                return await call, ""
+            except UpstreamAuthError:
+                return None, "Pumps rejected the key"
+            except PumpsError as exc:
+                return None, str(exc)[:200]
+
+        (jobs_payload, jobs_error), (sites_payload, sites_error) = await asyncio.gather(
+            read(pumps.search_jobs("")), read(pumps.sites()))
+        pumps_by_case: dict[int, dict] = {}
+        others: list[dict] = []
+        for job in (jobs_payload or {}).get("jobs") or []:
+            if not isinstance(job, dict) or not str(job.get("id") or "").isdigit():
+                continue
+            prop = job.get("property") if isinstance(job.get("property"), dict) else {}
+            pumps_by_case[int(job["id"])] = {
+                "case_id": int(job["id"]),
+                "client_name": str(job.get("client_name") or job.get("account_name") or ""),
+                "account_name": str(job.get("account_name") or ""),
+                "address": str(job.get("site") or prop.get("label") or ""),
+                "pump_name": str(job.get("title") or ""),
+                "pinned": False,
+            }
+        for site in (sites_payload or {}).get("sites") or []:
+            if not isinstance(site, dict):
+                continue
+            case_id = site.get("case_id")
+            entry = {
+                "case_id": int(case_id) if str(case_id or "").isdigit() else None,
+                "client_name": str(site.get("client_name") or ""),
+                "account_name": "",
+                "address": str(site.get("address") or ""),
+                "pump_name": str(site.get("pump_name") or ""),
+                "pinned": site.get("source") == "tech",
+            }
+            known = pumps_by_case.get(entry["case_id"]) if entry["case_id"] else None
+            if known:
+                known["pinned"] = entry["pinned"]
+                known["address"] = known["address"] or entry["address"]
+                known["client_name"] = known["client_name"] or entry["client_name"]
+            elif entry["case_id"] is None:
+                # A maintenance property with no open job. Shown so the tech knows it exists, not pickable.
+                others.append(entry)
+            # A site whose job is closed is left out: photos go on open jobs.
+        error = jobs_error or sites_error
+        return {"pumps": list(pumps_by_case.values()) + others, "error": error if not pumps_by_case else ""}
+
     @app.post("/api/locate")
     async def locate(request: Request):
         """Match the phone's current fix to a pump. Nothing is stored here (no location trail)."""

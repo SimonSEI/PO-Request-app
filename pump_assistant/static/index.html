@@ -4,103 +4,281 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="application-name" content="Pump Assistant">
+  <meta name="apple-mobile-web-app-title" content="Pump Assistant">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no">
   <title>Pump Assistant</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <main>
-    <header>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h2l1.6-2.2h5.8L16.5 6h2A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="12.8" r="3.6"/></symbol>
+    <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.8" cy="9.6" r="1.7"/><path d="m21 15.5-4.6-4.6L7 20"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m20 20-4.6-4.6"/></symbol>
+    <symbol id="i-location" viewBox="0 0 24 24"><path d="M20.5 3.5 3.5 10.6l7 2.9 2.9 7z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.9-6.5-11.2a6.5 6.5 0 0 1 13 0C18.5 15.1 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.4 2.8 2.8L16.2 9.6"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-5 3.5V17h-.5A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5.5M6 11.5l6-6 6 6"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.2v5.6h3.6L12.5 19V5L7.6 9.2z"/><path d="M16 8.6a5 5 0 0 1 0 6.8M18.6 6a8.6 8.6 0 0 1 0 12"/></symbol>
+    <symbol id="i-speaker-off" viewBox="0 0 24 24"><path d="M4 9.2v5.6h3.6L12.5 19V5L7.6 9.2z"/><path d="m16 9.5 5 5m0-5-5 5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-glasses" viewBox="0 0 24 24"><circle cx="6.5" cy="14.5" r="3.5"/><circle cx="17.5" cy="14.5" r="3.5"/><path d="M10 14h4M3 14.5 4.8 7.5H7M21 14.5l-1.8-7H17"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="m3 3 18 18M8.6 16.2a5 5 0 0 1 6.2-.6M5.2 12.7a10 10 0 0 1 4.2-2.4M14.6 10.2a10 10 0 0 1 4.2 2.4M2 9.2a15 15 0 0 1 4-2.6M10.8 5.1A15 15 0 0 1 22 9.2M12 19.5h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.2 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4"/><path d="m10.9 12.6 9.1-9.1M16.5 7l2.5 2.5M14.2 9.3l2 2"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.2 17.5a9 9 0 1 1 15.6 0"/><path d="m12 13.5 4-4.5"/><circle cx="12" cy="13.5" r="1.2"/></symbol>
+  </svg>
+
+  <div id="offline" class="offline" role="status" hidden>
+    <svg class="ic"><use href="#i-wifi-off"/></svg>
+    <span>No signal. Nothing sends until you're back.</span>
+  </div>
+
+  <main id="login-screen" class="login">
+    <div class="login-brand">
+      <img src="/static/icon-180.png" alt="" class="login-icon" width="88" height="88">
       <h1>Pump Assistant</h1>
-      <p class="sub">Stahlman-England Irrigation</p>
+      <p class="muted">Stahlman-England Irrigation</p>
+    </div>
+    <form id="login" class="card login-card" novalidate>
+      <label for="token" class="field-label">Device token</label>
+      <div class="field">
+        <svg class="ic field-ic"><use href="#i-key"/></svg>
+        <input id="token" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Paste the token for this phone">
+      </div>
+      <p id="login-error" class="inline-error" role="alert" hidden></p>
+      <button type="submit" id="login-submit" class="btn btn-primary btn-block">Save on this device</button>
+      <p class="hint">You only do this once. The token stays on this phone.</p>
+    </form>
+  </main>
+
+  <div id="call" class="shell" hidden>
+    <header class="appbar">
+      <div class="appbar-text">
+        <h1>Pump Assistant</h1>
+        <p id="who" class="muted"></p>
+      </div>
+      <span id="conn" class="pill pill-wait"><span class="dot"></span><span id="conn-text">Connecting</span></span>
     </header>
 
-    <form id="login" class="card">
-      <label for="token">Device token</label>
-      <input id="token" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-      <button type="submit">Save on this device</button>
-      <p id="login-error" class="error" hidden></p>
+    <div class="scroll" id="talk-pane">
+      <div id="lost" class="banner banner-danger" role="alert" hidden>
+        <span class="spinner spinner-light"></span>
+        <span>Connection lost. Reconnecting.</span>
+      </div>
+
+      <section class="group">
+        <h2 class="group-title">Property</h2>
+        <div class="card">
+          <form id="property-form" class="search-row" role="search">
+            <div class="field">
+              <svg class="ic field-ic"><use href="#i-search"/></svg>
+              <input id="property" type="search" placeholder="Search a site or client" enterkeyhint="search" autocomplete="off">
+            </div>
+            <button type="submit" id="search" class="btn btn-tinted">Search</button>
+          </form>
+          <ul id="results" class="list"></ul>
+          <p id="loaded" class="muted small"></p>
+          <button type="button" id="locate" class="btn btn-plain btn-block">
+            <svg class="ic"><use href="#i-location"/></svg>Find by location
+          </button>
+        </div>
+      </section>
+
+      <section class="talk-hero">
+        <button type="button" id="talk" class="talk" aria-label="Talk">
+          <svg class="ic talk-ic"><use href="#i-mic"/></svg>
+          <span id="talk-label">Talk</span>
+        </button>
+        <p id="status" class="talk-status" aria-live="polite">Ready</p>
+      </section>
+
+      <section class="group">
+        <div class="card card-flush">
+          <div class="preview-wrap">
+            <video id="preview" playsinline muted autoplay></video>
+            <div class="preview-empty">
+              <svg class="ic"><use href="#i-camera"/></svg>
+              <span>The camera turns on when you tap Talk</span>
+            </div>
+          </div>
+          <div id="captions" class="captions" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2 class="group-title">Options</h2>
+        <div class="card card-list">
+          <label class="toggle-row">
+            <span class="row-ic tint-blue"><svg class="ic"><use href="#i-eye"/></svg></span>
+            <span class="row-text"><span class="row-title">Watch mode</span>
+              <span class="row-sub">Off by default. When on, the camera is checked every few seconds and the assistant speaks only if something relevant changes.</span></span>
+            <input type="checkbox" id="watch" class="switch" role="switch">
+          </label>
+          <label class="toggle-row">
+            <span class="row-ic tint-gray"><svg class="ic"><use href="#i-glasses"/></svg></span>
+            <span class="row-text"><span class="row-title">16 kHz mic</span><span class="row-sub">Glasses test</span></span>
+            <input type="checkbox" id="glasses" class="switch" role="switch">
+          </label>
+        </div>
+      </section>
+
+      <p class="footer-link"><a href="/dashboard"><svg class="ic"><use href="#i-gauge"/></svg>Latency</a></p>
+    </div>
+
+    <form id="typed" class="composer-bar">
+      <div class="field field-pill">
+        <svg class="ic field-ic"><use href="#i-keyboard"/></svg>
+        <input id="typed-text" placeholder="Or type" autocomplete="off" enterkeyhint="send">
+      </div>
+      <button type="submit" class="btn-round btn-primary" aria-label="Send"><svg class="ic"><use href="#i-send"/></svg></button>
     </form>
 
-    <section id="call" hidden>
-      <p id="who" class="sub"></p>
-      <label for="property">Property</label>
-      <div class="row">
-        <input id="property" placeholder="Search a site or client" enterkeyhint="search">
-        <button type="button" id="search">Search</button>
-      </div>
-      <ul id="results"></ul>
-      <p id="loaded" class="sub"></p>
-      <button type="button" id="locate" class="secondary">Find by location</button>
+    <nav class="tabbar" aria-label="Sections">
+      <button type="button" id="tab-talk" class="tab on" aria-current="page">
+        <svg class="ic"><use href="#i-mic"/></svg><span>Talk</span>
+      </button>
+      <button type="button" id="photo-open" class="tab">
+        <svg class="ic"><use href="#i-camera"/></svg><span>Photos</span>
+      </button>
+    </nav>
 
-      <button type="button" id="talk" class="talk">Talk</button>
-      <p id="status">Ready</p>
-      <div id="lost" class="banner" hidden>Connection lost. Reconnecting.</div>
-
-      <label class="switch">
-        <input type="checkbox" id="watch">
-        <span>Watch mode</span>
-      </label>
-      <p class="sub">Off by default. When on, the camera is checked every few seconds and the assistant speaks only if something relevant changes.</p>
-
-      <label class="switch">
-        <input type="checkbox" id="glasses">
-        <span>16 kHz mic (glasses test)</span>
-      </label>
-
-      <video id="preview" playsinline muted autoplay></video>
-      <div id="captions"></div>
-
-      <section id="confirm" class="card" hidden>
+    <div id="confirm-wrap" class="sheet-wrap" hidden>
+      <div class="backdrop"></div>
+      <section id="confirm" class="sheet sheet-bottom" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+        <div class="grabber"></div>
         <h2 id="confirm-title">Save this note?</h2>
-        <p id="confirm-text"></p>
-        <div class="row">
-          <button type="button" id="confirm-yes">Confirm</button>
-          <button type="button" id="confirm-no" class="secondary">Cancel</button>
+        <p id="confirm-text" class="confirm-text"></p>
+        <div class="sheet-actions">
+          <button type="button" id="confirm-yes" class="btn btn-primary btn-block"><svg class="ic"><use href="#i-check"/></svg>Confirm</button>
+          <button type="button" id="confirm-no" class="btn btn-plain btn-block">Cancel</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Photos: a full-screen camera with the controls over it. -->
+    <section id="photos" class="camera" aria-label="Photos" hidden>
+      <video id="photo-preview" playsinline muted autoplay></video>
+      <div class="cam-shade cam-shade-top"></div>
+      <div class="cam-shade cam-shade-bottom"></div>
+
+      <div id="cam-blocked" class="cam-blocked" hidden>
+        <svg class="ic"><use href="#i-camera"/></svg>
+        <p class="cam-blocked-title">Camera is off</p>
+        <p>Allow the camera for this site in Settings, then try again. You can still add photos from the library.</p>
+        <button type="button" id="cam-retry" class="btn btn-glass">Try again</button>
+      </div>
+
+      <div class="cam-top">
+        <button type="button" id="photo-close" class="btn-round btn-glass" aria-label="Close photos"><svg class="ic"><use href="#i-x"/></svg></button>
+        <button type="button" id="job-pill" class="job-pill btn-glass" aria-label="Change pump">
+          <svg class="ic"><use href="#i-pin"/></svg>
+          <span id="photo-job">No pump confirmed</span>
+          <svg class="ic ic-sm"><use href="#i-chevron-down"/></svg>
+        </button>
+        <button type="button" id="thread-open" class="btn-round btn-glass" aria-label="Ask Pump Manager thread">
+          <svg class="ic"><use href="#i-chat"/></svg>
+          <span id="thread-badge" class="badge" hidden></span>
+        </button>
+      </div>
+
+      <div class="cam-toasts" aria-live="polite">
+        <p id="looking" class="toast toast-wait" hidden><span class="spinner spinner-light"></span>Pump Manager is looking...</p>
+        <p id="photo-status" class="toast"></p>
+      </div>
+
+      <div class="cam-bottom">
+        <div id="composer" class="composer">
+          <label for="caption" class="sr-only">Caption, question, or a reading</label>
+          <button type="button" id="dictate" class="btn-round btn-glass" aria-label="Speak"><svg class="ic"><use href="#i-mic"/></svg></button>
+          <input id="caption" placeholder="Caption or question" autocomplete="off" enterkeyhint="send">
+          <button type="button" id="ask" class="btn-round btn-primary" aria-label="Ask Pump Manager"><svg class="ic"><use href="#i-send"/></svg></button>
+        </div>
+        <div class="cam-controls">
+          <label class="cam-side" aria-label="Camera roll">
+            <span class="btn-round btn-glass btn-lg"><svg class="ic"><use href="#i-photos"/></svg></span>
+            <span class="cam-side-label">Camera roll</span>
+            <input id="roll" type="file" accept="image/*" class="sr-only">
+          </label>
+          <button type="button" id="snap" class="shutter" aria-label="Take photo"><span></span></button>
+          <button type="button" id="visit-done" class="cam-side">
+            <span class="btn-round btn-glass btn-lg"><svg class="ic"><use href="#i-done"/></svg></span>
+            <span class="cam-side-label">Visit done</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Which pump? Shown until the tech confirms one. -->
+      <section id="place-sheet" class="sheet sheet-full" aria-labelledby="place-title" hidden>
+        <div class="sheet-head">
+          <button type="button" id="place-close" class="btn-text">Close</button>
+          <h2 id="place-title">Which pump?</h2>
+          <span class="sheet-head-spacer"></span>
+        </div>
+        <div class="sheet-body">
+          <div class="card where-card">
+            <span class="row-ic tint-blue"><svg class="ic"><use href="#i-location"/></svg></span>
+            <p id="where">Turn on location, or search for the job.</p>
+          </div>
+          <div id="place-alts" class="list"></div>
+
+          <h3 class="group-title">Search clients and properties</h3>
+          <form id="photo-search-form" class="search-row" role="search">
+            <div class="field">
+              <svg class="ic field-ic"><use href="#i-search"/></svg>
+              <input id="photo-property" type="search" placeholder="Client, property, or pump" enterkeyhint="search"
+                     autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="photo-results">
+            </div>
+            <button type="submit" id="photo-search" class="btn btn-tinted">Search</button>
+          </form>
+          <p id="search-note" class="hint">Picking from search sets the job. It does not save a GPS pin.</p>
+          <ul id="photo-results" class="list"></ul>
         </div>
       </section>
 
-      <form id="typed" class="row">
-        <input id="typed-text" placeholder="Or type" autocomplete="off">
-        <button type="submit">Send</button>
-      </form>
-      <button type="button" id="photo-open" class="secondary">Photos</button>
-      <section id="photos" hidden>
-        <h2>Photos</h2>
-        <p id="where" class="sub">Turn on location, or search for the job.</p>
-        <div id="place-alts"></div>
-        <div class="row">
-          <input id="photo-property" placeholder="Search a job" enterkeyhint="search">
-          <button type="button" id="photo-search" class="secondary">Search</button>
+      <!-- Ask Pump Manager thread with the step checklist. -->
+      <section id="thread-sheet" class="sheet sheet-thread" aria-labelledby="thread-title" hidden>
+        <div class="sheet-head">
+          <label class="mute" title="Mute Pump Manager">
+            <input type="checkbox" id="speech-mute" class="sr-only">
+            <svg class="ic ic-on"><use href="#i-speaker"/></svg>
+            <svg class="ic ic-off"><use href="#i-speaker-off"/></svg>
+            <span class="sr-only">Mute Pump Manager</span>
+          </label>
+          <h2 id="thread-title">Pump Manager</h2>
+          <button type="button" id="thread-close" class="btn-text">Camera</button>
         </div>
-        <ul id="photo-results"></ul>
-        <p id="photo-job" class="sub"></p>
-        <video id="photo-preview" playsinline muted autoplay></video>
-        <p id="photo-status" class="sub"></p>
-        <label for="caption">Caption, question, or a reading</label>
-        <input id="caption" placeholder="Type, or use the microphone on the keyboard" autocomplete="off" enterkeyhint="send">
-        <div class="row">
-          <button type="button" id="snap">Take photo</button>
-          <button type="button" id="dictate" class="secondary">Speak</button>
+        <div class="sheet-body thread-body">
+          <div id="thread-empty" class="empty">
+            <svg class="ic"><use href="#i-chat"/></svg>
+            <p class="empty-title">Ask Pump Manager</p>
+            <p>Type or speak a question below. The photos from this visit go with it.</p>
+          </div>
+          <div id="thread" class="thread"></div>
         </div>
-        <label class="file">Camera roll
-          <input id="roll" type="file" accept="image/*">
-        </label>
-        <div class="row">
-          <button type="button" id="ask">Ask Pump Manager</button>
-          <button type="button" id="visit-done" class="secondary">Visit done</button>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="speech-mute">
-          <span>Mute Pump Manager</span>
-        </label>
-        <p id="looking" class="banner wait" hidden>Pump Manager is looking...</p>
-        <div id="thread"></div>
+        <div id="thread-composer-slot" class="thread-composer"></div>
       </section>
-      <p class="links"><a href="/dashboard">Latency</a></p>
     </section>
-  </main>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>
