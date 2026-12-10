@@ -1,0 +1,269 @@
+"""Read-only station SCADA.
+
+PumpsAgentScadaProvider calls GET /pumps/api/agent/scada and returns live
+readings only when that payload actually has them. Today's Office App response
+is the renewal list (client, due date, quote), not Argos pressure or alarms.
+
+NetbiterArgosProvider is a stub. It does not log in and does not open a socket.
+A later version can call HMS's REST API through assert_read_only, which refuses
+every write, start, stop, setpoint, and command.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Protocol
+from urllib.parse import parse_qsl, urlsplit
+
+from pump_assistant.pumps_api import PumpsClient
+
+
+class ScadaWriteBlocked(Exception):
+    pass
+
+
+class ScadaNotConfigured(Exception):
+    pass
+
+
+# Path segments that are never reads, even on GET.
+_FORBIDDEN_SEGMENT = re.compile(
+    r"(?:^|/)(?:start|stop|setpoint|setpoints|setpointvalue|command|commands|"
+    r"write|control|ack|acknowledge|override|reset|run|halt)(?:/|$)",
+    re.IGNORECASE,
+)
+_FORBIDDEN_QUERY = re.compile(
+    r"(?:^|&)(?:action|cmd|command|setpoint|write|start|stop)=",
+    re.IGNORECASE,
+)
+
+# Default deny. Only these GET paths may ever be requested.
+_ALLOWED_PATHS = (
+    re.compile(r"^/pumps/api/agent/scada/?$"),
+    re.compile(r"^/operation/v1/rest/json/system/?$"),
+    re.compile(r"^/operation/v1/rest/json/system/[^/]+/?$"),
+    re.compile(r"^/operation/v1/rest/json/system/[^/]+/log(?:/.*)?$"),
+    re.compile(r"^/operation/v1/rest/json/system/[^/]+/alarms?/?$"),
+    re.compile(r"^/operation/v1/rest/json/system/[^/]+/live(?:/config|/data)?/?$"),
+    re.compile(r"^/operation/v1/rest/json/updated/alarms?/?$"),
+)
+
+# Scalar fields that mean the payload actually carries a station reading.
+_LIVE_KEYS = frozenset({
+    "pressure", "pressure_psi", "psi", "flow", "flow_gpm", "gpm",
+    "amps", "amperage", "amp", "voltage", "volts", "hz", "frequency",
+    "alarm", "alarms", "fault", "faults", "online", "offline",
+    "running", "feedback", "level",
+})
+_LIVE_OBJECTS = frozenset({"readings", "live", "points", "values"})
+
+# What a future direct Argos connection would need. No login is implemented.
+NETBITER_CREDENTIALS_NOTE = (
+    "A direct HMS Netbiter Argos provider is not connected and this service does not log in. "
+    "When it is added it needs an Argos API access key (Account → External data access → Add) "
+    "scoped to the WetTech project or specific systems, with Read data on and Write data, "
+    "Remote access, and Ack alarms off. The key is about 32 characters, sent as accesskey, "
+    "and must not be a person's password. Also required: each station's Argos system id "
+    "(Management → All systems) mapped to the property name. "
+    "Base URL https://api.netbiter.net, prefix /operation/v1/rest/json, HTTPS port 443. "
+    "Reads only: system info, live values, log history, and alarms. "
+    "Reserved env names, left unset: NETBITER_ACCESS_KEY and NETBITER_SYSTEM_MAP."
+)
+
+
+def assert_read_only(method: str, url: str) -> None:
+    """Raise ScadaWriteBlocked unless this is a documented GET read."""
+    method = (method or "").upper()
+    raw = (url or "").strip()
+    if "://" in raw:
+        parts = urlsplit(raw)
+        path, query = parts.path or "/", parts.query
+    else:
+        path, _, query = raw.partition("?")
+    if not path.startswith("/"):
+        path = "/" + path
+    if method != "GET":
+        raise ScadaWriteBlocked(f"{method or 'empty'} is not a read")
+    if _FORBIDDEN_SEGMENT.search(path) or _FORBIDDEN_QUERY.search(query):
+        raise ScadaWriteBlocked("SCADA command, setpoint, or write is refused")
+    if not any(pattern.match(path) for pattern in _ALLOWED_PATHS):
+        raise ScadaWriteBlocked("SCADA path is not on the read-only list")
+    for key, _value in parse_qsl(query, keep_blank_values=True):
+        if key.lower() in {"action", "cmd", "command", "setpoint", "write", "start", "stop"}:
+            raise ScadaWriteBlocked("SCADA query is not a read")
+
+
+def extract_live(row: dict) -> dict | None:
+    """Pull live values out of a station object. Renewal bookkeeping is ignored."""
+    found: dict[str, Any] = {}
+
+    def take(key: str, value: Any) -> None:
+        if isinstance(value, (dict, list)):
+            return
+        if value is None or value == "":
+            return
+        found[key] = value
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                low = str(key).lower()
+                if low in _LIVE_OBJECTS and isinstance(value, dict):
+                    for inner_key, inner_value in value.items():
+                        take(str(inner_key), inner_value)
+                    continue
+                if low in _LIVE_KEYS:
+                    if isinstance(value, list):
+                        found[str(key)] = value[:10]
+                    else:
+                        take(str(key), value)
+                    continue
+                if low in {"years", "quote", "renewal_refs", "suggestion", "renewal_quote", "duplicates"}:
+                    continue
+                if isinstance(value, dict):
+                    walk(value)
+        elif isinstance(obj, list):
+            for item in obj[:20]:
+                if isinstance(item, dict):
+                    walk(item)
+
+    if isinstance(row, dict):
+        walk(row)
+    return found or None
+
+
+def _account_summary(row: dict) -> dict:
+    return {
+        "client": row.get("client") or row.get("client_name") or "",
+        "site": row.get("site") or "",
+        "state": row.get("state") or "",
+        "next_due_on": row.get("next_due_on") or "",
+        "active": row.get("active"),
+        "product": row.get("product") or "",
+    }
+
+
+def _blob(row: dict) -> str:
+    parts = [
+        row.get("client"), row.get("client_name"), row.get("site"),
+        row.get("product"), row.get("name"), row.get("system"),
+    ]
+    return " ".join(str(p) for p in parts if p).lower()
+
+
+def match_stations(rows: list[dict], station: str) -> list[dict]:
+    query = (station or "").strip().lower()
+    if not query:
+        return []
+    hits = [row for row in rows if query in _blob(row) or (_blob(row) and _blob(row) in query)]
+    if hits:
+        return hits
+    words = [w for w in re.findall(r"[a-z0-9]+", query) if len(w) > 2]
+    if not words:
+        return []
+    return [row for row in rows if all(word in _blob(row) for word in words)]
+
+
+def interpret_pumps_payload(payload: Any, station: str) -> dict:
+    rows = []
+    if isinstance(payload, dict):
+        raw = payload.get("scada")
+        if isinstance(raw, list):
+            rows = [row for row in raw if isinstance(row, dict)]
+    matched = match_stations(rows, station)
+    live = []
+    for row in matched:
+        readings = extract_live(row)
+        if readings:
+            live.append({"account": _account_summary(row), "readings": readings})
+    if not matched:
+        note = (
+            f"No SCADA row matched {station.strip() or 'that station'}. "
+            "Do not invent a pressure, flow, or alarm."
+        )
+    elif live:
+        note = (
+            "Live values came from the Pumps agent SCADA payload. "
+            "Read only. Do not start, stop, or change a setpoint."
+        )
+    else:
+        note = (
+            "GET /pumps/api/agent/scada returned the renewal list only "
+            "(client, due date, renewal state). It has no live pressure, flow, amps, "
+            "alarms, or online/offline for this station. Do not invent a reading. "
+            "Direct Netbiter Argos is not connected."
+        )
+    return {
+        "provider": "pumps",
+        "station": station.strip(),
+        "matched": [_account_summary(row) for row in matched[:5]],
+        "has_live_readings": bool(live),
+        "readings": live[0]["readings"] if len(live) == 1 else ([item["readings"] for item in live] or None),
+        "direct_netbiter": "not_connected",
+        "read_only": True,
+        "note": note,
+    }
+
+
+class ScadaProvider(Protocol):
+    name: str
+
+    async def station_live(self, station: str) -> dict:
+        """Read-only snapshot for one station. Never commands the site."""
+
+
+class PumpsAgentScadaProvider:
+    name = "pumps"
+
+    def __init__(self, pumps: PumpsClient):
+        self.pumps = pumps
+
+    async def station_live(self, station: str) -> dict:
+        # The station name is not put on the URL, so a name like "start" cannot
+        # turn into a command. The only call is the renewal/read endpoint.
+        assert_read_only("GET", "/pumps/api/agent/scada")
+        payload = await self.pumps.scada()
+        return interpret_pumps_payload(payload, station)
+
+
+class NetbiterArgosProvider:
+    """Stub. station_live does not log in and does not call request()."""
+
+    name = "netbiter"
+    configured = False
+
+    def __init__(self):
+        self.http_calls: list[tuple[str, str]] = []
+
+    async def station_live(self, station: str) -> dict:
+        return {
+            "provider": "netbiter",
+            "station": (station or "").strip(),
+            "configured": False,
+            "login_attempted": False,
+            "has_live_readings": False,
+            "readings": None,
+            "read_only": True,
+            "direct_netbiter": "not_connected",
+            "note": (
+                "Direct HMS Netbiter Argos is not connected. No access key, username, "
+                "or password was sent, and no reading was fetched. Do not invent one. "
+                + NETBITER_CREDENTIALS_NOTE
+            ),
+        }
+
+    async def request(self, method: str, url: str) -> None:
+        """Future HTTP exit. Refuses writes. This version still sends nothing."""
+        assert_read_only(method, url)
+        raise ScadaNotConfigured("Netbiter Argos login is not implemented")
+
+
+def build_scada(provider_name: str, pumps: PumpsClient) -> ScadaProvider:
+    name = (provider_name or "pumps").strip().lower()
+    if name == "pumps":
+        return PumpsAgentScadaProvider(pumps)
+    if name == "netbiter":
+        return NetbiterArgosProvider()
+    raise ValueError(
+        f"Unknown SCADA_PROVIDER {provider_name!r}. This version has 'pumps' and the 'netbiter' stub."
+    )

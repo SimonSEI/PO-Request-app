@@ -1,0 +1,166 @@
+# Pump Assistant
+
+Hands-free voice helper for Stahlman-England Irrigation field techs. A tech opens this page on an iPhone, taps **Talk**, and walks through a simple pump problem with the Pump Manager assistant. Simon can test the same page from a laptop with a webcam and microphone.
+
+This is its own service. It does not change the Office App or the Pumps app.
+
+Crane-truck pump pulls and anything inside a WetTech panel beyond reading a fault and resetting it once go to WetTech. The assistant says so.
+
+## What the tech gets
+
+- One button starts a live voice call. The phone talks to this service over a WebSocket. This service talks to xAI realtime (`wss://api.x.ai/v1/realtime?model=grok-voice-latest`). The xAI key and the Pumps key stay on the server.
+- Server-side voice activity detection, session resumption after a drop, and key-term hints for names like Yaskawa iQpump, Franklin SubDrive, Grundfos CUE, Goulds, and Cycle Stop.
+- The camera sits behind `FrameSource`. The mic sits behind `AudioSource` (`static/app.js`). The browser implementations use `getUserMedia`. A later iOS app can replace those two classes with Meta glasses (camera stream and Bluetooth mic) and keep the same WebSocket messages.
+- The assistant cannot see on its own. **Look** speaks "Looking now." immediately, takes one JPEG the page already has ready (~720p, about 100 KB), asks the vision model, and only then answers. It must not claim to see something that tool did not return.
+- **Watch mode** is off until the tech turns it on. While on, a frame goes up about every 3 seconds (`WATCH_INTERVAL_S`). Near-duplicate frames are skipped. The assistant speaks only when the vision model reports a relevant change.
+- The tech picks a property (search, plus sites in the library). The service preloads that job's history, the library's equipment notes, and one read-only SCADA check so the first question is not waiting on those lookups. GPS / Jobber-visit matching is a stub at `POST /api/locate`.
+- A note is saved only after this server hears a clear "yes" or the tech taps **Confirm**. Anything else cancels it. The note is read back word for word by the server (`force_message`), not paraphrased by the model. Confirmed notes that did not get an acknowledgement are queued in the browser and replayed with the same idempotency key, so a drop does not lose the note or write it twice.
+- Keeping a photo uses the same confirmation. The file is stored on this service's disk only. `attach_doc` is not called.
+- If the connection drops, the page says **Connection lost. Reconnecting.** out loud and on screen, then resumes the xAI conversation.
+
+## Safety and the library
+
+`prompts/SAFETY.md` and `prompts/QUICK-TRIAGE.md` are always in the system prompt, so lockout/tagout and the five-minute VFD wait are present even when the volume is empty. If `PUMP_LIBRARY_DIR` has newer copies under `troubleshooting/`, those win.
+
+The rest of the library is not in git. On startup (or `python -m pump_assistant index`) the service builds a SQLite FTS5 index from `PUMP_LIBRARY_DIR`. Manual text files split on form feeds, so a hit can cite a PDF page. If nothing in the library supports an answer, the assistant is told to say it is unsure.
+
+JSON alarm snapshots in the library are not indexed. They are not live readings.
+
+## SCADA
+
+`station_live` is read-only. The provider is `SCADA_PROVIDER` (`pumps` by default).
+
+The Pumps agent call `GET /pumps/api/agent/scada` is the renewal list (client, due date, renewal state). It does not include live pressure, flow, amps, alarms, or online/offline. The tool says that, and the assistant is not allowed to invent a number. If a future response adds a `readings` object (or fields such as `pressure_psi` or `alarms`), the same tool returns them.
+
+`SCADA_PROVIDER=netbiter` selects a stub. It does not log in and does not open a socket. A later version would need:
+
+- An Argos API access key made by an administrator under **Account → External data access → Add**, scoped to the WetTech project or to specific systems, with **Read data** on and **Write data**, **Remote access**, and **Ack alarms** off. The key is about 32 characters. Do not use a person's Argos password, and do not implement the username/password exchange that mints a session key.
+- Each station's Argos system id (**Management → All systems**), mapped to the property name.
+- Base URL `https://api.netbiter.net`, prefix `/operation/v1/rest/json`, HTTPS port 443. Reads only: system info, live values, log history, and alarms.
+
+Reserved names, left unset: `NETBITER_ACCESS_KEY`, `NETBITER_SYSTEM_MAP`.
+
+`pump_assistant/scada.py` refuses every non-GET, and every path or query that starts, stops, sets a setpoint, commands, writes, acknowledges, or resets. The only Pumps call `station_live` makes is `GET /pumps/api/agent/scada`. The station name is not put on the URL.
+
+## Pumps writes
+
+The webhook key can do much more than this service allows. The client in `pumps_api.py` rejects every action except `add_note` before any HTTP call. Reads are only:
+
+- `GET /pumps/api/agent/jobs?q=`
+- `GET /pumps/api/agent/jobs/<id>`
+- `GET /pumps/api/agent/maintenance`
+- `GET /pumps/api/agent/scada`
+
+Nothing is deleted, no bill is marked paid, no email is sent, and Jobber is not changed.
+
+## Devices
+
+Unknown devices are rejected. Tokens are stored as SHA-256 hashes.
+
+```bash
+DATA_DIR=./data python -m pump_assistant tokens mint --name "Simon laptop"
+DATA_DIR=./data python -m pump_assistant tokens list
+DATA_DIR=./data python -m pump_assistant tokens revoke --name "Simon laptop"
+```
+
+The token is printed once. You can also seed `DEVICE_TOKENS` as `Simon laptop=the-token;Tech iPhone=another-token`.
+
+## Latency
+
+Every turn logs durations only (no audio, no images, no transcript): mic end-of-speech to first reply audio, and for a look or a watch frame: capture, upload (after a ping clock sync), vision, inject, and first audio. The vision row includes the provider and model (`xai` / `grok-4.7` unless the env vars change).
+
+Open `/dashboard` on a signed-in device. It shows recent turns and p50/p95 per hop.
+
+`/health` is public and includes the vision provider, the SCADA provider, and whether realtime image input is supported. It does not include keys or device names.
+
+## Run locally
+
+```bash
+cd pump_assistant
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+export DATA_DIR=./data
+export XAI_API_KEY=...          # never commit this
+export PUMP_MANAGER_WEBHOOK_KEY=...
+export PUMP_LIBRARY_DIR=/path/to/pump-library   # optional for search
+python -m pump_assistant tokens mint --name "Simon laptop"
+python -m pump_assistant index                  # when the library path is set
+uvicorn pump_assistant.app:app --factory --host 0.0.0.0 --port 8080
+```
+
+Tests (mocked xAI and Pumps, no network):
+
+```bash
+pytest
+```
+
+## Railway
+
+Create a **new service** in the project **po request app**. Do not change the Office App or Pumps start command.
+
+| Setting | Value |
+|---|---|
+| Root directory | `pump_assistant` |
+| Config file | `/railway.json` (Dockerfile build, health check `/health`) |
+| Start command | `uvicorn pump_assistant.app:app --factory --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips=*` |
+| Region | US East, `us-east4-eqdc4a` (service settings, not the Office App's region) |
+| Replicas | 1. The voice socket is in this process. Notes and tokens are in SQLite on the volume. |
+| Volume | Mount path `/data` |
+| Library | Copy the pump library onto the volume at `/data/library` (it is not in the repo) |
+
+Variables:
+
+| Name | Value |
+|---|---|
+| `XAI_API_KEY` | the xAI key |
+| `PUMP_MANAGER_WEBHOOK_KEY` | `${{Office App.PUMP_MANAGER_WEBHOOK_KEY}}` |
+| `PUMPS_BASE_URL` | `https://web-production-01609.up.railway.app` |
+| `DATA_DIR` | `/data` |
+| `PUMP_LIBRARY_DIR` | `/data/library` |
+| `DEVICE_TOKENS` | optional `Name=token` pairs, or mint from a shell with the CLI |
+| `VISION_PROVIDER` | `xai` |
+| `VISION_MODEL` | `grok-4.7` |
+| `VISION_REASONING_EFFORT` | `low` |
+| `SCADA_PROVIDER` | `pumps` |
+| `XAI_REALTIME_MODEL` | `grok-voice-latest` |
+| `XAI_VOICE` | `eve` (optional) |
+| `WATCH_INTERVAL_S` | `3` (optional) |
+| `SESSION_SECRET` | optional long random string for the login cookie |
+
+`PORT` is set by Railway. Do not put secrets in the repo.
+
+After the first deploy, open a shell on the service if you did not set `DEVICE_TOKENS` and run `python -m pump_assistant tokens mint --name "Simon laptop"`. Then `python -m pump_assistant index` once the library is on the volume. Indexing also runs at startup.
+
+## How Simon can test
+
+The Railway address is HTTPS. Safari on the iPhone needs that for the microphone and camera.
+
+**Laptop**
+
+1. Open the service URL in Chrome or Safari.
+2. Paste the device token and save it on this browser. It stays in local storage on that machine.
+3. Search a property, for example Autumn Woods, and tap the result. The assistant should say it loaded.
+4. Tap **Talk** and allow the camera and microphone. Ask something small, such as what to check first when there is no pressure. It should mention lockout and the VFD wait before any hands-on step.
+5. Point the camera at a gauge or a keypad and ask what it sees. You should hear "Looking now." before the description.
+6. Turn on **Watch mode**, move the camera, and see if it speaks only when the picture changes in a way that matters. Turn it off when you are done.
+7. Ask it to save a note. It reads the exact words. Say "yes", or tap **Confirm**. Saying "yes but change it" or nothing useful should not save the note.
+8. Open `/dashboard` for the hop timings.
+9. The **16 kHz mic** checkbox downsamples like a glasses Bluetooth mic. Leave it off for a normal laptop test.
+10. To see a bad signal: turn Wi-Fi off for a few seconds during a call. The page should say the connection is lost and come back on its own.
+
+**iPhone**
+
+1. Use Safari, not an in-app browser. Open the same HTTPS address.
+2. Paste the token (or the one minted for that phone).
+3. Tap **Talk** and allow the microphone and camera. The rear camera is preferred.
+4. Same checks as the laptop: a property, a spoken question, one look, watch mode, and a note with Confirm.
+5. You can Add to Home Screen if that is easier in the field. It is still this web page.
+
+## Why a few pieces differ from the first sketch
+
+- **Ack and note read-back use `force_message`.** The realtime docs say that speaks the exact text without another model turn, and it must not be followed by `response.create`. That is how "Looking now." goes out before the vision call, and how the note is read back word for word.
+- **Voice reasoning is `none`.** The voice API only offers `high` (the default) or `none`. `high` thinks before the first audio sample, which fights the 1.5 second target. Vision stays at `low`, which `grok-4.7` documents.
+- **Images are not sent on the voice socket.** As of the 2026-12-10 docs, `conversation.item.create` accepts text, a function call, or a function call output. `enable_image_understanding` applies to web search, not the camera. A live probe runs only if `PROBE_REALTIME_IMAGE=1` and `XAI_API_KEY` is set; this environment had no key, so the probe was not run. `/health` shows the finding.
+- **Vision is a `VisionProvider`.** `VISION_PROVIDER` and `VISION_MODEL` choose it. Only `xai` is implemented. Every vision latency row stores the provider and model.
+- **SCADA is a `ScadaProvider`.** The Pumps list is not a live feed today, so the tool says so instead of guessing. The Netbiter class is the seam for later and cannot issue a command.
+- **Uvicorn, one process, not gunicorn.** The Office App's gunicorn command does not serve this WebSocket.

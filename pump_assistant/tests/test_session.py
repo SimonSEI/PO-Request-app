@@ -1,0 +1,281 @@
+import asyncio
+import base64
+import json
+import time
+from pathlib import Path
+
+import httpx
+
+from pump_assistant.db import Database
+from pump_assistant.latency import LatencyLog, percentile
+from pump_assistant.library_index import Library
+from pump_assistant.notes import NoteLedger
+from pump_assistant.pumps_api import PumpsClient
+from pump_assistant.session import VoiceSession
+from tests.conftest import jpeg_b64, sine
+from tests.fakes import Clock, FakeXAI, FlakyXAI, ScriptedVision
+
+FIXTURE = Path(__file__).parent / "fixtures" / "library"
+
+
+def build(tmp_path, settings, *, xai=None, vision=None, clock=None, mic_profile="browser", audio_rate=24000, resume=None, handler=None):
+    def default(request):
+        if request.url.path.endswith("/scada"):
+            return httpx.Response(200, json={"success": True, "scada": [{"client": "Autumn Woods", "state": "current"}]})
+        if request.url.path.endswith("/actions"):
+            return httpx.Response(200, json={"success": True, "action": "Note", "case_id": 26, "undo_id": 3})
+        return httpx.Response(200, json={"success": True, "jobs": [{"id": 26, "client_name": "Autumn Woods", "site": "PS1"}], "job": {"id": 26, "client_name": "Autumn Woods", "site": "PS1", "history": []}})
+
+    db = Database(tmp_path / "pa.sqlite")
+    pumps = PumpsClient(settings.pumps_base_url, settings.pumps_api_key, transport=httpx.MockTransport(handler or default))
+    library = Library(str(FIXTURE), tmp_path / "library.sqlite")
+    library.rebuild(force=True)
+    settings = replace_library(settings, FIXTURE)
+    vision = vision or ScriptedVision(clock)
+    xai = xai or FakeXAI()
+    session = VoiceSession(
+        settings=settings,
+        xai=xai,
+        pumps=pumps,
+        library=library,
+        vision=vision,
+        scada=__import__("pump_assistant.scada", fromlist=["build_scada"]).build_scada("pumps", pumps),
+        ledger=NoteLedger(db, pumps, tmp_path / "photos"),
+        latency=LatencyLog(db),
+        audio_rate=audio_rate,
+        mic_profile=mic_profile,
+        resume_id=resume,
+        clock=clock,
+    )
+    return session, xai, pumps
+
+
+def replace_library(settings, path):
+    from dataclasses import replace
+    return replace(settings, pump_library_dir=str(path))
+
+
+def test_session_config_resumption_and_glasses_rate(tmp_path, settings):
+    async def run():
+        xai = FakeXAI()
+        session, xai, _pumps = build(tmp_path, settings, xai=xai, mic_profile="glasses", audio_rate=48000)
+        await session.start()
+        update = xai.sent[0]["session"]
+        assert update["turn_detection"]["type"] == "server_vad"
+        assert update["resumption"]["enabled"] is True
+        assert "iQpump" in update["audio"]["input"]["transcription"]["keyterms"]
+        assert update["audio"]["input"]["format"]["rate"] == 16000
+        assert any(tool["name"] == "station_live" for tool in update["tools"])
+        pcm = sine(48000, 440, 0.05)
+        await session.on_client_message({"type": "audio", "pcm_b64": base64.b64encode(pcm).decode(), "rate": 48000})
+        audio = base64.b64decode(xai.sent[-1]["audio"])
+        assert abs(len(audio) // 2 - int(0.05 * 16000)) <= 1
+        assert "input_image" not in xai.texts()
+
+    asyncio.run(run())
+
+
+def test_look_acks_before_vision_and_records_provider(tmp_path, settings):
+    clock = Clock()
+
+    async def run():
+        xai = FakeXAI()
+        vision = ScriptedVision(clock)
+        session, xai, _pumps = build(tmp_path, settings, xai=xai, vision=vision, clock=clock)
+        await session.start()
+        await session.on_xai_event({
+            "type": "response.function_call_arguments.done",
+            "name": "look",
+            "call_id": "c1",
+            "arguments": json.dumps({"question": "What does the gauge read?"}),
+        })
+        assert any("Looking now." in json.dumps(item) for item in xai.sent)
+        assert vision.calls == 0
+        await session.on_xai_event({"type": "response.done"})
+        await asyncio.wait_for(session.frame_requested.wait(), 1)
+        assert vision.calls == 0
+        need = [msg for msg in session.emitted if msg["type"] == "need_frame"][-1]
+        await session.on_client_message({
+            "type": "frame",
+            "request_id": need["request_id"],
+            "jpeg_b64": jpeg_b64("white"),
+            "capture_ms": 12,
+            "client_sent_ms": clock() * 1000 - 40,
+        })
+        await asyncio.wait_for(session.idle.wait(), 1)
+        assert vision.calls == 1
+        assert vision.modes == ["look"]
+        blob = xai.texts()
+        assert "input_image" not in blob
+        assert "Gauge reads 50 psi." in blob
+        assert any(item.get("type") == "response.create" for item in xai.sent)
+        await session.on_xai_event({"type": "response.created", "response_id": "ack"})
+        await session.on_xai_event({
+            "type": "response.output_audio.delta",
+            "response_id": "answer",
+            "delta": base64.b64encode(b"\x01\x00").decode(),
+        })
+        rows = session.latency.recent()
+        assert rows[0]["provider"] == "xai"
+        assert rows[0]["model"] == "grok-4.7"
+        assert rows[0]["hops"]["vision_ms"] == 200.0
+        assert "ack_send_ms" in rows[0]["hops"]
+
+    asyncio.run(run())
+
+
+def test_watch_skips_duplicates_and_stays_quiet(tmp_path, settings):
+    clock = Clock()
+
+    async def run():
+        xai = FakeXAI()
+        vision = ScriptedVision(clock, relevant=False, text='{"relevant": false, "say": ""}')
+        session, xai, _pumps = build(tmp_path, settings, xai=xai, vision=vision, clock=clock)
+        await session.start()
+        sent_before = len(xai.sent)
+        session.watch_enabled = True
+        frame = {"type": "frame", "purpose": "watch", "jpeg_b64": jpeg_b64("white"), "capture_ms": 5}
+        await session.on_client_message(frame)
+        await asyncio.wait_for(session.idle.wait(), 1)
+        assert vision.calls == 1
+        clock.advance(3)
+        await session.on_client_message(frame)
+        await asyncio.sleep(0.01)
+        assert vision.calls == 1
+        assert session.frame_gate.skipped >= 1
+        assert not any(item.get("type") == "response.create" for item in xai.sent[sent_before:])
+        rows = session.latency.recent()
+        assert rows[0]["kind"] == "watch"
+        assert rows[0]["provider"] == "xai"
+        assert rows[0]["model"] == "grok-4.7"
+
+    asyncio.run(run())
+
+
+def test_note_yes_posts_once_and_replay_does_not(tmp_path, settings):
+    clock = Clock()
+    posts = []
+
+    def handler(request):
+        if request.url.path.endswith("/actions"):
+            posts.append(json.loads(request.content))
+            return httpx.Response(200, json={"success": True, "action": "Note", "case_id": 26})
+        return httpx.Response(200, json={"success": True, "scada": [], "jobs": []})
+
+    async def run():
+        xai = FakeXAI()
+        session, xai, _pumps = build(tmp_path, settings, xai=xai, clock=clock, handler=handler)
+        await session.start()
+        await session.on_xai_event({
+            "type": "response.function_call_arguments.done",
+            "name": "propose_note",
+            "call_id": "n1",
+            "arguments": json.dumps({"case_id": 26, "text": "Reset the drive once."}),
+        })
+        await session.on_xai_event({"type": "response.done"})
+        await asyncio.wait_for(session.idle.wait(), 1)
+        spoken = [item for item in xai.sent if item.get("item", {}).get("type") == "force_message"]
+        assert "Reset the drive once." in json.dumps(spoken[-1])
+        assert not any(item.get("type") == "response.create" for item in xai.sent)
+        pending = [msg for msg in session.emitted if msg["type"] == "note_pending"][-1]
+        await session.on_client_message({"type": "user_text", "text": "yes but change it"})
+        assert posts == []
+        await session.on_xai_event({
+            "type": "response.function_call_arguments.done",
+            "name": "propose_note",
+            "call_id": "n2",
+            "arguments": json.dumps({"case_id": 26, "text": "Reset the drive once."}),
+        })
+        await session.on_xai_event({"type": "response.done"})
+        await asyncio.wait_for(session.idle.wait(), 1)
+        pending = [msg for msg in session.emitted if msg["type"] == "note_pending"][-1]
+        await session.on_xai_event({"type": "input_audio_buffer.speech_stopped"})
+        await session.on_client_message({"type": "user_text", "text": "yes"})
+        assert len(posts) == 1
+        assert posts[0]["text"] == "Reset the drive once."
+        await session.replay_keys([pending["idempotency_key"]])
+        assert len(posts) == 1
+        assert any(msg["status"] == "already_committed" for msg in session.emitted if msg["type"] == "note_result")
+
+    asyncio.run(run())
+
+
+def test_screen_confirm_and_unknown_tool(tmp_path, settings):
+    async def run():
+        xai = FakeXAI()
+        session, _xai, pumps = build(tmp_path, settings, xai=xai)
+        await session.start()
+        await session.on_xai_event({
+            "type": "response.function_call_arguments.done",
+            "name": "ok_to_pay",
+            "call_id": "bad",
+            "arguments": "{}",
+        })
+        await session.on_xai_event({"type": "response.done"})
+        await asyncio.wait_for(session.idle.wait(), 1)
+        assert "not available" in xai.texts()
+        assert not any(call[0] == "POST" for call in pumps.calls)
+        await session.on_xai_event({
+            "type": "response.function_call_arguments.done",
+            "name": "station_live",
+            "call_id": "s1",
+            "arguments": json.dumps({"station": "Autumn Woods"}),
+        })
+        await session.on_xai_event({"type": "response.done"})
+        await asyncio.wait_for(session.idle.wait(), 1)
+        assert "has_live_readings" in xai.texts()
+        assert "false" in xai.texts().lower() or '"has_live_readings": false' in xai.texts()
+
+    asyncio.run(run())
+
+
+def test_reconnect_resumes_and_bad_network(tmp_path, settings):
+    async def run():
+        xai = FakeXAI()
+        session, xai, _pumps = build(tmp_path, settings, xai=xai)
+        await session.start()
+        cid = session.conversation_id
+        await session.on_xai_down()
+        lost = session.emitted[-1]
+        assert lost["type"] == "connection_lost"
+        assert lost["say"] == "Connection lost. Reconnecting."
+        assert lost["conversation_id"] == cid
+
+        inner = FakeXAI()
+        flaky = FlakyXAI(inner, delay=0.05, drop_after=2)
+        started = time.perf_counter()
+        session2, _x, _p = build(tmp_path, settings, xai=flaky, resume=cid)
+        await session2.start()
+        assert time.perf_counter() - started >= 0.09
+        assert inner.connected_resume == cid
+        with pytest_raises():
+            await session2.on_client_message({
+                "type": "audio",
+                "pcm_b64": base64.b64encode(b"\x00\x00").decode(),
+                "rate": 24000,
+            })
+
+    asyncio.run(run())
+
+
+def pytest_raises():
+    import pytest
+    return pytest.raises(ConnectionError)
+
+
+def test_percentiles():
+    assert percentile([1, 2, 3, 4, 5], 50) == 3
+    assert percentile([1, 2, 3, 4, 5], 95) == 5
+    assert percentile([], 50) is None
+
+
+def test_client_has_source_interfaces_and_loss_copy():
+    root = Path(__file__).resolve().parents[1] / "static" / "app.js"
+    text = root.read_text()
+    assert "class FrameSource" in text
+    assert "class AudioSource" in text
+    assert "class BrowserCameraFrameSource extends FrameSource" in text
+    assert "class BrowserMicAudioSource extends AudioSource" in text
+    assert "Connection lost. Reconnecting." in text
+    assert "replay_commits" in text
+    assert "getUserMedia" in text

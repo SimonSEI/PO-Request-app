@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Pump Assistant</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Pump Assistant</h1>
+      <p class="sub">Stahlman-England Irrigation</p>
+    </header>
+
+    <form id="login" class="card">
+      <label for="token">Device token</label>
+      <input id="token" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button type="submit">Save on this device</button>
+      <p id="login-error" class="error" hidden></p>
+    </form>
+
+    <section id="call" hidden>
+      <p id="who" class="sub"></p>
+      <label for="property">Property</label>
+      <div class="row">
+        <input id="property" placeholder="Search a site or client" enterkeyhint="search">
+        <button type="button" id="search">Search</button>
+      </div>
+      <ul id="results"></ul>
+      <p id="loaded" class="sub"></p>
+      <button type="button" id="locate" class="secondary">Find by location</button>
+
+      <button type="button" id="talk" class="talk">Talk</button>
+      <p id="status">Ready</p>
+      <div id="lost" class="banner" hidden>Connection lost. Reconnecting.</div>
+
+      <label class="switch">
+        <input type="checkbox" id="watch">
+        <span>Watch mode</span>
+      </label>
+      <p class="sub">Off by default. When on, the camera is checked every few seconds and the assistant speaks only if something relevant changes.</p>
+
+      <label class="switch">
+        <input type="checkbox" id="glasses">
+        <span>16 kHz mic (glasses test)</span>
+      </label>
+
+      <video id="preview" playsinline muted autoplay></video>
+      <div id="captions"></div>
+
+      <section id="confirm" class="card" hidden>
+        <h2 id="confirm-title">Save this note?</h2>
+        <p id="confirm-text"></p>
+        <div class="row">
+          <button type="button" id="confirm-yes">Confirm</button>
+          <button type="button" id="confirm-no" class="secondary">Cancel</button>
+        </div>
+      </section>
+
+      <form id="typed" class="row">
+        <input id="typed-text" placeholder="Or type" autocomplete="off">
+        <button type="submit">Send</button>
+      </form>
+      <p class="links"><a href="/dashboard">Latency</a></p>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
