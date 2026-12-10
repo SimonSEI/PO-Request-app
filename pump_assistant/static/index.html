@@ -65,6 +65,39 @@
         <input id="typed-text" placeholder="Or type" autocomplete="off">
         <button type="submit">Send</button>
       </form>
+      <button type="button" id="photo-open" class="secondary">Photos</button>
+      <section id="photos" hidden>
+        <h2>Photos</h2>
+        <p id="where" class="sub">Turn on location, or search for the job.</p>
+        <div id="place-alts"></div>
+        <div class="row">
+          <input id="photo-property" placeholder="Search a job" enterkeyhint="search">
+          <button type="button" id="photo-search" class="secondary">Search</button>
+        </div>
+        <ul id="photo-results"></ul>
+        <p id="photo-job" class="sub"></p>
+        <video id="photo-preview" playsinline muted autoplay></video>
+        <p id="photo-status" class="sub"></p>
+        <label for="caption">Caption, question, or a reading</label>
+        <input id="caption" placeholder="Type, or use the microphone on the keyboard" autocomplete="off" enterkeyhint="send">
+        <div class="row">
+          <button type="button" id="snap">Take photo</button>
+          <button type="button" id="dictate" class="secondary">Speak</button>
+        </div>
+        <label class="file">Camera roll
+          <input id="roll" type="file" accept="image/*">
+        </label>
+        <div class="row">
+          <button type="button" id="ask">Ask Pump Manager</button>
+          <button type="button" id="visit-done" class="secondary">Visit done</button>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="speech-mute">
+          <span>Mute Pump Manager</span>
+        </label>
+        <p id="looking" class="banner wait" hidden>Pump Manager is looking...</p>
+        <div id="thread"></div>
+      </section>
       <p class="links"><a href="/dashboard">Latency</a></p>
     </section>
   </main>

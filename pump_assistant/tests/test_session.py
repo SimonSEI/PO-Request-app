@@ -279,3 +279,10 @@ def test_client_has_source_interfaces_and_loss_copy():
     assert "Connection lost. Reconnecting." in text
     assert "replay_commits" in text
     assert "getUserMedia" in text
+    assert "speechSynthesis" in text
+    assert "geolocation" in text
+    assert "photo_dup_threshold" in text
+    assert "source === \"interval\"" in text
+    html = (root.parent / "index.html").read_text()
+    assert "Pump Manager is looking" in html
+    assert "photo-preview" in html

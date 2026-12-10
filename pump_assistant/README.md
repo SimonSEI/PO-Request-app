@@ -2,7 +2,7 @@
 
 Hands-free voice helper for Stahlman-England Irrigation field techs. A tech opens this page on an iPhone, taps **Talk**, and walks through a simple pump problem with the Pump Manager assistant. Simon can test the same page from a laptop with a webcam and microphone.
 
-This is its own service. It does not change the Office App or the Pumps app.
+This is its own service. Voice still runs here. Photo mode saves stills through the Pumps agent API so they show on the job card.
 
 Crane-truck pump pulls and anything inside a WetTech panel beyond reading a fault and resetting it once go to WetTech. The assistant says so.
 
@@ -94,6 +94,20 @@ Tests (mocked xAI and Pumps, no network):
 pytest
 ```
 
+## Photo mode
+
+A separate screen on the same page. Talk mode is unchanged. Photo mode does not call a vision model or any other paid API.
+
+On an allow-listed iPhone, in Safari, with the page open:
+
+1. Tap **Photos** and allow the camera and location. The screen shows a live camera preview. Nothing is recorded as video.
+2. The phone's location is matched to a pump. Jobber property coordinates are used when that API returns them; otherwise addresses are geocoded once with the US Census geocoder (no key) and cached on the Pumps service. The best match and nearer pumps are shown with distance. Tap **Confirm** (or another pump, or a search result) before any photo is tied to a job. That tap saves one GPS pin on that pump so the next visit is more precise. The app does not store a trail of locations.
+3. While the page is visible, a still is taken every `PHOTO_INTERVAL_S` seconds (default 5). If the picture has not changed, it is not uploaded. **Take photo** always uploads. **Camera roll** sends an existing photo. Each still is compressed and stored on the Pumps job with the time, the device name, an optional caption, and the lat/lng.
+4. Type a question, or tap **Speak** (Web Speech on the phone, or the keyboard microphone). **Ask Pump Manager** sends the question plus the latest distinct stills and any tapped photos. **Visit done** does the same for the end of the visit. The screen says **Pump Manager is looking...** until an answer arrives. The answer is read aloud with the phone's own speech (the mute switch turns that off) and numbered steps are a checklist. **Done**, or a reading typed into the box, sends the next turn with a fresh still.
+5. Hidden, relevant, and invoice flags are set later from the Pumps job card or the agent API. There is no delete.
+
+Permanent files live on the Pumps service (the Office App, or the standalone Pumps service if that is what `PUMPS_BASE_URL` points at), under `DATA_DIR/pump_photos/` on the existing `/data` volume. This service only forwards them. Set `PUMP_MANAGER_REVIEW_WEBHOOK_URL` on that Pumps service if Pump Manager should get a POST when a tech asks or finishes; leave it unset and the request still waits on `GET /pumps/api/agent/reviews`.
+
 ## Railway
 
 Create a **new service** in the project **po request app**. Do not change the Office App or Pumps start command.
@@ -125,6 +139,9 @@ Variables:
 | `XAI_REALTIME_MODEL` | `grok-voice-latest` |
 | `XAI_VOICE` | `eve` (optional) |
 | `WATCH_INTERVAL_S` | `3` (optional) |
+| `PHOTO_INTERVAL_S` | `5` (optional). How often photo mode grabs a still while the page is on screen |
+| `PHOTO_REVIEW_RECENT` | `8` (optional). Distinct interval stills sent with Ask / Visit done, plus every tapped photo |
+| `PHOTO_DUP_THRESHOLD` | `18` (optional). On-phone difference below this skips an automatic still. A tap always uploads |
 | `SESSION_SECRET` | optional long random string for the login cookie |
 
 `PORT` is set by Railway. Do not put secrets in the repo.

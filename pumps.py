@@ -55,6 +55,7 @@ import requests as http_requests
 from flask import (Blueprint, Response, jsonify, redirect, render_template_string, request, send_file,
                    session, url_for)
 
+import pump_photos
 import pump_reports
 from pumps_page import PUMPS_PAGE
 
@@ -935,6 +936,7 @@ def init_db():
                   id INTEGER PRIMARY KEY AUTOINCREMENT, action_id INTEGER, tbl TEXT, op TEXT,
                   row_id INTEGER, old TEXT)''')
     c.execute('CREATE INDEX IF NOT EXISTS pump_undo_rows_action ON pump_undo_rows (action_id)')
+    pump_photos.ensure_tables(conn)
     conn.commit()
     _migrate_old_sheet(conn)
     _backfill_visit_step(conn)
@@ -1732,6 +1734,8 @@ def case_detail(conn, case_id):
     d['quote_suggestions'] = quote_suggestions(conn, d)
     d['account'] = account_info(conn, d)
     add_account_names(conn, [d])
+    d['photos'] = pump_photos.list_photos(conn, case_id)
+    d['thread'] = pump_photos.thread(conn, case_id)
     return d
 
 
@@ -19576,6 +19580,23 @@ PM_AGENT_ACTIONS = {
     'bill_fields': ("Correct a vendor bill's vendor, total or bill date as read (never marks it paid)",
                     {'doc_id': 'the vendor invoice (document id)', 'vendor': 'optional', 'total': 'optional, dollars',
                      'bill_date': 'optional, YYYY-MM-DD'}),
+    'upload_photo': ('Save a field still on a job (JPEG). Interval frames that match the previous one are skipped. Never deletes.',
+                     {'case_id': 'the job', 'content_base64': 'JPEG/PNG/WebP still', 'caption': 'optional',
+                      'device_name': 'which phone', 'source': 'interval | tap | upload', 'lat': 'optional', 'lng': 'optional'}),
+    'set_photo_flags': ('Mark a field photo reviewed, relevant, hidden, or for invoice, and add a short note. Never deletes.',
+                        {'photo_id': 'the photo', 'relevant': 'true | false', 'hidden': 'true | false',
+                         'for_invoice': 'true | false', 'reviewed': 'true | false', 'note': 'optional short note'}),
+    'request_review': ('A tech question, visit-done, or follow-up for Pump Manager, with a short list of photo ids.',
+                       {'case_id': 'the job', 'request_type': 'ask | visit_done | followup', 'question': 'what the tech said',
+                        'photo_ids': 'optional ids (last distinct frames plus tapped photos)', 'device_name': 'which phone'}),
+    'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job.",
+                      {'case_id': 'the job', 'text': 'the reply', 'request_id': 'optional review id',
+                       'steps': 'optional list of step strings'}),
+    'tick_steps': ('Tick steps on a Pump Manager reply. Does not delete them.',
+                   {'case_id': 'the job', 'message_id': 'the reply', 'done': 'step numbers, 1-based'}),
+    'confirm_pump_location': ('Save the GPS point the tech confirmed onto that pump. Updates the one pin. Not a location trail.',
+                              {'case_id': 'the job', 'lat': 'latitude', 'lng': 'longitude',
+                               'pump_name': 'optional', 'address': 'optional'}),
 }
 # Never through the agent API, whatever the action turns into.
 # (OK to pay is allowed - Nov 2026: it says a bill may be paid; marking it paid is not.)
@@ -19587,6 +19608,8 @@ def agent_action(conn, a):
     if not isinstance(a, dict):
         raise ValueError('Not an action')
     t = str(a.get('type') or '')
+    if t in pump_photos.DIRECT_ACTIONS:
+        raise ValueError(f'{t} is handled on its own and is not undone')
     if t not in PM_AGENT_ACTIONS:
         raise ValueError(f'Unknown action "{t[:40]}" - one of: {", ".join(PM_AGENT_ACTIONS)}')
     num = str(a.get('number') or '').strip().lstrip('#')
@@ -19818,7 +19841,11 @@ def _agent_view(fn):
             out = fn(**kw)
         except ValueError as e:
             return jsonify({'success': False, 'error': str(e)}), 400
+        if isinstance(out, Response):
+            return out
         body, code = out if isinstance(out, tuple) else (out, 200)
+        if isinstance(body, Response):
+            return body
         return jsonify({'success': code < 400, **body} if 'success' not in body else body), code
     view.__name__ = f'agent_{fn.__name__}'
     return view
@@ -19923,8 +19950,11 @@ def agent_actions():
                     'also_accepted': '{"action": "<action>", "params": {...}}',
                     'auth': 'Authorization: Bearer <PUMP_MANAGER_WEBHOOK_KEY> (or X-Api-Key)',
                     'answer': '{"success", "action", "case_id", "undo_id" (POST /undo takes it back), "error"}'},
-                'never': 'delete, marking bills paid, sending email; Jobber changes need a person\'s click'}
-    return run_agent_action(agent_request_body(request.get_json(silent=True) or {}))
+                'never': 'delete, marking bills paid, sending email; Jobber changes need a person\'s click. Field photos cannot be deleted.'}
+    body = agent_request_body(request.get_json(silent=True) or {})
+    if str(body.get('type') or '') in pump_photos.DIRECT_ACTIONS:
+        return run_photo_action(body)
+    return run_agent_action(body)
 
 
 def agent_request_body(b):
@@ -19969,11 +19999,286 @@ def agent_scada():
         conn.close()
 
 
+def jobber_property_coordinates(property_id):
+    """Jobber Property.address.coordinates when the connected API has them. None if Jobber is off or the field is absent."""
+    if not property_id or not jobber_status().get('connected'):
+        return None
+    spec = ['id', ('address', ['street1', 'city', ('coordinates', ['latitude', 'longitude'])])]
+    try:
+        data, _spec = _gql_tolerant(
+            lambda fields: 'query($id: EncodedId!) { property(id: $id) { ' + fields + ' } }',
+            spec, {'id': property_id}, required=('id',))
+    except Exception:
+        return None
+    address = ((data or {}).get('property') or {}).get('address') or {}
+    return pump_photos.coordinates_from_jobber(address)
+
+
+def _photo_lookup():
+    geocode = pump_photos.geocode_census if pump_photos.geocode_enabled() else None
+    return jobber_property_coordinates, geocode
+
+
+def _notify_review(review):
+    """POST a small JSON body when PUMP_MANAGER_REVIEW_WEBHOOK_URL is set. No-op when it is not."""
+    url = os.environ.get('PUMP_MANAGER_REVIEW_WEBHOOK_URL', '').strip()
+    if not url:
+        return 'unset'
+    payload = {
+        'job_id': review['case_id'],
+        'request_type': review['request_type'],
+        'question': review['question'],
+        'photo_ids': review['photo_ids'],
+        'review_id': review['id'],
+    }
+    try:
+        response = http_requests.post(url, json=payload, headers=_webhook_headers(), timeout=10)
+    except http_requests.RequestException as exc:
+        print(f'⚠ Pumps review webhook: {type(exc).__name__}')
+        return 'error'
+    if response.status_code >= 300:
+        print(f'⚠ Pumps review webhook: HTTP {response.status_code}')
+        return 'error'
+    return 'sent'
+
+
+def _decode_photo(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('content_base64 (the still) is missing')
+    raw = value.strip()
+    if raw.startswith('data:') and ',' in raw:
+        raw = raw.split(',', 1)[1]
+    try:
+        data = base64.b64decode(raw, validate=False)
+    except Exception as exc:
+        raise ValueError('content_base64 is not valid base64') from exc
+    if not data:
+        raise ValueError('The photo was empty')
+    return data
+
+
+def run_photo_action(body):
+    """Field-photo actions. They do not go through Undo, because undo would remove the row."""
+    if not isinstance(body, dict):
+        raise ValueError('Not an action')
+    action = str(body.get('type') or '')
+    conn = _conn()
+    try:
+        if action == 'upload_photo':
+            cid = body.get('case_id')
+            if not str(cid).isdigit():
+                raise ValueError('case_id is required')
+            saved = pump_photos.save_photo(
+                conn, CFG['data_dir'], case_id=int(cid), raw=_decode_photo(body.get('content_base64') or body.get('jpeg_base64') or ''),
+                device_name=str(body.get('device_name') or '')[:80], caption=str(body.get('caption') or ''),
+                source=str(body.get('source') or 'tap'), lat=body.get('lat'), lng=body.get('lng'))
+            if not saved.get('skipped') and saved.get('photo', {}).get('source') in ('tap', 'upload'):
+                who = saved['photo'].get('device_name') or 'Field tech'
+                cap = saved['photo'].get('caption') or ''
+                _event(conn, who, 'note', ('Photo' + (f': {cap}' if cap else ''))[:500], case_id=int(cid))
+            conn.commit()
+            photo = saved.get('photo')
+            return {'action': 'upload_photo', 'skipped': bool(saved.get('skipped')),
+                    'reason': saved.get('reason') or '', 'case_id': int(cid),
+                    'photo': photo, 'photo_id': (photo or {}).get('id')}
+        if action == 'set_photo_flags':
+            photo = pump_photos.set_flags(
+                conn, body.get('photo_id'), relevant=body.get('relevant'), hidden=body.get('hidden'),
+                for_invoice=body.get('for_invoice'), reviewed=body.get('reviewed'),
+                note=body.get('note') if 'note' in body else None)
+            _event(conn, PM_AGENT, 'note',
+                   f"Photo {photo['id']}: " + ', '.join(k for k in ('relevant', 'hidden', 'for_invoice', 'reviewed') if photo.get(k))
+                   + (f" — {photo['note']}" if photo.get('note') else ''), case_id=photo['case_id'])
+            conn.commit()
+            return {'action': 'set_photo_flags', 'case_id': photo['case_id'], 'photo': photo}
+        if action == 'request_review':
+            cid = body.get('case_id')
+            if not str(cid).isdigit():
+                raise ValueError('case_id is required')
+            review = pump_photos.create_review(
+                conn, case_id=int(cid), request_type=str(body.get('request_type') or ''),
+                question=str(body.get('question') or ''), photo_ids=body.get('photo_ids') or [],
+                device_name=str(body.get('device_name') or ''))
+            who = review.get('device_name') or 'Field tech'
+            label = {'ask': 'Asked Pump Manager', 'visit_done': 'Visit done', 'followup': 'Told Pump Manager'}.get(
+                review['request_type'], 'Asked Pump Manager')
+            _event(conn, who, 'note', f"{label}: {review['question']}"[:500], case_id=int(cid))
+            conn.commit()
+        elif action == 'reply_to_tech':
+            cid = body.get('case_id')
+            if not str(cid).isdigit():
+                raise ValueError('case_id is required')
+            result = pump_photos.reply_to_tech(
+                conn, case_id=int(cid), text=str(body.get('text') or body.get('answer') or ''),
+                request_id=body.get('request_id'), steps=body.get('steps'))
+            _event(conn, PM_AGENT, 'note', result['message']['text'][:2000], case_id=int(cid))
+            conn.commit()
+            return {'action': 'reply_to_tech', 'case_id': int(cid), 'message': result['message'],
+                    'review_id': result['review_id']}
+        elif action == 'tick_steps':
+            cid = body.get('case_id')
+            if not str(cid).isdigit():
+                raise ValueError('case_id is required')
+            message = pump_photos.tick_steps(conn, case_id=int(cid), message_id=body.get('message_id'), done=body.get('done'))
+            conn.commit()
+            return {'action': 'tick_steps', 'case_id': int(cid), 'message': message}
+        elif action == 'confirm_pump_location':
+            cid = body.get('case_id')
+            if not str(cid).isdigit():
+                raise ValueError('case_id is required')
+            site = pump_photos.confirm_pump_location(
+                conn, case_id=int(cid), lat=body.get('lat'), lng=body.get('lng'),
+                pump_name=str(body.get('pump_name') or ''), client_name=str(body.get('client_name') or ''),
+                address=str(body.get('address') or ''))
+            who = str(body.get('device_name') or 'Field tech')[:80]
+            _event(conn, who, 'note',
+                   f"Pump location confirmed ({site['lat']:.5f}, {site['lng']:.5f})", case_id=int(cid))
+            conn.commit()
+            return {'action': 'confirm_pump_location', 'case_id': int(cid), 'site': site}
+        else:
+            raise ValueError(f'Unknown photo action "{action[:40]}"')
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    webhook = _notify_review(review)
+    return {'action': 'request_review', 'case_id': review['case_id'], 'review': review, 'webhook': webhook}
+
+
+def agent_job_photos(case_id):
+    for_invoice = str(request.args.get('for_invoice') or '').lower() in ('1', 'true', 'yes')
+    conn = _conn()
+    try:
+        if not conn.execute('SELECT 1 FROM pump_cases WHERE id=?', (case_id,)).fetchone():
+            return {'success': False, 'error': 'Not found'}, 404
+        photos = pump_photos.list_photos(conn, case_id, for_invoice=for_invoice, url_for=pump_photos.agent_photo_url)
+        return {'case_id': case_id, 'for_invoice': for_invoice, 'photos': photos}
+    finally:
+        conn.close()
+
+
+def agent_job_thread(case_id):
+    conn = _conn()
+    try:
+        return {'thread': pump_photos.thread(conn, case_id)}
+    finally:
+        conn.close()
+
+
+def agent_photo_file(photo_id):
+    thumb = str(request.args.get('thumb') or '') in ('1', 'true', 'yes')
+    as_json = str(request.args.get('format') or '').lower() in ('json', 'base64')
+    conn = _conn()
+    try:
+        row = pump_photos.get_photo(conn, photo_id)
+        if not row:
+            return {'success': False, 'error': 'Not found'}, 404
+        if as_json:
+            data = pump_photos.read_photo_bytes(CFG['data_dir'], row, thumb=thumb)
+            photo = pump_photos.photo_public(row, pump_photos.agent_photo_url(row['id']))
+            return {'photo': photo, 'content_base64': base64.b64encode(data).decode('ascii'), 'thumb': thumb}
+        path = pump_photos.safe_photo_path(CFG['data_dir'], row['thumb_path'] if thumb and row['thumb_path'] else row['rel_path'])
+    finally:
+        conn.close()
+    if not os.path.isfile(path):
+        return {'success': False, 'error': 'Photo file is missing'}, 404
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    return send_file(io.BytesIO(data), mimetype='image/jpeg', max_age=0, download_name=os.path.basename(path))
+
+
+def agent_photos_unreviewed():
+    conn = _conn()
+    try:
+        return {'photos': pump_photos.unreviewed_photos(conn)}
+    finally:
+        conn.close()
+
+
+def agent_reviews():
+    status = (request.args.get('status') or 'pending').strip()
+    case_raw = (request.args.get('case_id') or '').strip()
+    case_id = int(case_raw) if case_raw.isdigit() else None
+    conn = _conn()
+    try:
+        return {'reviews': pump_photos.list_reviews(conn, status=status, case_id=case_id)}
+    finally:
+        conn.close()
+
+
+def agent_sites():
+    conn = _conn()
+    try:
+        sites = pump_photos.list_sites(conn)
+        conn.commit()
+        return {'sites': sites}
+    finally:
+        conn.close()
+
+
+def agent_locate():
+    conn = _conn()
+    try:
+        lookup, geocode = _photo_lookup()
+        found = pump_photos.match_location(
+            conn, request.args.get('lat'), request.args.get('lng', request.args.get('lon')),
+            lookup_jobber=lookup, geocode=geocode)
+        conn.commit()
+        return found
+    finally:
+        conn.close()
+
+
+@api('/photos/<int:photo_id>/file')
+def h_photo_file(actor, photo_id):
+    thumb = str(request.args.get('thumb') or '') in ('1', 'true', 'yes')
+    conn = _conn()
+    try:
+        row = pump_photos.get_photo(conn, photo_id)
+        if not row:
+            return {'success': False, 'error': 'Not found'}, 404
+        rel = row['thumb_path'] if thumb and row['thumb_path'] else row['rel_path']
+        path = pump_photos.safe_photo_path(CFG['data_dir'], rel)
+    finally:
+        conn.close()
+    if not os.path.isfile(path):
+        return {'success': False, 'error': 'Photo file is missing'}, 404
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    return send_file(io.BytesIO(data), mimetype='image/jpeg', max_age=0, download_name=os.path.basename(path))
+
+
+@api('/photos/<int:photo_id>/flags', methods=('POST',))
+def h_photo_flags(actor, photo_id):
+    body = _json()
+    conn = _conn()
+    try:
+        photo = pump_photos.set_flags(
+            conn, photo_id, relevant=body.get('relevant'), hidden=body.get('hidden'),
+            for_invoice=body.get('for_invoice'), reviewed=body.get('reviewed'),
+            note=body.get('note') if 'note' in body else None)
+        _event(conn, actor, 'note',
+               f"Photo {photo['id']}: " + ', '.join(k for k in ('relevant', 'hidden', 'for_invoice') if photo.get(k))
+               + (f" — {photo['note']}" if photo.get('note') else ''), case_id=photo['case_id'])
+        conn.commit()
+        return {'photo': photo}
+    finally:
+        conn.close()
+
+
 AGENT_ROUTES = (
     ('', ('GET',), agent_index),
     ('/scada', ('GET',), agent_scada),
     ('/jobs', ('GET',), agent_jobs),
     ('/jobs/<int:case_id>', ('GET',), agent_job),
+    ('/jobs/<int:case_id>/photos', ('GET',), agent_job_photos),
+    ('/jobs/<int:case_id>/thread', ('GET',), agent_job_thread),
+    ('/photos/unreviewed', ('GET',), agent_photos_unreviewed),
+    ('/photos/<int:photo_id>', ('GET',), agent_photo_file),
+    ('/reviews', ('GET',), agent_reviews),
+    ('/sites', ('GET',), agent_sites),
+    ('/locate', ('GET',), agent_locate),
     ('/bills', ('GET',), agent_bills),
     ('/maintenance', ('GET',), agent_maintenance),
     ('/todos', ('GET',), agent_todos),

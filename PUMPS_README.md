@@ -56,6 +56,13 @@ The preview's old sheet rows (`pump_invoices`) were copied into items the first 
 | `PUMPS_SCAN_SINCE` | optional | The first mailbox scan only reads mail received on or after this date (`YYYY-MM-DD`). The default is 60 days back. |
 | `PUMPS_COMPANY_PHONE`, `PUMPS_COMPANY_EMAIL` | optional | Put in place of Wettech's on rebranded reports. Unset = theirs are simply removed. |
 | `PUMPS_WEBHOOK_URL` | optional | Receives a POST whenever an issue is raised (e.g. bill over quote), signed with `X-Pumps-Signature` (HMAC-SHA256 of the body using `OPENCLAW_API_KEY`). |
+| `PUMP_MANAGER_REVIEW_WEBHOOK_URL` | optional | When a tech asks Pump Manager or marks a visit done, Pumps POSTs `{job_id, request_type, question, photo_ids, review_id}` here. If this is unset, the request is still saved for the agent API and nothing is posted. |
+| `PHOTO_REVIEW_RECENT` | optional | How many of the latest distinct interval stills go with a review (default `8`), plus any tapped or uploaded photos. |
+| `PHOTO_DUP_THRESHOLD` | optional | How different an automatic still must be from the previous one before it is stored (default `18`, mean difference on a 16×16 gray image). |
+| `PUMP_GEOCODE` | optional | `0` skips the Census geocoder. Default on. |
+| `PUMP_GEOCODE_REGION` | optional | Appended to addresses that have no state (default `FL`) before the free Census geocoder. |
+
+Field photos from the Pump Assistant are stored on this service's existing volume: `DATA_DIR/pump_photos/` (the same `/data` volume as the database — no second volume). They are included in the file backup. Nothing in the app deletes them. Jobber property coordinates (`address.coordinates`) are used when Jobber returns them; otherwise the US Census geocoder (no key) fills the cache. See `PUMP_MANAGER_ACTIONS.md` for the agent endpoints.
 | `PUMPS_VENDORS_JSON` | optional | More pump subs besides Wettech: `[{"key":"acme","display":"Acme Pumps","names":["Acme Pump Co"],"emails":["acmepumps.com"],"phones":[],"other":[],"sender_match":["acmepumps"]}]`. |
 
 ### Connecting Jobber

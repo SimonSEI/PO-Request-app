@@ -329,6 +329,15 @@ details.fold[open] > summary h4::before { content: '▾ '; }
 .svc.off { background: #f3f4f6; color: #6b7280; border: 1px dashed #cbd5e1; cursor: pointer; }
 .svc.off:hover { background: #e5e7eb; color: #111827; border-style: solid; }
 .svc.none { background: #f3f4f6; color: #c0c4cc; border: 1px solid #e5e7eb; }
+.photos{display:flex;flex-wrap:wrap;gap:8px;}
+.photos a{display:block;width:96px;text-decoration:none;color:inherit;}
+.photos img{width:96px;height:96px;object-fit:cover;border-radius:8px;background:#111;border:1px solid var(--border);}
+.photos .cap{font-size:11px;color:var(--muted);line-height:1.3;margin-top:2px;}
+.flag{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--slate-bg);margin-right:3px;}
+.flag.on{background:var(--green-bg);color:var(--green);}
+.flag.hide{background:var(--amber-bg);color:var(--amber);}
+.thread .msg{padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin:6px 0;background:#fff;}
+.thread .msg.manager{background:var(--violet-bg);}
 </style>
 <script>
 (function(){
@@ -1043,6 +1052,40 @@ async function pmMatch(docId, action){
   toast(action === 'accept' ? 'Linked.' : action === 'reject' ? 'Rejected.' : 'Sent to Pump Manager again.');
   if (curCase) openCase(curCase.id);
 }
+function photosHtml(c){
+  const all = c.photos || [];
+  const shown = all.filter(p => !p.hidden);
+  const hidden = all.filter(p => p.hidden);
+  const card = p => `<div><a href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(p.caption || p.created_at)}">
+      <img src="${esc(p.thumb_url)}" alt="${esc(p.caption || 'Field photo')}">
+      <div class="cap">${esc((p.created_at || '').slice(5, 16))} ${esc(p.device_name || '')}</div>
+      <div class="cap">${p.relevant ? '<span class="flag on">relevant</span>' : ''}${p.for_invoice ? '<span class="flag on">for invoice</span>' : ''}${p.caption ? esc(p.caption) : ''}</div></a>
+      <div style="width:96px">${flagBtn(p, 'relevant', 'Relevant')}${flagBtn(p, 'for_invoice', 'Invoice')}${flagBtn(p, 'hidden', 'Hide')}</div></div>`;
+  const grid = list => list.length ? `<div class="photos">${list.map(card).join('')}</div>` : '<div class="note">No photos yet.</div>';
+  const hiddenBlock = hidden.length ? `<details class="fold" style="margin-top:8px"><summary><h4>Hidden photos</h4> <span class="note">${hidden.length} collapsed, still kept</span></summary>${grid(hidden)}</details>` : '';
+  return `<div class="sec"><h4>Field photos</h4><div class="note">Stills from the tech's phone. Hidden ones stay on the job. Nothing here deletes a photo.</div>${grid(shown)}${hiddenBlock}</div>`;
+}
+function flagBtn(p, key, label){
+  const on = key === 'for_invoice' ? p.for_invoice : p[key];
+  return `<button class="btn s" onclick="photoFlag(${p.id}, '${key}', ${on ? 'false' : 'true'})">${on ? '✓ ' : ''}${label}</button>`;
+}
+async function photoFlag(id, key, value){
+  const body = {}; body[key] = value;
+  const j = await api('/photos/' + id + '/flags', {method:'POST', body});
+  if (!j.success) { toast(j.error || 'Could not update the photo', true); return; }
+  if (curCase) openCase(curCase.id);
+}
+function threadHtml(c){
+  const t = c.thread || {}, msgs = t.messages || [];
+  if (!msgs.length) return '';
+  const blocks = msgs.map(m => {
+    const steps = (m.steps || []).map(s => `<div class="note">${s.done ? '✓' : '○'} ${esc(s.n)}. ${esc(s.text)}</div>`).join('');
+    return `<div class="msg ${esc(m.role)}"><b>${m.role === 'manager' ? 'Pump Manager' : esc(m.device_name || 'Tech')}</b>
+      <span class="note">${esc((m.created_at || '').slice(5, 16))}${m.pending ? ' · waiting' : ''}</span>
+      <div>${esc(m.text)}</div>${steps}</div>`;
+  }).join('');
+  return `<div class="sec thread"><h4>Pump Manager thread</h4>${t.waiting ? '<div class="note">Pump Manager is looking…</div>' : ''}${blocks}</div>`;
+}
 function renderCase(){
   const c = curCase, v = c.vendor || 'Wettech';
   const J = c.jobber || {};
@@ -1087,6 +1130,8 @@ function renderCase(){
       ${c.status === 'open' ? `<button class="btn p" onclick="caseDone(${c.id})">✓ Mark done</button><button class="btn danger" onclick="caseRemove(${c.id})">✕ Remove</button><button class="btn" title="Our own work or irrigation - take it off Pumps and don't track its Jobber records again" onclick="caseUntrack(${c.id})">Not a Wettech job - don't track</button>` : c.status === 'cancelled' ? `<button class="btn p" onclick="caseRestore(${c.id})">↺ Restore</button>` : `<button class="btn" onclick="caseReopen(${c.id})">↺ Reopen</button>`}
     </div></div>
     <div class="sec"><h4>Documents</h4><div class="docs">${docs}</div></div>
+    ${photosHtml(c)}
+    ${threadHtml(c)}
     ${statusSec(c)}
     <details class="sec fold"><summary><h4>History</h4> <span class="note">everything that has happened, oldest first</span></summary>${journeyHtml(c, 'history')}</details>
   </div>`;

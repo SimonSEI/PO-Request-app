@@ -538,3 +538,537 @@ document.getElementById("typed").addEventListener("submit", (event) => {
   send({ type: "user_text", text: text });
   input.value = "";
 });
+
+// Field photos. Live preview is the video element. Only JPEG stills are uploaded.
+// A near-duplicate interval frame is skipped on the phone (no model call).
+const photoOpen = document.getElementById("photo-open");
+const photoPane = document.getElementById("photos");
+const photoPreview = document.getElementById("photo-preview");
+const photoStatus = document.getElementById("photo-status");
+const photoJobEl = document.getElementById("photo-job");
+const whereEl = document.getElementById("where");
+const placeAlts = document.getElementById("place-alts");
+const threadEl = document.getElementById("thread");
+const lookingEl = document.getElementById("looking");
+let photoCfg = { photo_interval_s: 5, photo_review_recent: 8, photo_dup_threshold: 18 };
+let photoStream = null;
+let photoTimer = null;
+let photoPoll = null;
+let photoWatch = null;
+let photoCase = null;
+let photoConfirmed = false;
+let lastFinger = null;
+let lastFix = null;
+let confirmFix = null;
+let intervalIds = [];
+let tapIds = [];
+let spokenIds = new Set();
+let heardThread = false;
+let matchToken = 0;
+
+function authHeaders(json) {
+  const headers = { Authorization: "Bearer " + token() };
+  if (json) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
+function haversineM(a, b) {
+  const r = 6371000;
+  const p1 = a.lat * Math.PI / 180, p2 = b.lat * Math.PI / 180;
+  const dphi = (b.lat - a.lat) * Math.PI / 180;
+  const dl = (b.lng - a.lng) * Math.PI / 180;
+  const h = Math.sin(dphi / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function formatDistance(meters) {
+  if (meters == null || Number.isNaN(meters)) return "";
+  const feet = meters * 3.28084;
+  if (feet < 1000) return Math.round(feet) + " ft";
+  return (meters / 1609.344).toFixed(1) + " mi";
+}
+
+function gray16(video) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, 16, 16);
+  const data = ctx.getImageData(0, 0, 16, 16).data;
+  const out = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const o = i * 4;
+    out[i] = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) | 0;
+  }
+  return out;
+}
+
+function meanAbs(a, b) {
+  if (!a || !b || a.length !== b.length) return 999;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function captureStill() {
+  const video = photoPreview;
+  if (!video.videoWidth) return null;
+  const maxEdge = 1600;
+  const scale = Math.min(maxEdge / video.videoWidth, maxEdge / video.videoHeight, 1);
+  const width = Math.max(16, Math.round(video.videoWidth * scale));
+  const height = Math.max(16, Math.round(video.videoHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d").drawImage(video, 0, 0, width, height);
+  let quality = 0.82;
+  let url = canvas.toDataURL("image/jpeg", quality);
+  while (url.length > 500000 && quality > 0.5) {
+    quality -= 0.08;
+    url = canvas.toDataURL("image/jpeg", quality);
+  }
+  return { b64: url.split(",")[1], fingerprint: gray16(video) };
+}
+
+async function uploadStill(source, force) {
+  if (!photoConfirmed || !photoCase) {
+    photoStatus.textContent = "Confirm the pump before a photo is saved.";
+    return null;
+  }
+  const shot = captureStill();
+  if (!shot) {
+    photoStatus.textContent = "Camera is not ready.";
+    return null;
+  }
+  if (source === "interval" && !force && lastFinger && meanAbs(lastFinger, shot.fingerprint) < photoCfg.photo_dup_threshold) {
+    photoStatus.textContent = "Unchanged — not uploaded.";
+    return null;
+  }
+  const response = await fetch("/api/photos", {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      case_id: photoCase.id,
+      jpeg_base64: shot.b64,
+      caption: source === "interval" ? "" : document.getElementById("caption").value.trim(),
+      source: source,
+      lat: lastFix ? lastFix.lat : null,
+      lng: lastFix ? lastFix.lng : null,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    photoStatus.textContent = data.error || "Photo was not saved.";
+    return null;
+  }
+  if (data.skipped) {
+    photoStatus.textContent = "Unchanged — not uploaded.";
+    lastFinger = shot.fingerprint;
+    return null;
+  }
+  lastFinger = shot.fingerprint;
+  const id = data.photo_id || (data.photo && data.photo.id);
+  if (id) {
+    if (source === "interval") intervalIds.push(id);
+    else tapIds.push(id);
+  }
+  photoStatus.textContent = source === "interval" ? "Saved a still." : "Photo saved.";
+  return id;
+}
+
+function reviewPhotoIds() {
+  const recent = intervalIds.slice(-photoCfg.photo_review_recent);
+  const ids = [];
+  recent.concat(tapIds).forEach((id) => { if (!ids.includes(id)) ids.push(id); });
+  return ids;
+}
+
+async function sendReview(requestType, question) {
+  if (!photoConfirmed || !photoCase) {
+    photoStatus.textContent = "Confirm the pump first.";
+    return;
+  }
+  const fresh = await uploadStill("tap", true);
+  const ids = reviewPhotoIds();
+  if (fresh && !ids.includes(fresh)) ids.push(fresh);
+  const response = await fetch("/api/reviews", {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      case_id: photoCase.id,
+      request_type: requestType,
+      question: question,
+      photo_ids: ids,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    photoStatus.textContent = data.error || "Could not reach Pump Manager.";
+    return;
+  }
+  document.getElementById("caption").value = "";
+  lookingEl.hidden = false;
+  photoStatus.textContent = "Sent to Pump Manager.";
+  pollThread();
+}
+
+function speakManager(text) {
+  const mute = document.getElementById("speech-mute");
+  if (!text || (mute && mute.checked) || !window.speechSynthesis) return;
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "en-US";
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utter);
+}
+
+function renderThread(thread) {
+  const messages = (thread && thread.messages) || [];
+  lookingEl.hidden = !(thread && thread.waiting);
+  threadEl.replaceChildren();
+  const firstPaint = !heardThread;
+  messages.forEach((msg) => {
+    const box = document.createElement("div");
+    box.className = "msg " + (msg.role || "");
+    const who = document.createElement("b");
+    who.textContent = msg.role === "manager" ? "Pump Manager" : (msg.device_name || "You");
+    box.append(who);
+    const text = document.createElement("div");
+    text.textContent = msg.text || "";
+    box.append(text);
+    (msg.steps || []).forEach((step) => {
+      const line = document.createElement("label");
+      line.className = "step-line";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = !!step.done;
+      input.disabled = !!step.done;
+      input.addEventListener("change", () => tickStep(msg.id, step.n));
+      const span = document.createElement("span");
+      span.textContent = step.n + ". " + step.text;
+      line.append(input, span);
+      box.append(line);
+    });
+    if (msg.role === "manager" && (msg.steps || []).length) {
+      const done = document.createElement("button");
+      done.type = "button";
+      done.className = "secondary";
+      done.textContent = "Done";
+      done.addEventListener("click", () => sendReview("followup", "Done"));
+      box.append(done);
+    }
+    threadEl.append(box);
+    if (msg.role === "manager" && !firstPaint && !spokenIds.has(msg.id)) {
+      spokenIds.add(msg.id);
+      const steps = (msg.steps || []).map((step) => "Step " + step.n + ". " + step.text).join(" ");
+      speakManager((msg.text || "") + (steps ? " " + steps : ""));
+    } else if (msg.role === "manager") {
+      spokenIds.add(msg.id);
+    }
+  });
+  heardThread = true;
+}
+
+async function tickStep(messageId, n) {
+  if (!photoCase) return;
+  await fetch("/api/steps", {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({ case_id: photoCase.id, message_id: messageId, done: [n] }),
+  });
+  pollThread();
+}
+
+async function pollThread() {
+  if (!photoCase || !photoConfirmed) return;
+  const response = await fetch("/api/thread?case_id=" + photoCase.id, { headers: authHeaders(false) });
+  if (!response.ok) return;
+  const data = await response.json();
+  renderThread(data.thread || data);
+}
+
+function jobLabel(job) {
+  return (job.client_name || job.pump_name || job.title || "Job") + (job.address || job.site ? " — " + (job.address || job.site) : "")
+    + (job.distance_m != null ? " · " + formatDistance(job.distance_m) : "")
+    + (job.id || job.case_id ? " #" + (job.case_id || job.id) : "");
+}
+
+async function confirmJob(job) {
+  photoCase = {
+    id: job.case_id || job.id,
+    title: job.pump_name || job.title || "",
+    client_name: job.client_name || "",
+    address: job.address || job.site || "",
+  };
+  photoConfirmed = true;
+  heardThread = false;
+  spokenIds = new Set();
+  intervalIds = [];
+  tapIds = [];
+  confirmFix = lastFix ? { lat: lastFix.lat, lng: lastFix.lng } : null;
+  photoJobEl.textContent = "Photos go on " + jobLabel(photoCase);
+  if (lastFix) {
+    await fetch("/api/sites/confirm", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        case_id: photoCase.id,
+        lat: lastFix.lat,
+        lng: lastFix.lng,
+        pump_name: photoCase.title,
+        client_name: photoCase.client_name,
+        address: photoCase.address,
+      }),
+    });
+  }
+  pollThread();
+}
+
+function showMatches(data) {
+  placeAlts.replaceChildren();
+  const job = data.job;
+  const alts = data.alternatives || [];
+  if (job) {
+    whereEl.textContent = (data.matched ? "Best match" : "Nearest place") + (job.distance_m != null ? " · " + formatDistance(job.distance_m) : "");
+    const best = document.createElement("button");
+    best.type = "button";
+    best.className = "best";
+    best.textContent = "Confirm · " + jobLabel(job);
+    best.addEventListener("click", () => confirmJob(job));
+    placeAlts.append(best);
+  } else {
+    whereEl.textContent = data.message || "Search for the job.";
+  }
+  alts.forEach((alt) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = jobLabel(alt);
+    if (alt.case_id) button.addEventListener("click", () => confirmJob(alt));
+    else button.disabled = true;
+    placeAlts.append(button);
+  });
+}
+
+async function refreshMatch() {
+  if (!lastFix || photoConfirmed) return;
+  const tokenNow = ++matchToken;
+  const response = await fetch("/api/locate", {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({ lat: lastFix.lat, lng: lastFix.lng }),
+  });
+  if (tokenNow !== matchToken || photoConfirmed) return;
+  const data = await response.json().catch(() => ({}));
+  showMatches(data);
+}
+
+function onFix(pos) {
+  const fix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  const moved = !lastFix || haversineM(lastFix, fix) > 30;
+  lastFix = fix;
+  if (photoConfirmed && confirmFix && haversineM(confirmFix, fix) > 150) {
+    photoConfirmed = false;
+    photoCase = null;
+    photoJobEl.textContent = "You moved. Confirm the pump again.";
+    confirmFix = null;
+  }
+  if (!photoConfirmed && moved) refreshMatch();
+}
+
+function startFix() {
+  if (!navigator.geolocation || photoWatch != null) return;
+  photoWatch = navigator.geolocation.watchPosition(onFix, () => {
+    whereEl.textContent = "Location is off. Search for the job, then tap it.";
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+
+function stopFix() {
+  if (photoWatch != null && navigator.geolocation) navigator.geolocation.clearWatch(photoWatch);
+  photoWatch = null;
+}
+
+async function startPhotoCamera() {
+  if (photoStream) return;
+  photoStream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false,
+  });
+  photoPreview.srcObject = photoStream;
+  await photoPreview.play();
+}
+
+function stopPhotoCamera() {
+  if (photoTimer) clearInterval(photoTimer);
+  photoTimer = null;
+  if (photoStream) photoStream.getTracks().forEach((track) => track.stop());
+  photoStream = null;
+  photoPreview.srcObject = null;
+}
+
+function startPhotoTimer() {
+  if (photoTimer) clearInterval(photoTimer);
+  const ms = Math.max(2000, (photoCfg.photo_interval_s || 5) * 1000);
+  photoTimer = setInterval(() => {
+    if (document.visibilityState !== "visible" || !photoConfirmed) return;
+    uploadStill("interval", false).catch(() => {});
+  }, ms);
+}
+
+photoOpen.addEventListener("click", async () => {
+  const open = photoPane.hidden;
+  photoPane.hidden = !open;
+  photoOpen.textContent = open ? "Close photos" : "Photos";
+  if (!open) {
+    stopPhotoCamera();
+    stopFix();
+    if (photoPoll) clearInterval(photoPoll);
+    photoPoll = null;
+    return;
+  }
+  try {
+    const cfg = await fetch("/api/config").then((r) => r.json());
+    photoCfg = {
+      photo_interval_s: cfg.photo_interval_s || 5,
+      photo_review_recent: cfg.photo_review_recent || 8,
+      photo_dup_threshold: cfg.photo_dup_threshold || 18,
+    };
+  } catch (_err) { /* defaults stand */ }
+  try {
+    await startPhotoCamera();
+    photoStatus.textContent = "Live camera. A still is saved every " + photoCfg.photo_interval_s + " seconds when the picture changes.";
+  } catch (err) {
+    photoStatus.textContent = "Camera permission was blocked.";
+  }
+  startPhotoTimer();
+  startFix();
+  if (photoPoll) clearInterval(photoPoll);
+  photoPoll = setInterval(() => { if (document.visibilityState === "visible") pollThread(); }, 4000);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (photoPane.hidden) return;
+  if (document.visibilityState === "hidden") stopFix();
+  else startFix();
+});
+
+document.getElementById("snap").addEventListener("click", () => uploadStill("tap", true).catch((err) => {
+  photoStatus.textContent = err && err.message ? err.message : "Photo was not saved.";
+}));
+
+document.getElementById("roll").addEventListener("change", async (event) => {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.type && file.type.startsWith("video/")) {
+    photoStatus.textContent = "Video is not saved. Choose a photo.";
+    return;
+  }
+  if (!photoConfirmed || !photoCase) {
+    photoStatus.textContent = "Confirm the pump before a photo is saved.";
+    return;
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxEdge = 1600;
+    const scale = Math.min(maxEdge / bitmap.width, maxEdge / bitmap.height, 1);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(16, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(16, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const b64 = canvas.toDataURL("image/jpeg", 0.82).split(",")[1];
+    const response = await fetch("/api/photos", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        case_id: photoCase.id,
+        jpeg_base64: b64,
+        caption: document.getElementById("caption").value.trim(),
+        source: "upload",
+        lat: lastFix ? lastFix.lat : null,
+        lng: lastFix ? lastFix.lng : null,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      photoStatus.textContent = data.error || "Photo was not saved.";
+      return;
+    }
+    const id = data.photo_id || (data.photo && data.photo.id);
+    if (id) tapIds.push(id);
+    photoStatus.textContent = "Photo from the camera roll saved.";
+  } catch (_err) {
+    photoStatus.textContent = "That photo could not be read. Choose a JPEG.";
+  }
+});
+
+document.getElementById("dictate").addEventListener("click", () => {
+  const input = document.getElementById("caption");
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) {
+    input.focus();
+    photoStatus.textContent = "Tap the microphone on the keyboard to dictate.";
+    return;
+  }
+  const rec = new Rec();
+  rec.lang = "en-US";
+  rec.interimResults = false;
+  rec.onresult = (ev) => {
+    const said = ev.results[0][0].transcript;
+    input.value = (input.value ? input.value + " " : "") + said;
+  };
+  rec.onerror = () => {
+    input.focus();
+    photoStatus.textContent = "Tap the microphone on the keyboard to dictate.";
+  };
+  try { rec.start(); }
+  catch (_err) {
+    input.focus();
+    photoStatus.textContent = "Tap the microphone on the keyboard to dictate.";
+  }
+});
+
+document.getElementById("ask").addEventListener("click", () => {
+  const text = document.getElementById("caption").value.trim();
+  if (!text) {
+    photoStatus.textContent = "Type or speak the question first.";
+    return;
+  }
+  const kind = (threadEl.querySelector(".msg")) ? "followup" : "ask";
+  sendReview(kind, text);
+});
+
+document.getElementById("caption").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    document.getElementById("ask").click();
+  }
+});
+
+document.getElementById("visit-done").addEventListener("click", () => {
+  const text = document.getElementById("caption").value.trim();
+  sendReview("visit_done", text || "Visit done");
+});
+
+document.getElementById("speech-mute").addEventListener("change", (event) => {
+  localStorage.setItem("pa_speech_mute", event.target.checked ? "1" : "0");
+  if (event.target.checked && window.speechSynthesis) window.speechSynthesis.cancel();
+});
+if (localStorage.getItem("pa_speech_mute") === "1") document.getElementById("speech-mute").checked = true;
+
+document.getElementById("photo-search").addEventListener("click", async () => {
+  const q = document.getElementById("photo-property").value.trim();
+  const response = await fetch("/api/properties?q=" + encodeURIComponent(q), { headers: authHeaders(false) });
+  const data = await response.json().catch(() => ({}));
+  const list = document.getElementById("photo-results");
+  list.replaceChildren();
+  (data.jobs || []).forEach((job) => {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = jobLabel(job);
+    button.addEventListener("click", () => confirmJob(job));
+    li.append(button);
+    list.append(li);
+  });
+  if (data.error) photoStatus.textContent = data.error;
+});

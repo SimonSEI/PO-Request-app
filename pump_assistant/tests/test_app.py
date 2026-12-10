@@ -1,3 +1,4 @@
+import httpx
 from fastapi.testclient import TestClient
 
 from pump_assistant.app import create_app
@@ -15,7 +16,12 @@ def test_realtime_docs_and_url():
 
 
 def test_http_auth_latency_and_locate(tmp_path, settings):
-    application = create_app(settings)
+    def handler(request):
+        if request.url.path.endswith("/locate"):
+            return httpx.Response(200, json={"success": True, "matched": False, "job": None, "alternatives": [], "lat": 26.1, "lng": -81.7})
+        return httpx.Response(200, json={"success": True})
+
+    application = create_app(settings, pumps_transport=httpx.MockTransport(handler))
     token = application.state.auth.mint("Simon laptop")
     with TestClient(application) as client:
         health = client.get("/health")
@@ -25,6 +31,9 @@ def test_http_auth_latency_and_locate(tmp_path, settings):
         assert body["vision_model"] == "grok-4.7"
         assert body["scada_provider"] == "pumps"
         assert body["scada_read_only"] is True
+        cfg = client.get("/api/config").json()
+        assert cfg["photo_interval_s"] == 5
+        assert client.post("/api/photos", json={"case_id": 1, "jpeg_base64": "a" * 30, "source": "tap"}).status_code == 401
         assert body["realtime_image_input"]["supported"] is False
         assert client.get("/api/latency").status_code == 401
         assert client.get("/api/me").status_code == 401
