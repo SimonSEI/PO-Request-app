@@ -38,6 +38,7 @@ class Settings:
     vision_reasoning_effort: str = "low"
     vision_image_detail: str = "high"
     scada_provider: str = "pumps"
+    scada_snapshot_stale_minutes: float = 30.0
     watch_interval_s: float = 3.0
     watch_hamming_max: int = 4
     note_confirm_timeout_s: float = 45.0
@@ -67,6 +68,7 @@ class Settings:
             vision_reasoning_effort=os.environ.get("VISION_REASONING_EFFORT", "low").strip() or "low",
             vision_image_detail=os.environ.get("VISION_IMAGE_DETAIL", "high").strip() or "high",
             scada_provider=os.environ.get("SCADA_PROVIDER", "pumps").strip().lower() or "pumps",
+            scada_snapshot_stale_minutes=max(1.0, _float("SCADA_SNAPSHOT_STALE_MINUTES", 30.0)),
             watch_interval_s=_float("WATCH_INTERVAL_S", 3.0),
             watch_hamming_max=_int("WATCH_HAMMING_MAX", 4),
             note_confirm_timeout_s=_float("NOTE_CONFIRM_TIMEOUT_S", 45.0),

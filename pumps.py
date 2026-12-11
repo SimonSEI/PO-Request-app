@@ -47,7 +47,7 @@ import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
@@ -15033,6 +15033,15 @@ def service_follow_ups(today=None):
 
 
 def init_account_tables(c):
+    # Read-only Argos readings Pump Manager posts until there is a direct Argos key (Dec 2026): one row per
+    # station, keyed by its normalized name. Never a command; see scada_snapshot_clean.
+    c.execute('''CREATE TABLE IF NOT EXISTS pump_scada_snapshots (
+                  station_key TEXT PRIMARY KEY,
+                  station TEXT NOT NULL,
+                  captured_at TEXT NOT NULL,
+                  source TEXT DEFAULT 'argos-snapshot',
+                  live TEXT DEFAULT '{}',
+                  received_at TEXT)''')
     c.execute('''CREATE TABLE IF NOT EXISTS pump_scada_accounts (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   client TEXT NOT NULL,
@@ -19992,9 +20001,176 @@ def agent_index():
 
 
 def agent_scada():
+    """The SCADA renewal list, each station with its latest Argos snapshot (live, captured_at, source; null when
+    none), then any snapshot stations the renewal list doesn't have, so every monitored station can be asked about."""
     conn = _conn()
     try:
-        return {'scada': scada_rows(conn)}
+        rows = scada_rows(conn)
+        snaps = scada_snapshots(conn)
+        used = set()
+        for d in rows:
+            key = next((k for k in _scada_station_keys(d) if k in snaps), None)
+            snap = snaps.get(key) if key else None
+            if key:
+                used.add(key)
+            d['live'] = snap['live'] if snap else None
+            d['captured_at'] = snap['captured_at'] if snap else None
+            d['source'] = snap['source'] if snap else None
+        for key, snap in sorted(snaps.items()):
+            if key not in used:
+                rows.append({'client': snap['station'], 'site': '', 'state': 'snapshot_only', 'active': None,
+                             'live': snap['live'], 'captured_at': snap['captured_at'], 'source': snap['source']})
+        return {'scada': rows}
+    finally:
+        conn.close()
+
+
+# ── Argos SCADA snapshots (read-only) ────────────────────────────────────────
+# Until there is a direct Netbiter Argos key, Pump Manager posts what Argos showed for each station (Dec 2026).
+# These are readings only. A field that would command a station (start, stop, write, override ...) is refused
+# outright, so a sender can never mistake this for a control channel. Nothing here talks to a pump.
+SCADA_SNAPSHOT_NUMBERS = ('pressure_psi', 'flow_gpm', 'amps', 'hz', 'setpoint_psi')
+SCADA_SNAPSHOT_FLAGS = ('online', 'running')
+SCADA_SNAPSHOT_LISTS = ('alarms', 'faults')
+SCADA_SNAPSHOT_COMMANDS = frozenset({
+    'start', 'stop', 'write', 'override', 'command', 'commands', 'cmd', 'control', 'controls', 'reset', 'ack',
+    'acknowledge', 'set', 'setpoint', 'set_setpoint', 'action', 'actions', 'run', 'halt', 'enable', 'disable',
+    'toggle', 'remote', 'execute'})
+SCADA_SNAPSHOT_MAX = 200
+
+
+def _scada_station_keys(d):
+    """Every name a renewal row's station goes by, normalized: client, site, and its Jobber names."""
+    names = [d.get('client'), d.get('site')] + (SCADA_JOBBER_NAMES.get(d.get('client') or '') or '').split(';')
+    return [k for k in dict.fromkeys(_norm_name(n) for n in names) if k]
+
+
+def _scada_snapshot_time(v):
+    """ISO-8601 to UTC 'YYYY-MM-DDTHH:MM:SSZ'. A time without a zone is taken as UTC; none means now."""
+    now = datetime.now(timezone.utc)
+    if v in (None, ''):
+        return now.strftime('%Y-%m-%dT%H:%M:%SZ')
+    try:
+        t = datetime.fromisoformat(str(v).strip().replace('Z', '+00:00').replace('z', '+00:00'))
+    except ValueError:
+        raise ValueError(f'captured_at is not an ISO-8601 time: {str(v)[:40]}')
+    t = t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+    if t > now + timedelta(minutes=5):
+        raise ValueError('captured_at is in the future')
+    return t.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _scada_command_keys(obj, path=''):
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            here = f'{path}.{k}' if path else str(k)
+            if str(k).strip().lower() in SCADA_SNAPSHOT_COMMANDS:
+                out.append(here)
+            out += _scada_command_keys(v, here)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += _scada_command_keys(v, f'{path}[{i}]')
+    return out
+
+
+def _scada_number(station, k, v):
+    try:
+        if isinstance(v, bool):
+            raise ValueError
+        n = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f'{station}: {k} is a number')
+    if n != n or n in (float('inf'), float('-inf')):
+        raise ValueError(f'{station}: {k} is a number')
+    return int(n) if n.is_integer() else round(n, 3)
+
+
+def _scada_list_item(x):
+    if isinstance(x, dict):
+        return {str(a)[:40]: (b if isinstance(b, (int, float, bool)) or b is None else ' '.join(str(b).split())[:200])
+                for a, b in list(x.items())[:10]}
+    return ' '.join(str(x).split())[:200]
+
+
+def scada_snapshot_clean(raw):
+    """One posted snapshot -> (row, ignored field names). Raises ValueError on a command field or a bad value."""
+    if not isinstance(raw, dict):
+        raise ValueError('Each snapshot is an object')
+    bad = _scada_command_keys(raw)
+    if bad:
+        raise ValueError('Read-only: SCADA snapshots cannot carry commands (' + ', '.join(bad[:5]) + ')')
+    station = ' '.join(str(raw.get('station') or '').split())[:120]
+    if not _norm_name(station):
+        raise ValueError('Give the station')
+    given = raw.get('live')
+    if not isinstance(given, dict):
+        raise ValueError(f'{station}: live is an object of readings')
+    live, ignored = {}, [str(k)[:40] for k in raw if k not in ('station', 'captured_at', 'source', 'live')]
+    for k, v in given.items():
+        if v is None:
+            continue
+        if k in SCADA_SNAPSHOT_FLAGS:
+            if not isinstance(v, bool):
+                raise ValueError(f'{station}: {k} is true or false')
+            live[k] = v
+        elif k in SCADA_SNAPSHOT_NUMBERS:
+            live[k] = _scada_number(station, k, v)
+        elif k in SCADA_SNAPSHOT_LISTS:
+            live[k] = [_scada_list_item(x) for x in (v if isinstance(v, list) else [v])[:20] if x not in (None, '')]
+        elif k == 'notes':
+            live[k] = str(v).strip()[:500]
+        else:
+            ignored.append('live.' + str(k)[:40])
+    source = ' '.join(str(raw.get('source') or '').split())[:60] or 'argos-snapshot'
+    return {'station_key': _norm_name(station), 'station': station,
+            'captured_at': _scada_snapshot_time(raw.get('captured_at')), 'source': source, 'live': live}, ignored
+
+
+def scada_snapshots(conn):
+    out = {}
+    for r in conn.execute('SELECT * FROM pump_scada_snapshots'):
+        try:
+            live = json.loads(r['live'] or '{}')
+        except ValueError:
+            live = {}
+        out[r['station_key']] = {'station': r['station'], 'captured_at': r['captured_at'],
+                                 'source': r['source'] or 'argos-snapshot', 'live': live}
+    return out
+
+
+def agent_scada_snapshots():
+    """POST one snapshot or {"snapshots": [...]}. All are checked before any is saved. A snapshot older than the
+    one kept for that station is skipped, so a late retry can't roll a station back."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise ValueError('Send JSON: one snapshot or {"snapshots": [...]}')
+    items = body['snapshots'] if 'snapshots' in body else [body]
+    if not isinstance(items, list) or not items:
+        raise ValueError('snapshots is a non-empty list')
+    if len(items) > SCADA_SNAPSHOT_MAX:
+        raise ValueError(f'At most {SCADA_SNAPSHOT_MAX} snapshots at a time')
+    clean = [scada_snapshot_clean(x) for x in items]
+    conn = _conn()
+    try:
+        saved, skipped, ignored = [], [], {}
+        for row, extra in clean:
+            if extra:
+                ignored[row['station']] = extra
+            have = conn.execute('SELECT captured_at FROM pump_scada_snapshots WHERE station_key=?',
+                                (row['station_key'],)).fetchone()
+            if have and have['captured_at'] > row['captured_at']:
+                skipped.append(row['station'])
+                continue
+            conn.execute('INSERT INTO pump_scada_snapshots (station_key, station, captured_at, source, live, received_at) '
+                         'VALUES (?,?,?,?,?,?) ON CONFLICT(station_key) DO UPDATE SET station=excluded.station, '
+                         'captured_at=excluded.captured_at, source=excluded.source, live=excluded.live, '
+                         'received_at=excluded.received_at',
+                         (row['station_key'], row['station'], row['captured_at'], row['source'],
+                          json.dumps(row['live']), _now_text()))
+            saved.append(row['station'])
+        conn.commit()
+        return {'saved': saved, 'skipped_older': skipped, 'ignored_fields': ignored, 'read_only': True}
     finally:
         conn.close()
 
@@ -20270,6 +20446,7 @@ def h_photo_flags(actor, photo_id):
 AGENT_ROUTES = (
     ('', ('GET',), agent_index),
     ('/scada', ('GET',), agent_scada),
+    ('/scada/snapshots', ('POST',), agent_scada_snapshots),
     ('/jobs', ('GET',), agent_jobs),
     ('/jobs/<int:case_id>', ('GET',), agent_job),
     ('/jobs/<int:case_id>/photos', ('GET',), agent_job_photos),

@@ -120,7 +120,9 @@ def tool_defs() -> list[dict]:
         ),
         _fn(
             "station_live",
-            "Read-only live SCADA for one station (pressure, flow, alarms, online) when the source has them. "
+            "Read-only SCADA for one station (pressure, flow, amps, Hz, alarms, faults, online, running) when the source has them. "
+            "Readings are cached Argos snapshots, not real time: the result has captured_at, age_minutes and stale. "
+            "Always say how old a reading is, and say so when stale is true. "
             "Never starts, stops, or changes a setpoint. If the result says there are no live readings, say so and do not invent numbers.",
             {"station": {"type": "string", "description": "Site or station name, for example Autumn Woods."}},
             ["station"],

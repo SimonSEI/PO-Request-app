@@ -1,8 +1,11 @@
 """Read-only station SCADA.
 
 PumpsAgentScadaProvider calls GET /pumps/api/agent/scada and returns live
-readings only when that payload actually has them. Today's Office App response
-is the renewal list (client, due date, quote), not Argos pressure or alarms.
+readings only when that payload actually has them. The Office App's response is
+the renewal list (client, due date, quote). Stations Pump Manager has posted an
+Argos snapshot for also carry `live`, `captured_at` and `source`. A snapshot is
+a cached copy, not a feed: every reading comes back with its time, its age, and
+`stale` once it is older than SCADA_SNAPSHOT_STALE_MINUTES (30 by default).
 
 NetbiterArgosProvider is a stub. It does not log in and does not open a socket.
 A later version can call HMS's REST API through assert_read_only, which refuses
@@ -12,7 +15,8 @@ every write, start, stop, setpoint, and command.
 from __future__ import annotations
 
 import re
-from typing import Any, Protocol
+from datetime import datetime, timezone
+from typing import Any, Callable, Protocol
 from urllib.parse import parse_qsl, urlsplit
 
 from pump_assistant.pumps_api import PumpsClient
@@ -110,7 +114,11 @@ def extract_live(row: dict) -> dict | None:
                 low = str(key).lower()
                 if low in _LIVE_OBJECTS and isinstance(value, dict):
                     for inner_key, inner_value in value.items():
-                        take(str(inner_key), inner_value)
+                        if isinstance(inner_value, list):
+                            # alarms / faults: an empty list is a reading too (none active).
+                            found[str(inner_key)] = inner_value[:10]
+                        else:
+                            take(str(inner_key), inner_value)
                     continue
                 if low in _LIVE_KEYS:
                     if isinstance(value, list):
@@ -118,7 +126,8 @@ def extract_live(row: dict) -> dict | None:
                     else:
                         take(str(key), value)
                     continue
-                if low in {"years", "quote", "renewal_refs", "suggestion", "renewal_quote", "duplicates"}:
+                if low in {"years", "quote", "renewal_refs", "suggestion", "renewal_quote", "duplicates",
+                           "captured_at", "source"}:
                     continue
                 if isinstance(value, dict):
                     walk(value)
@@ -164,7 +173,57 @@ def match_stations(rows: list[dict], station: str) -> list[dict]:
     return [row for row in rows if all(word in _blob(row) for word in words)]
 
 
-def interpret_pumps_payload(payload: Any, station: str) -> dict:
+DEFAULT_STALE_MINUTES = 30.0
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        when = datetime.fromisoformat(value.strip().replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    return when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+
+
+def freshness(row: dict, *, stale_minutes: float, now: datetime) -> dict:
+    """When a cached reading was taken. Unknown time counts as stale: it cannot be shown to be recent."""
+    captured = row.get("captured_at") if isinstance(row, dict) else None
+    when = _parse_time(captured)
+    age = None if when is None else max(0.0, (now - when).total_seconds() / 60.0)
+    return {
+        "captured_at": captured if isinstance(captured, str) and captured else None,
+        "source": (row.get("source") if isinstance(row, dict) else None) or ("argos-snapshot" if captured else None),
+        "age_minutes": None if age is None else round(age),
+        "stale": age is None or age > stale_minutes,
+    }
+
+
+def _age_text(item: dict) -> str:
+    if item["age_minutes"] is None:
+        return "at an unknown time"
+    minutes = item["age_minutes"]
+    if minutes < 90:
+        ago = f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+    elif minutes < 48 * 60:
+        ago = f"about {round(minutes / 60)} hours ago"
+    else:
+        ago = f"about {round(minutes / 1440)} days ago"
+    return f"at {item['captured_at']} ({ago})"
+
+
+def interpret_pumps_payload(
+    payload: Any,
+    station: str,
+    *,
+    stale_minutes: float = DEFAULT_STALE_MINUTES,
+    now: datetime | None = None,
+) -> dict:
+    now = now or _utcnow()
     rows = []
     if isinstance(payload, dict):
         raw = payload.get("scada")
@@ -175,34 +234,54 @@ def interpret_pumps_payload(payload: Any, station: str) -> dict:
     for row in matched:
         readings = extract_live(row)
         if readings:
-            live.append({"account": _account_summary(row), "readings": readings})
-    if not matched:
-        note = (
-            f"No SCADA row matched {station.strip() or 'that station'}. "
-            "Do not invent a pressure, flow, or alarm."
-        )
-    elif live:
-        note = (
-            "Live values came from the Pumps agent SCADA payload. "
-            "Read only. Do not start, stop, or change a setpoint."
-        )
-    else:
-        note = (
-            "GET /pumps/api/agent/scada returned the renewal list only "
-            "(client, due date, renewal state). It has no live pressure, flow, amps, "
-            "alarms, or online/offline for this station. Do not invent a reading. "
-            "Direct Netbiter Argos is not connected."
-        )
-    return {
+            live.append({
+                "account": _account_summary(row),
+                "readings": readings,
+                **freshness(row, stale_minutes=stale_minutes, now=now),
+            })
+    report = {
         "provider": "pumps",
         "station": station.strip(),
         "matched": [_account_summary(row) for row in matched[:5]],
         "has_live_readings": bool(live),
         "readings": live[0]["readings"] if len(live) == 1 else ([item["readings"] for item in live] or None),
+        "real_time": False,
         "direct_netbiter": "not_connected",
         "read_only": True,
-        "note": note,
     }
+    if len(live) == 1:
+        report.update({k: live[0][k] for k in ("captured_at", "source", "age_minutes", "stale")})
+    elif live:
+        report["stations"] = [
+            {"station": item["account"]["client"], "readings": item["readings"],
+             **{k: item[k] for k in ("captured_at", "source", "age_minutes", "stale")}}
+            for item in live
+        ]
+        report["stale"] = any(item["stale"] for item in live)
+    if not matched:
+        report["note"] = (
+            f"No SCADA row matched {station.strip() or 'that station'}. "
+            "Do not invent a pressure, flow, or alarm."
+        )
+    elif live:
+        notes = []
+        for item in live:
+            line = f"{item['account']['client']}: Argos snapshot taken {_age_text(item)}"
+            if item["stale"]:
+                line += f", which is stale (older than {stale_minutes:g} minutes) and may have changed"
+            notes.append(line + ".")
+        report["note"] = (
+            " ".join(notes) + " This is a cached snapshot from Pump Manager, not a real-time reading. "
+            "Always tell the tech how old it is. Read only. Do not start, stop, or change a setpoint."
+        )
+    else:
+        report["note"] = (
+            "GET /pumps/api/agent/scada returned the renewal list only "
+            "(client, due date, renewal state). It has no live pressure, flow, amps, "
+            "alarms, or online/offline for this station. Do not invent a reading. "
+            "Direct Netbiter Argos is not connected."
+        )
+    return report
 
 
 class ScadaProvider(Protocol):
@@ -215,15 +294,23 @@ class ScadaProvider(Protocol):
 class PumpsAgentScadaProvider:
     name = "pumps"
 
-    def __init__(self, pumps: PumpsClient):
+    def __init__(
+        self,
+        pumps: PumpsClient,
+        *,
+        stale_minutes: float = DEFAULT_STALE_MINUTES,
+        clock: Callable[[], datetime] = _utcnow,
+    ):
         self.pumps = pumps
+        self.stale_minutes = stale_minutes
+        self.clock = clock
 
     async def station_live(self, station: str) -> dict:
         # The station name is not put on the URL, so a name like "start" cannot
         # turn into a command. The only call is the renewal/read endpoint.
         assert_read_only("GET", "/pumps/api/agent/scada")
         payload = await self.pumps.scada()
-        return interpret_pumps_payload(payload, station)
+        return interpret_pumps_payload(payload, station, stale_minutes=self.stale_minutes, now=self.clock())
 
 
 class NetbiterArgosProvider:
@@ -258,10 +345,15 @@ class NetbiterArgosProvider:
         raise ScadaNotConfigured("Netbiter Argos login is not implemented")
 
 
-def build_scada(provider_name: str, pumps: PumpsClient) -> ScadaProvider:
+def build_scada(
+    provider_name: str,
+    pumps: PumpsClient,
+    *,
+    stale_minutes: float = DEFAULT_STALE_MINUTES,
+) -> ScadaProvider:
     name = (provider_name or "pumps").strip().lower()
     if name == "pumps":
-        return PumpsAgentScadaProvider(pumps)
+        return PumpsAgentScadaProvider(pumps, stale_minutes=stale_minutes)
     if name == "netbiter":
         return NetbiterArgosProvider()
     raise ValueError(

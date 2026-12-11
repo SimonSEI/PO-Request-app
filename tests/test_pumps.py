@@ -9459,3 +9459,117 @@ class PhotoApiTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class ScadaSnapshotTest(unittest.TestCase):
+    """Read-only Argos snapshots that Pump Manager posts until there is a direct Argos key (Dec 2026)."""
+
+    def setUp(self):
+        self.c = A.app.test_client()
+        self._key = P.PUMP_MANAGER_WEBHOOK_KEY
+        P.PUMP_MANAGER_WEBHOOK_KEY = 'pm-scada-key'
+        self.H = {'Authorization': 'Bearer pm-scada-key'}
+        conn = P._conn()
+        try:
+            conn.execute('DELETE FROM pump_scada_snapshots')
+            for client in ('Snapshot Ridge', 'CORSA (formerly Estero Crossing)'):
+                if not conn.execute('SELECT 1 FROM pump_scada_accounts WHERE client=?', (client,)).fetchone():
+                    conn.execute("INSERT INTO pump_scada_accounts (client, renewal_date) VALUES (?, '2027-03-01')",
+                                 (client,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        P.PUMP_MANAGER_WEBHOOK_KEY = self._key
+
+    def post(self, body, headers=None):
+        return self.c.post('/pumps/api/agent/scada/snapshots', json=body, headers=self.H if headers is None else headers)
+
+    def scada(self):
+        return {r['client']: r for r in self.c.get('/pumps/api/agent/scada', headers=self.H).get_json()['scada']}
+
+    def test_needs_the_agent_key(self):
+        snap = {'station': 'Snapshot Ridge', 'live': {'online': True}}
+        self.assertEqual(self.post(snap, headers={}).status_code, 401)
+        self.assertEqual(self.post(snap, headers={'Authorization': 'Bearer nope'}).status_code, 401)
+        self.assertEqual(self.c.get('/pumps/api/agent/scada').status_code, 401)
+        self.assertEqual(self.post(snap).status_code, 200)
+
+    def test_upsert_single_and_batch_and_merge_into_the_renewal_list(self):
+        r = self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T13:00:00-05:00',
+                       'live': {'online': True, 'running': True, 'pressure_psi': '61.5', 'flow_gpm': 118,
+                                'alarms': ['Low suction'], 'notes': 'from the Argos dashboard', 'color': 'red'}})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        body = r.get_json()
+        self.assertEqual(body['saved'], ['Snapshot Ridge'])
+        self.assertEqual(body['ignored_fields'], {'Snapshot Ridge': ['live.color']})
+        r = self.post({'snapshots': [
+            {'station': 'snapshot-ridge', 'captured_at': '2026-12-01T19:00:00Z', 'live': {'pressure_psi': 58, 'hz': 52.4}},
+            {'station': 'Corsa', 'captured_at': '2026-12-01T18:30:00Z', 'source': 'argos-export', 'live': {'online': False}},
+            {'station': 'Lakewood North PS', 'captured_at': '2026-12-01T18:45:00Z', 'live': {'amps': 31, 'faults': []}},
+        ]})
+        self.assertEqual(r.get_json()['saved'], ['snapshot-ridge', 'Corsa', 'Lakewood North PS'])
+        rows = self.scada()
+        ridge = rows['Snapshot Ridge']
+        self.assertEqual(ridge['live'], {'pressure_psi': 58, 'hz': 52.4})  # the newer snapshot replaced the old one
+        self.assertEqual(ridge['captured_at'], '2026-12-01T19:00:00Z')
+        self.assertEqual(ridge['source'], 'argos-snapshot')
+        self.assertIn('next_due_on', ridge)  # still the renewal row
+        corsa = rows['CORSA (formerly Estero Crossing)']  # matched by its Jobber name
+        self.assertEqual((corsa['live'], corsa['source']), ({'online': False}, 'argos-export'))
+        extra = rows['Lakewood North PS']  # monitored but not on the renewal list
+        self.assertEqual(extra['state'], 'snapshot_only')
+        self.assertEqual(extra['live'], {'amps': 31, 'faults': []})
+        self.assertNotIn('Corsa', rows)
+        conn = P._conn()
+        try:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM pump_scada_snapshots').fetchone()[0], 3)
+        finally:
+            conn.close()
+        self.assertTrue(all(r['live'] is None for name, r in rows.items()
+                            if name not in ('Snapshot Ridge', 'CORSA (formerly Estero Crossing)', 'Lakewood North PS')))
+
+    def test_an_older_snapshot_never_rolls_a_station_back(self):
+        self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T19:00:00Z', 'live': {'pressure_psi': 60}})
+        r = self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T18:00:00Z', 'live': {'pressure_psi': 10}})
+        self.assertEqual(r.get_json()['skipped_older'], ['Snapshot Ridge'])
+        self.assertEqual(self.scada()['Snapshot Ridge']['live'], {'pressure_psi': 60})
+
+    def test_commands_and_bad_values_are_refused_and_nothing_is_saved(self):
+        good = {'station': 'Snapshot Ridge', 'live': {'online': True}}
+        for bad in (
+            {'station': 'Snapshot Ridge', 'live': {'online': True, 'start': True}},
+            {'station': 'Snapshot Ridge', 'stop': 1, 'live': {}},
+            {'station': 'Snapshot Ridge', 'live': {'pressure_psi': 50, 'override': {'hz': 60}}},
+            {'station': 'Snapshot Ridge', 'live': {'alarms': [{'name': 'Low', 'ack': True}]}},
+            {'station': 'Snapshot Ridge', 'live': {'Write': 'x'}},
+            {'station': 'Snapshot Ridge', 'command': 'reset', 'live': {}},
+            {'station': 'Snapshot Ridge', 'live': {'pressure_psi': 'high'}},
+            {'station': 'Snapshot Ridge', 'live': {'online': 'yes'}},
+            {'station': 'Snapshot Ridge', 'live': 'online'},
+            {'station': '', 'live': {'online': True}},
+            {'station': 'Snapshot Ridge', 'captured_at': 'yesterday', 'live': {}},
+            {'station': 'Snapshot Ridge', 'captured_at': '2099-01-01T00:00:00Z', 'live': {}},
+        ):
+            r = self.post({'snapshots': [good, bad]})
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertFalse(r.get_json()['success'])
+        self.assertIn('Read-only', self.post({'station': 'X', 'live': {'start': True}}).get_json()['error'])
+        self.assertIsNone(self.scada()['Snapshot Ridge']['live'])
+        for bad_body in ([], {'snapshots': []}, {'snapshots': 'x'}, {'snapshots': [good] * 201}):
+            self.assertEqual(self.post(bad_body).status_code, 400, str(bad_body)[:40])
+        # No other method on the snapshot route, and the list stays GET-only for agents.
+        self.assertEqual(self.c.get('/pumps/api/agent/scada/snapshots', headers=self.H).status_code, 405)
+        self.assertEqual(self.c.delete('/pumps/api/agent/scada/snapshots', headers=self.H).status_code, 405)
+        self.assertEqual(self.c.post('/pumps/api/agent/scada', json=good, headers=self.H).status_code, 405)
+        self.assertEqual(self.c.post('/pumps/api/agent/actions', json={'type': 'scada_start'},
+                                     headers=self.H).status_code, 400)
+
+    def test_time_without_zone_is_utc_and_missing_time_is_now(self):
+        self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T12:00:00', 'live': {}})
+        self.assertEqual(self.scada()['Snapshot Ridge']['captured_at'], '2026-12-01T12:00:00Z')
+        self.post({'station': 'Snapshot Ridge', 'live': {'online': True}})
+        got = self.scada()['Snapshot Ridge']['captured_at']
+        self.assertRegex(got, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertGreater(got, '2026-12-01T12:00:00Z')

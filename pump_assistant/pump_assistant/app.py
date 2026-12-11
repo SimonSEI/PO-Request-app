@@ -74,7 +74,9 @@ def create_app(
     app.state.secret = _secret(settings)
     app.state.pumps = pumps
     app.state.vision = vision
-    app.state.scada = build_scada(settings.scada_provider, pumps)
+    app.state.scada = build_scada(
+        settings.scada_provider, pumps, stale_minutes=settings.scada_snapshot_stale_minutes
+    )
     app.state.library = Library(settings.pump_library_dir, settings.data_dir / "library.sqlite")
     app.state.ledger = NoteLedger(db, pumps, settings.data_dir / "photo_stubs")
     app.state.latency = LatencyLog(db)

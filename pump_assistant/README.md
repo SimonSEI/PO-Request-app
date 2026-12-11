@@ -32,6 +32,10 @@ JSON alarm snapshots in the library are not indexed. They are not live readings.
 
 The Pumps agent call `GET /pumps/api/agent/scada` is the renewal list (client, due date, renewal state). It does not include live pressure, flow, amps, alarms, or online/offline. The tool says that, and the assistant is not allowed to invent a number. If a future response adds a `readings` object (or fields such as `pressure_psi` or `alarms`), the same tool returns them.
 
+**Argos snapshots (until there is a direct Argos key).** Pump Manager posts what Argos shows to the Office App at `POST /pumps/api/agent/scada/snapshots` (same Bearer key as the other agent calls): one snapshot or `{"snapshots": [...]}`, each `{"station", "captured_at" (ISO-8601), "source" (default "argos-snapshot"), "live": {online, running, pressure_psi, flow_gpm, amps, hz, setpoint_psi, alarms, faults, notes}}`. Any command field (start, stop, write, override, reset, ack ...) gets the whole post refused; other unknown fields are ignored and listed back. An older snapshot never replaces a newer one. `GET /pumps/api/agent/scada` then gives each matching station its `live`, `captured_at` and `source`, and lists snapshot-only stations with `state: "snapshot_only"`.
+
+`station_live` returns those readings with `captured_at`, `source`, `age_minutes`, `real_time: false`, and `stale` (older than `SCADA_SNAPSHOT_STALE_MINUTES`, 30 by default, or of unknown age). The assistant must say how old a reading is every time, and that it may have changed when stale. The assistant itself cannot post snapshots: that path is not on its allowlist.
+
 `SCADA_PROVIDER=netbiter` selects a stub. It does not log in and does not open a socket. A later version would need:
 
 - An Argos API access key made by an administrator under **Account → External data access → Add**, scoped to the WetTech project or to specific systems, with **Read data** on and **Write data**, **Remote access**, and **Ack alarms** off. The key is about 32 characters. Do not use a person's Argos password, and do not implement the username/password exchange that mints a session key.
@@ -137,6 +141,7 @@ Variables:
 | `VISION_MODEL` | `grok-4.7` |
 | `VISION_REASONING_EFFORT` | `low` |
 | `SCADA_PROVIDER` | `pumps` |
+| `SCADA_SNAPSHOT_STALE_MINUTES` | `30` (optional). An Argos snapshot older than this is reported as stale |
 | `XAI_REALTIME_MODEL` | `grok-voice-latest` |
 | `XAI_VOICE` | `eve` (optional) |
 | `WATCH_INTERVAL_S` | `3` (optional) |
