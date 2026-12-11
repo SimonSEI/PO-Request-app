@@ -55,7 +55,7 @@ async def edge_synth(text: str, neural_voice: str) -> bytes:
 
 class Speech:
     def __init__(self, *, enabled: bool = True, default: str = DEFAULT_VOICE, synth: Synth | None = None,
-                 timeout_s: float = 20.0, cache_size: int = 48):
+                 timeout_s: float = 30.0, cache_size: int = 48):
         self.enabled = enabled
         self.default = voice_id(default)
         self._synth = synth or edge_synth
@@ -80,6 +80,7 @@ class Speech:
         try:
             audio = await asyncio.wait_for(self._synth(words, VOICES[vid][0]), self._timeout)
         except asyncio.TimeoutError:
+            log.warning("Natural voice timed out on %d characters", len(words))
             raise SpeechError("The voice took too long") from None
         except Exception as exc:  # network, service or package trouble: the phone uses its own voice
             log.warning("Natural voice failed: %s", type(exc).__name__)

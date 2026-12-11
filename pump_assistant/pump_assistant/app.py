@@ -75,7 +75,8 @@ def create_app(
     pumps = PumpsClient(settings.pumps_base_url, settings.pumps_api_key, transport=pumps_transport)
     vision = build_vision(settings, transport=vision_transport)
     local_ai = LocalAI(settings.local_ai_url, settings.local_ai_key, settings.local_ai_model,
-                       timeout_s=settings.local_ai_timeout_s, transport=local_ai_transport)
+                       timeout_s=settings.local_ai_timeout_s, image_edge=settings.local_ai_image_edge,
+                       transport=local_ai_transport)
     app.state.settings = settings
     app.state.db = db
     app.state.auth = auth
@@ -368,7 +369,7 @@ def create_app(
             try:
                 answer, stats = await answer_question(
                     local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada,
-                    case_id=case_id, question=question, photo_ids=ids)
+                    case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos)
             except LocalAIError as exc:
                 log.warning("Local AI failed for job %s (%s); falling back to Pump Manager", case_id, exc)
             except Exception as exc:  # context gathering trouble: still never leave the tech without an answer

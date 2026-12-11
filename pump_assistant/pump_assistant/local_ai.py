@@ -19,20 +19,19 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-MAX_PHOTOS = 4
-MAX_EDGE = 1280
+MAX_PHOTOS = 1   # each photo costs the Mac a few seconds; the newest one is what the tech is pointing at
+MAX_EDGE = 896
 
 SYSTEM_PROMPT = (
-    "You are Pump Manager's fast assistant for Stahlman-England Irrigation (SEI) field technicians working on "
-    "irrigation pump stations: VFDs, motors, pumps, pressure tanks, filters, controllers.\n"
-    "Answer directly in plain spoken language, a few short sentences; it is read aloud on site.\n"
-    "Call out what the photos clearly show: gauge readings with units, nameplate specs (HP, volts, amps, RPM, model), "
-    "fault codes on a keypad or controller, valve positions, leaks, burnt or loose wiring.\n"
-    "Then give concrete next troubleshooting steps as a numbered list, most likely cause first.\n"
-    "Never invent a reading, code or spec you cannot clearly see; say what to photograph closer instead.\n"
-    "SCADA values are cached snapshots: say how old they are, and if stale, say they may have changed.\n"
-    "Safety first: lock out and tag out before touching wiring or opening a drive. "
-    "Never tell anyone to start, stop, reset or change settings through SCADA; it is read only."
+    "You are Pump Manager, an experienced irrigation pump tech at Stahlman-England Irrigation (SEI), talking with a "
+    "field tech on the phone while they stand at the pump station. Your words are spoken aloud.\n"
+    "Talk like a person: one to three short sentences, under 45 words. No lists, no numbering, no markdown, no "
+    "headings, no preamble. Give the single most useful next step, or ask one short question if you need to know more.\n"
+    "If the photo clearly shows a gauge reading, nameplate spec or fault code that matters, say it in a few words. "
+    "Never invent a reading, code or spec you can't clearly see; ask for a closer photo instead.\n"
+    "SCADA values are cached snapshots; if one matters, say how old it is. "
+    "If wiring or a drive is involved, remind them to lock out first. Never suggest starting, stopping, resetting "
+    "or changing settings through SCADA; it is read only."
 )
 
 
@@ -66,11 +65,13 @@ def _clean_reply(text: str) -> str:
 
 
 class LocalAI:
-    def __init__(self, url: str, key: str, model: str, *, timeout_s: float = 30.0,
-                 transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, url: str, key: str, model: str, *, timeout_s: float = 30.0, image_edge: int = MAX_EDGE,
+                 max_tokens: int = 120, transport: httpx.AsyncBaseTransport | None = None):
         self.url = (url or "").strip().rstrip("/")
         self._key = (key or "").strip()
         self.model = (model or "").strip() or "qwen3-vl:30b"
+        self.image_edge = max(384, int(image_edge or MAX_EDGE))
+        self.max_tokens = max(32, int(max_tokens or 120))
         self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=min(10.0, timeout_s)))
 
     @property
@@ -87,13 +88,15 @@ class LocalAI:
         if not self.configured:
             raise LocalAIError("Local AI is not configured")
         message: dict[str, Any] = {"role": "user", "content": user}
-        images = [base64.b64encode(shrink_jpeg(img)).decode("ascii") for img in (images_jpeg or []) if img]
+        images = [base64.b64encode(shrink_jpeg(img, self.image_edge)).decode("ascii") for img in (images_jpeg or []) if img]
         if images:
             message["images"] = images
         body = {
             "model": self.model,
             "stream": False,
             "think": False,
+            "keep_alive": "60m",  # stay loaded between questions (no cold start)
+            "options": {"num_predict": self.max_tokens, "temperature": 0.5},
             "messages": [{"role": "system", "content": system}, message],
         }
         try:
@@ -127,26 +130,28 @@ def _scada_note(report: dict | None) -> str:
     return f"SCADA snapshot ({when}, read only, not real time).{stale} Readings: {readings}"
 
 
-def _thread_lines(thread: Any, limit: int = 6) -> str:
+def _thread_lines(thread: Any, limit: int = 4) -> str:
     messages = ((thread or {}).get("thread") or thread or {}).get("messages") if isinstance(thread, dict) else None
     lines = []
     for msg in (messages or [])[-limit:]:
         who = "Pump Manager" if msg.get("role") == "manager" else "Tech"
-        text = " ".join(str(msg.get("text") or "").split())[:400]
+        text = " ".join(str(msg.get("text") or "").split())[:240]
         if text:
             lines.append(f"{who}: {text}")
     return "\n".join(lines)
 
 
 async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int, question: str,
-                          photo_ids: list[int]) -> tuple[str, dict]:
+                          photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
     """Gather the job's context and photos, ask the local model, and return (answer, stats)."""
     from pump_assistant.property import load_property  # here, to keep imports one-way
 
     started = time.monotonic()
 
     async def photos() -> list[bytes]:
-        ids = [int(i) for i in photo_ids][-MAX_PHOTOS:]
+        if max_photos <= 0:
+            return []
+        ids = [int(i) for i in photo_ids][-max_photos:]
         got = await asyncio.gather(*(pumps.photo_jpeg(i) for i in ids), return_exceptions=True)
         return [g for g in got if isinstance(g, (bytes, bytearray)) and g]
 
@@ -158,20 +163,23 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
 
     prop, history, images = await asyncio.gather(
         load_property(pumps, library, scada, case_id=case_id), thread(), photos())
-    hits = (library.search(question, limit=3) or {}).get("results") or []
+    # Keep the prompt lean: every extra line is time the Mac spends before it can answer.
+    hits = (library.search(question, limit=2) or {}).get("results") or []
+    job = prop.get("job") or {}
     parts = [
-        f"Job #{case_id}: {prop.get('title') or ''}",
-        prop.get("context") or "",
+        f"Job #{case_id}: {job.get('client_name') or prop.get('title') or ''}, {job.get('pump_name') or ''}, "
+        f"{job.get('address') or ''}, status {job.get('status') or 'unknown'}.",
+        "Job notes: " + " ".join(str(prop.get("context") or "").split())[:1500],
         _scada_note(prop.get("scada")),
     ]
     if hits:
-        parts.append("Pump library:\n" + "\n".join(
-            f"- {h.get('citation') or h.get('title') or ''}: {str(h.get('excerpt') or h.get('body') or '')[:300]}" for h in hits))
+        parts.append("Pump library: " + " | ".join(
+            f"{h.get('title') or ''}: {str(h.get('excerpt') or h.get('body') or '')[:200]}" for h in hits))
     earlier = _thread_lines(history)
     if earlier:
         parts.append("Earlier on this job:\n" + earlier)
     parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
     parts.append("Tech's question: " + question.strip())
-    user = "\n\n".join(p for p in parts if p)[:12000]
+    user = "\n\n".join(p for p in parts if p)[:4000]
     answer = await local.chat(SYSTEM_PROMPT, user, images)
     return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images)}

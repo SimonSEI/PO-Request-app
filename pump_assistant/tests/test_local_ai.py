@@ -36,6 +36,8 @@ def pumps_mock(actions):
         if path == "/pumps/api/agent/scada":
             return httpx.Response(200, json={"scada": [{"client": "Hodges Funeral Home", "live": {"pressure_psi": 58},
                                                         "captured_at": "2026-12-11T13:00:00Z"}]})
+        if path in ("/pumps/api/agent/photos/5", "/pumps/api/agent/photos/6"):
+            raise AssertionError("only the newest photo is sent to the local model")
         if path == "/pumps/api/agent/photos/7":
             assert request.url.params.get("format") == "json"
             return httpx.Response(200, json={"content_base64": photo})
@@ -78,7 +80,7 @@ def make(settings, *, local=True, mode="ok"):
     return app, {"Authorization": "Bearer " + token}, actions, calls
 
 
-ASK = {"case_id": 41, "request_type": "ask", "question": "Why did the drive trip?", "photo_ids": [7]}
+ASK = {"case_id": 41, "request_type": "ask", "question": "Why did the drive trip?", "photo_ids": [5, 6, 7]}
 
 
 def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog):
@@ -104,7 +106,11 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     assert "SCADA snapshot" in user["content"] and "Photograph the keypad" in user["content"]
     (image,) = user["images"]
     shrunk = Image.open(io.BytesIO(base64.b64decode(image)))
-    assert shrunk.format == "JPEG" and max(shrunk.size) <= 1280
+    assert shrunk.format == "JPEG" and max(shrunk.size) <= 896
+    # Spoken like a person, quickly: short replies, the model kept loaded, a lean prompt.
+    assert payload["options"]["num_predict"] <= 160 and payload["keep_alive"] == "60m"
+    assert "under 45 words" in system["content"] and "No lists" in system["content"]
+    assert len(user["content"]) <= 4000
 
     # The question is saved without calling Pump Manager, then the answer is posted as the local model's.
     assert [a["type"] for a in actions] == ["request_review", "reply_to_tech"]
@@ -137,7 +143,7 @@ def test_without_local_ai_the_webhook_path_is_unchanged(settings):
     assert r.json()["webhook"] == "sent"
     assert calls == []
     assert actions == [{"type": "request_review", "case_id": 41, "request_type": "ask",
-                        "question": "Why did the drive trip?", "photo_ids": [7], "device_name": "Tech phone"}]
+                        "question": "Why did the drive trip?", "photo_ids": [5, 6, 7], "device_name": "Tech phone"}]
 
 
 def test_visit_done_still_goes_to_pump_manager(settings):

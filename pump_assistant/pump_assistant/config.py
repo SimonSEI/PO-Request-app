@@ -33,6 +33,8 @@ class Settings:
     local_ai_key: str = ""
     local_ai_model: str = "qwen3-vl:30b"
     local_ai_timeout_s: float = 30.0
+    local_ai_photos: int = 1
+    local_ai_image_edge: int = 896
     tts_voice: str = "andrew"
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
@@ -68,6 +70,8 @@ class Settings:
             local_ai_key=os.environ.get("LOCAL_AI_KEY", "").strip(),
             local_ai_model=os.environ.get("LOCAL_AI_MODEL", "").strip() or "qwen3-vl:30b",
             local_ai_timeout_s=max(1.0, _float("LOCAL_AI_TIMEOUT_S", 30.0)),
+            local_ai_photos=max(0, min(_int("LOCAL_AI_PHOTOS", 1), 4)),
+            local_ai_image_edge=max(384, min(_int("LOCAL_AI_IMAGE_EDGE", 896), 1600)),
             tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
             tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),

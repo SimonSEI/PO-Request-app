@@ -303,30 +303,72 @@ function phoneSay(text, onDone) {
 
 /** Read text aloud: the natural voice if it's on and answers, otherwise the phone's voice.
  *  onDone runs once it has finished (not if something newer interrupts it). */
+/** Sentence-sized pieces (about 220 characters at most), so Andrew starts on the first while the next is made. */
+function speechChunks(text) {
+  const sentences = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
+  const chunks = [];
+  sentences.forEach((part) => {
+    const piece = part.trim();
+    if (!piece) return;
+    const last = chunks[chunks.length - 1];
+    if (last && last.length + piece.length < 220 && chunks.length > 1) chunks[chunks.length - 1] = last + " " + piece;
+    else chunks.push(piece);
+  });
+  return chunks;
+}
+
+async function fetchSpeech(text, voice) {
+  const res = await fetch("/api/speech", {
+    method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: text, voice: voice }),
+  });
+  if (!res.ok) throw new Error("speech " + res.status);
+  return res.blob();
+}
+
+/** Play one MP3 on the shared (tap-unlocked) player. Resolves when it ends or is stopped. */
+function playBlob(blob) {
+  return new Promise((resolve, reject) => {
+    if (ttsAudio.src.startsWith("blob:")) URL.revokeObjectURL(ttsAudio.src);
+    ttsAudio.onended = () => resolve();
+    ttsAudio.onerror = () => reject(new Error("audio error"));
+    ttsAudio.src = URL.createObjectURL(blob);
+    const played = ttsAudio.play();
+    if (played && played.catch) played.catch(reject);
+  });
+}
+
+/** Read text aloud in Andrew's voice, sentence by sentence; anything he can't read, the phone's voice reads.
+ *  onDone runs once it has finished (not if something newer interrupts it). */
 async function say(text, onDone) {
   if (!text) return;
   stopListening();
   stopSpeech();
   const turn = sayTurn;
   const natural = naturalChoice();
-  if (natural && token()) {
+  if (!natural || !token()) { phoneSay(text, onDone); return; }
+  const chunks = speechChunks(text);
+  let next = fetchSpeech(chunks[0], natural);
+  for (let i = 0; i < chunks.length; i += 1) {
+    let blob = null;
     try {
-      const res = await fetch("/api/speech", {
-        method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: String(text), voice: natural }),
-      });
-      if (!res.ok) throw new Error("speech " + res.status);
-      const blob = await res.blob();
-      if (turn !== sayTurn) return;  // something newer is being read
-      if (ttsAudio.src.startsWith("blob:")) URL.revokeObjectURL(ttsAudio.src);
-      ttsAudio.src = URL.createObjectURL(blob);
-      ttsAudio.onended = () => { if (turn === sayTurn && onDone) onDone(); };
-      await ttsAudio.play();
-      return;
+      blob = await next;
     } catch (_err) {
-      if (turn !== sayTurn) return;
+      if (turn === sayTurn) phoneSay(chunks.slice(i).join(" "), onDone);
+      return;
     }
+    if (turn !== sayTurn) return;  // something newer is being read
+    next = i + 1 < chunks.length ? fetchSpeech(chunks[i + 1], natural) : null;
+    if (next) next.catch(() => {});
+    try {
+      await playBlob(blob);
+    } catch (_err) {
+      // iPhone refused to play (no recent tap): the phone's own voice can still read it.
+      if (turn === sayTurn) phoneSay(chunks.slice(i).join(" "), onDone);
+      return;
+    }
+    if (turn !== sayTurn) return;
   }
-  phoneSay(text, onDone);
+  if (onDone) onDone();
 }
 
 configReady.then((cfg) => {
@@ -1050,16 +1092,18 @@ async function sendReview(requestType, question) {
 // iPhone only lets a page play sound it started from a tap. The first tap plays a silent clip on the
 // read-aloud player (and an empty phone utterance), so answers that arrive later can be heard.
 let speechPrimed = false;
+// Every tap re-unlocks the player while it is quiet: iPhone can take the unlock back after listening.
 function primeSpeech() {
-  if (speechPrimed) return;
-  speechPrimed = true;
+  if (!ttsAudio.paused && !ttsAudio.ended) return;  // Andrew is talking: leave him be
   try {
     ttsAudio.onended = null;
+    ttsAudio.onerror = null;
     ttsAudio.src = SILENT_CLIP;
     const played = ttsAudio.play();
-    if (played && played.catch) played.catch(() => { speechPrimed = false; });
-  } catch (_err) { speechPrimed = false; }
-  if (window.speechSynthesis) {
+    if (played && played.catch) played.catch(() => {});
+  } catch (_err) { /* next tap */ }
+  if (!speechPrimed && window.speechSynthesis) {
+    speechPrimed = true;
     try { window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (_err) { /* no speech */ }
   }
 }
