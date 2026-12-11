@@ -66,12 +66,13 @@ def _clean_reply(text: str) -> str:
 
 class LocalAI:
     def __init__(self, url: str, key: str, model: str, *, timeout_s: float = 30.0, image_edge: int = MAX_EDGE,
-                 max_tokens: int = 120, transport: httpx.AsyncBaseTransport | None = None):
+                 max_tokens: int = 400, transport: httpx.AsyncBaseTransport | None = None):
         self.url = (url or "").strip().rstrip("/")
         self._key = (key or "").strip()
         self.model = (model or "").strip() or "qwen3-vl:30b"
         self.image_edge = max(384, int(image_edge or MAX_EDGE))
-        self.max_tokens = max(32, int(max_tokens or 120))
+        # Room for a "thinking" model's hidden reasoning too: at 120 it spent them all and answered nothing.
+        self.max_tokens = max(32, int(max_tokens or 400))
         self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=min(10.0, timeout_s)))
 
     @property
@@ -112,11 +113,17 @@ class LocalAI:
             raise LocalAIError(f"Local AI answered {response.status_code}", status=response.status_code)
         try:
             data = response.json()
-            text = _clean_reply(str(data["message"]["content"]))
-        except (ValueError, KeyError, TypeError):
+            message = data["message"]
+            text = _clean_reply(str(message.get("content") or ""))
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise LocalAIError("Local AI sent no answer") from None
         if not text:
-            raise LocalAIError("Local AI sent an empty answer")
+            thinking = len(str(message.get("thinking") or ""))
+            raise LocalAIError(
+                f"Local AI sent an empty answer (done_reason={data.get('done_reason')}, "
+                f"tokens={data.get('eval_count')}, hidden reasoning {thinking} chars: use an instruct model)")
+        log.info("Local AI: %s tokens out, %s prompt tokens, model load %s ms", data.get("eval_count"),
+                 data.get("prompt_eval_count"), int((data.get("load_duration") or 0) / 1e6))
         return text
 
 

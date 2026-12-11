@@ -53,12 +53,22 @@ async def edge_synth(text: str, neural_voice: str) -> bytes:
     return b"".join(chunks)
 
 
+async def edge_stream(text: str, neural_voice: str):
+    """MP3 bytes as Microsoft makes them, so the phone can start playing in about a second."""
+    import edge_tts
+
+    async for part in edge_tts.Communicate(text, neural_voice).stream():
+        if part.get("type") == "audio" and part.get("data"):
+            yield part["data"]
+
+
 class Speech:
     def __init__(self, *, enabled: bool = True, default: str = DEFAULT_VOICE, synth: Synth | None = None,
                  timeout_s: float = 30.0, cache_size: int = 48):
         self.enabled = enabled
         self.default = voice_id(default)
         self._synth = synth or edge_synth
+        self._streams = synth is None  # a test's stand-in synth is played whole
         self._timeout = timeout_s
         self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._cache_size = cache_size
@@ -91,3 +101,33 @@ class Speech:
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return audio
+
+    def cached(self, text: str, voice: str | None = None) -> bytes | None:
+        return self._cache.get((voice_id(voice, self.default), clean(text)))
+
+    async def stream(self, text: str, voice: str | None = None):
+        """Yield MP3 bytes as they arrive; the finished clip is cached. Raises SpeechError before any audio."""
+        if not self.enabled:
+            raise SpeechError("Natural voice is turned off")
+        words = clean(text)
+        if not words:
+            raise SpeechError("Nothing to read")
+        vid = voice_id(voice, self.default)
+        key = (vid, words)
+        if key in self._cache or not self._streams:
+            yield await self.mp3(words, vid)
+            return
+        parts: list[bytes] = []
+        try:
+            async for chunk in edge_stream(words, VOICES[vid][0]):
+                parts.append(chunk)
+                yield chunk
+        except Exception as exc:
+            log.warning("Natural voice stream failed after %d bytes: %s", sum(map(len, parts)), type(exc).__name__)
+            if not parts:
+                raise SpeechError("The natural voice is unavailable right now") from None
+            return
+        if parts:
+            self._cache[key] = b"".join(parts)
+            while len(self._cache) > self._cache_size:
+                self._cache.popitem(last=False)

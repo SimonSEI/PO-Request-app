@@ -72,4 +72,27 @@ def test_clean_reads_words_not_markup():
 
 def test_phone_plays_the_natural_voice_and_falls_back():
     js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
-    assert 'fetch("/api/speech"' in js and "phoneSay(text, onDone);" in js and "SILENT_CLIP" in js
+    assert '"/api/speech/stream?voice="' in js and "phoneSay(words, onDone);" in js and "SILENT_CLIP" in js
+
+
+def test_andrew_streams_with_the_sign_in_cookie(settings):
+    async def synth(text, neural):
+        return b"ID3-" + text.encode()
+
+    application, auth = _app(settings, synth)
+    with TestClient(application) as client:
+        assert client.get("/api/speech/stream?text=Hi").status_code == 401
+        me = client.get("/api/me", headers=auth)  # a phone signed in before cookies gets one here
+        assert "pa_device" in me.cookies or "pa_device" in client.cookies
+        r = client.get("/api/speech/stream", params={"text": "Check the screen.", "voice": "andrew"})
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+        assert r.content == b"ID3-Check the screen."
+        assert client.get("/api/speech/stream", params={"text": "  "}).status_code == 400
+
+
+def test_the_page_always_loads_this_builds_script(settings):
+    application, _auth = _app(settings, None)
+    with TestClient(application) as client:
+        page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    assert '/static/app.js?v=' in page.text and '/static/app.css?v=' in page.text

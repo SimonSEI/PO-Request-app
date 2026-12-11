@@ -108,7 +108,7 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     shrunk = Image.open(io.BytesIO(base64.b64decode(image)))
     assert shrunk.format == "JPEG" and max(shrunk.size) <= 896
     # Spoken like a person, quickly: short replies, the model kept loaded, a lean prompt.
-    assert payload["options"]["num_predict"] <= 160 and payload["keep_alive"] == "60m"
+    assert payload["options"]["num_predict"] <= 400 and payload["keep_alive"] == "60m"
     assert "under 45 words" in system["content"] and "No lists" in system["content"]
     assert len(user["content"]) <= 4000
 

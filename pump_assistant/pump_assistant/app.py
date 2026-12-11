@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import secrets
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
@@ -24,7 +25,7 @@ from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAICon
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
-from pump_assistant.speech import Speech, SpeechError
+from pump_assistant.speech import Speech, SpeechError, clean as clean_speech
 from pump_assistant.vision import build_vision
 
 log = logging.getLogger("pump_assistant")
@@ -126,9 +127,26 @@ def create_app(
             "realtime_image_input": app.state.probe,
         }
 
+    def _asset_version() -> str:
+        digest = hashlib.sha1()
+        for name in ("app.js", "app.css"):
+            try:
+                digest.update((static / name).read_bytes())
+            except OSError:
+                pass
+        return digest.hexdigest()[:10]
+
     @app.get("/")
     def index():
-        return FileResponse(static / "index.html")
+        # The page names this build's app.js and app.css, so a phone never runs an old copy after an update.
+        try:
+            html = (static / "index.html").read_text()
+        except OSError:
+            return FileResponse(static / "index.html")
+        version = _asset_version()
+        html = html.replace("/static/app.js\"", f"/static/app.js?v={version}\"")
+        html = html.replace("/static/app.css\"", f"/static/app.css?v={version}\"")
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     @app.get("/dashboard")
     def dashboard():
@@ -158,7 +176,13 @@ def create_app(
         found = device_from(request)
         if not found:
             return JSONResponse({"error": "Unknown device"}, status_code=401)
-        return {"name": found["name"]}
+        response = JSONResponse({"name": found["name"]})
+        if not read_device_cookie(app.state.secret, request.cookies.get("pa_device")):
+            # Phones signed in before the cookie existed get it now (Andrew's voice stream needs it).
+            secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+            response.set_cookie("pa_device", sign_device(app.state.secret, found["id"]), httponly=True,
+                                samesite="lax", secure=secure, max_age=60 * 60 * 24 * 180, path="/")
+        return response
 
     @app.get("/api/config")
     def config():
@@ -415,6 +439,32 @@ def create_app(
         except SpeechError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
         return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/speech/stream")
+    async def speech_stream(request: Request, text: str = "", voice: str = ""):
+        """Andrew's voice as a stream: an <audio> element plays it while it is still being made. The phone's
+        sign-in cookie is the auth, because an audio element can't send a header."""
+        if not _device(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        if not speech.enabled:
+            return JSONResponse({"error": "Natural voice is turned off"}, status_code=503)
+        if not clean_speech(text):
+            return JSONResponse({"error": "Nothing to read"}, status_code=400)
+        done = speech.cached(text, voice)
+        if done:
+            return Response(done, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
+        chunks = speech.stream(text, voice)
+        try:
+            first = await chunks.__anext__()
+        except (SpeechError, StopAsyncIteration) as exc:
+            return JSONResponse({"error": str(exc) or "No audio"}, status_code=503)
+
+        async def body():
+            yield first
+            async for chunk in chunks:
+                yield chunk
+
+        return StreamingResponse(body(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/steps")
     async def post_steps(request: Request):

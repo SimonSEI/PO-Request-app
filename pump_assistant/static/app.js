@@ -303,42 +303,20 @@ function phoneSay(text, onDone) {
 
 /** Read text aloud: the natural voice if it's on and answers, otherwise the phone's voice.
  *  onDone runs once it has finished (not if something newer interrupts it). */
-/** Sentence-sized pieces (about 220 characters at most), so Andrew starts on the first while the next is made. */
-function speechChunks(text) {
-  const sentences = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
-  const chunks = [];
-  sentences.forEach((part) => {
-    const piece = part.trim();
-    if (!piece) return;
-    const last = chunks[chunks.length - 1];
-    if (last && last.length + piece.length < 220 && chunks.length > 1) chunks[chunks.length - 1] = last + " " + piece;
-    else chunks.push(piece);
-  });
-  return chunks;
-}
-
-async function fetchSpeech(text, voice) {
-  const res = await fetch("/api/speech", {
-    method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: text, voice: voice }),
-  });
-  if (!res.ok) throw new Error("speech " + res.status);
-  return res.blob();
-}
-
-/** Play one MP3 on the shared (tap-unlocked) player. Resolves when it ends or is stopped. */
-function playBlob(blob) {
+/** Play one clip on the shared (tap-unlocked) player. Resolves when it ends; rejects if it can't play. */
+function playUrl(url) {
   return new Promise((resolve, reject) => {
     if (ttsAudio.src.startsWith("blob:")) URL.revokeObjectURL(ttsAudio.src);
     ttsAudio.onended = () => resolve();
     ttsAudio.onerror = () => reject(new Error("audio error"));
-    ttsAudio.src = URL.createObjectURL(blob);
+    ttsAudio.src = url;
     const played = ttsAudio.play();
     if (played && played.catch) played.catch(reject);
   });
 }
 
-/** Read text aloud in Andrew's voice, sentence by sentence; anything he can't read, the phone's voice reads.
- *  onDone runs once it has finished (not if something newer interrupts it). */
+/** Read text aloud in Andrew's voice. The server streams it, so he starts in about a second whatever the
+ *  length; if that fails, the phone's voice reads it. onDone runs once it has finished (not if interrupted). */
 async function say(text, onDone) {
   if (!text) return;
   stopListening();
@@ -346,29 +324,15 @@ async function say(text, onDone) {
   const turn = sayTurn;
   const natural = naturalChoice();
   if (!natural || !token()) { phoneSay(text, onDone); return; }
-  const chunks = speechChunks(text);
-  let next = fetchSpeech(chunks[0], natural);
-  for (let i = 0; i < chunks.length; i += 1) {
-    let blob = null;
-    try {
-      blob = await next;
-    } catch (_err) {
-      if (turn === sayTurn) phoneSay(chunks.slice(i).join(" "), onDone);
-      return;
-    }
-    if (turn !== sayTurn) return;  // something newer is being read
-    next = i + 1 < chunks.length ? fetchSpeech(chunks[i + 1], natural) : null;
-    if (next) next.catch(() => {});
-    try {
-      await playBlob(blob);
-    } catch (_err) {
-      // iPhone refused to play (no recent tap): the phone's own voice can still read it.
-      if (turn === sayTurn) phoneSay(chunks.slice(i).join(" "), onDone);
-      return;
-    }
-    if (turn !== sayTurn) return;
+  const words = String(text).replace(/\s+/g, " ").trim().slice(0, 1500);
+  const url = "/api/speech/stream?voice=" + encodeURIComponent(natural) + "&text=" + encodeURIComponent(words);
+  try {
+    await playUrl(url);
+  } catch (_err) {
+    if (turn === sayTurn) phoneSay(words, onDone);
+    return;
   }
-  if (onDone) onDone();
+  if (turn === sayTurn && onDone) onDone();
 }
 
 configReady.then((cfg) => {
