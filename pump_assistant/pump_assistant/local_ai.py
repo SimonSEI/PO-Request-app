@@ -40,7 +40,10 @@ SYSTEM_PROMPT = (
     "start your reply with HANDOFF: then one short spoken line saying you're checking with Pump Manager, plus one "
     "quick safe thing to check meanwhile if there is one.\n"
     "If Pump Manager's pre-arrival briefing below already answers the question, answer from it yourself instead "
-    "of handing off.\n"
+    "of handing off. If Pump Manager is already working on an earlier question, never hand off again: answer "
+    "yourself, and if the tech only tells you something (a reading, a check done), acknowledge it in a few words "
+    "and give the next step.\n"
+    "Never repeat a check the tech says is done or a step you already gave; move on to the next one.\n"
     "SCADA values are cached snapshots; if one matters, say how old it is. "
     "If wiring or a drive is involved, remind them to lock out first. Never suggest starting, stopping, resetting "
     "or changing settings through SCADA; it is read only."
@@ -160,7 +163,7 @@ def _scada_note(report: dict | None) -> str:
     return f"SCADA snapshot ({when}, read only, not real time).{stale} Readings: {readings}"
 
 
-def _thread_lines(thread: Any, limit: int = 4) -> str:
+def _thread_lines(thread: Any, limit: int = 6) -> str:
     messages = ((thread or {}).get("thread") or thread or {}).get("messages") if isinstance(thread, dict) else None
     lines = []
     # The briefing is given on its own (in the system prompt), so it isn't repeated here.
@@ -181,6 +184,19 @@ def briefing_text(thread: Any) -> str:
     if not isinstance(briefing, dict) or briefing.get("status") != "answered":
         return ""
     return " ".join(str(briefing.get("text") or "").split())[:1500]
+
+
+def open_handoff(thread: Any) -> str:
+    """The question Pump Manager is still working on (a tech question still open), or "". Questions the fast
+    model answered are closed at once, so an open one is a hand-off (or Qwen wasn't used)."""
+    if not isinstance(thread, dict):
+        return ""
+    reviews = (thread.get("thread") or thread).get("reviews") or []
+    for review in reviews:  # newest first
+        if isinstance(review, dict) and review.get("status") == "pending" \
+                and review.get("request_type") in ("ask", "followup", "visit_done"):
+            return " ".join(str(review.get("question") or "").split())[:200] or "an earlier question"
+    return ""
 
 
 def _job_notes(context: str) -> str:
@@ -225,10 +241,14 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
     earlier = _thread_lines(history)
     if earlier:
         parts.append("Earlier on this job:\n" + earlier)
+    waiting_on = open_handoff(history)
+    if waiting_on:
+        parts.append(f"Pump Manager is already working on the tech's question \"{waiting_on}\"; its answer will be "
+                     "read out when it is in. Don't hand off again.")
     parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
     parts.append(_scada_note(prop.get("scada")))
     steady = "\n\n".join(p for p in parts if p)[:3000]
-    return prop, system, steady, images
+    return prop, system, steady, images, waiting_on
 
 
 async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int, photo_ids: list[int],
@@ -237,8 +257,8 @@ async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int,
     itself only costs its own words. Returns stats; never raises."""
     started = time.monotonic()
     try:
-        prop, system, steady, images = await _gather(local, pumps=pumps, library=library, scada=scada,
-                                                     case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
+        prop, system, steady, images, _ = await _gather(local, pumps=pumps, library=library, scada=scada,
+                                                        case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
         await local.chat(system, steady, images, prime=True)
     except Exception as exc:
         log.warning("Local AI prime for job %s failed (%s)", case_id, type(exc).__name__)
@@ -250,8 +270,8 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
                           photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
     """Gather the job's context and photos, ask the local model, and return (answer, stats)."""
     started = time.monotonic()
-    prop, system, steady, images = await _gather(local, pumps=pumps, library=library, scada=scada,
-                                                 case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
+    prop, system, steady, images, waiting_on = await _gather(
+        local, pumps=pumps, library=library, scada=scada, case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
     # What changes with each question comes last: the library hits for it, then the question.
     tail: list[str] = []
     hits = (library.search(question, limit=2) or {}).get("results") or []
@@ -262,8 +282,12 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     user = (steady + "\n\n" + "\n\n".join(tail))[:4000]
     answer = await local.chat(system, user, images)
     handoff, answer = split_handoff(answer)
+    if handoff and waiting_on:
+        # One hand-off at a time: Pump Manager already has this job open and reads the thread, so this one is
+        # answered here instead of calling it again (and the holding line isn't said twice).
+        handoff, answer = False, without_holding_line(answer)
     if wants_pump_manager(question):
-        handoff = True
+        handoff = True  # asked for by name: always goes
     from pump_assistant.scada import stations_for
     return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images),
                     "stations": stations_for(prop.get("scada")), "handoff": handoff}
@@ -281,6 +305,20 @@ def split_handoff(text: str) -> tuple[bool, str]:
         rest = _HANDOFF.sub("", text, count=1).strip()
         return True, rest or HOLDING_LINE
     return False, text
+
+
+STILL_WAITING = "Got it. Pump Manager is still on your earlier question, and I'll read its answer as soon as it's in."
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def without_holding_line(text: str) -> str:
+    """The model's words minus any "checking with Pump Manager" sentence, or STILL_WAITING if that was all."""
+    kept = [s for s in _SENTENCE.split((text or "").strip()) if s and not re.search(r"pump\s*manager", s, re.I)]
+    rest = " ".join(kept).strip()
+    if re.match(r"(?i)^(in the meantime|meanwhile)\W*", rest):
+        rest = re.sub(r"(?i)^(in the meantime|meanwhile)\W*", "", rest).strip()
+        rest = rest[:1].upper() + rest[1:]
+    return rest or STILL_WAITING
 
 
 def wants_pump_manager(question: str) -> bool:

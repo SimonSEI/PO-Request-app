@@ -22,7 +22,7 @@ def big_jpeg():
     return buf.getvalue()
 
 
-def pumps_mock(actions):
+def pumps_mock(actions, reviews=None):
     photo = base64.b64encode(big_jpeg()).decode()
 
     def handler(request):
@@ -32,7 +32,8 @@ def pumps_mock(actions):
                                                      "site": "100 Main St", "status": "open"}})
         if path == "/pumps/api/agent/jobs/41/thread":
             return httpx.Response(200, json={"thread": {"messages": [
-                {"role": "tech", "text": "Drive shows a fault"}, {"role": "manager", "text": "Photograph the keypad"}]}})
+                {"role": "tech", "text": "Drive shows a fault"}, {"role": "manager", "text": "Photograph the keypad"}],
+                "reviews": reviews or []}})
         if path == "/pumps/api/agent/scada":
             return httpx.Response(200, json={"scada": [{"client": "Hodges Funeral Home", "live": {"pressure_psi": 58},
                                                         "captured_at": "2026-12-11T13:00:00Z"}]})
@@ -72,13 +73,14 @@ def local_mock(calls, mode="ok"):
     return httpx.MockTransport(handler)
 
 
-def make(settings, *, local=True, mode="ok"):
+def make(settings, *, local=True, mode="ok", reviews=None):
     if local:
         settings = dataclasses.replace(settings, local_ai_url="https://mac-mini.test/", local_ai_key=LOCAL_KEY,
                                        local_ai_timeout_s=5.0)
         settings = dataclasses.replace(settings, local_ai_url=settings.local_ai_url.rstrip("/"))
     actions, calls = [], []
-    app = create_app(settings, pumps_transport=pumps_mock(actions), local_ai_transport=local_mock(calls, mode))
+    app = create_app(settings, pumps_transport=pumps_mock(actions, reviews),
+                     local_ai_transport=local_mock(calls, mode))
     token = app.state.auth.mint("Tech phone")
     return app, {"Authorization": "Bearer " + token}, actions, calls
 
@@ -250,3 +252,38 @@ def test_easy_questions_stay_with_qwen_and_dont_call_pump_manager(settings):
         body = client.post("/api/reviews", json=ASK, headers=auth).json()
     assert body["handoff"] is False and body["webhook"] == "skipped"
     assert actions[0]["notify"] is False and "interim" not in actions[1]
+
+
+OPEN = [{"id": 76, "status": "pending", "request_type": "followup", "question": "Do you see burn marks here?"},
+        {"id": 70, "status": "answered", "request_type": "ask", "question": "Why no pressure?"}]
+
+
+def test_one_hand_off_at_a_time_follow_ups_are_answered_here(settings):
+    """Dec 11: three follow-ups in a row were each handed off, and the tech heard the same holding line (with the
+    same "confirm it's locked out") three times while Pump Manager got three calls."""
+    app, auth, actions, calls = make(settings, mode="handoff", reviews=OPEN)
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json={**ASK, "request_type": "followup",
+                                                 "question": "Control box is locked out"}, headers=auth).json()
+    assert body["handoff"] is False and body["webhook"] == "skipped"
+    assert actions[0]["notify"] is False and "interim" not in actions[1]  # closes this follow-up only
+    assert body["message"]["text"] == "Check the breaker."  # the "checking with Pump Manager" part is dropped
+    user = json.loads(calls[0].content)["messages"][-1]["content"]
+    assert 'already working on the tech\'s question "Do you see burn marks here?"' in user
+    system = json.loads(calls[0].content)["messages"][0]["content"]
+    assert "Never repeat a check the tech says is done" in system
+
+
+def test_asking_for_pump_manager_by_name_still_reaches_it_while_one_is_open(settings):
+    app, auth, actions, calls = make(settings, reviews=OPEN)
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json={**ASK, "question": "Tell Pump Manager the contactor is pitted"},
+                           headers=auth).json()
+    assert body["handoff"] is True and actions[0].get("notify", True) is True
+
+
+def test_without_holding_line():
+    from pump_assistant.local_ai import STILL_WAITING, without_holding_line
+    assert without_holding_line("Checking with Pump Manager. In the meantime, check the fuses.") == "Check the fuses."
+    assert without_holding_line("Let me check that with Pump Manager.") == STILL_WAITING
+    assert without_holding_line("Amps look high. Pump Manager will confirm.") == "Amps look high."

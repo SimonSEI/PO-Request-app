@@ -296,9 +296,23 @@ function stopSpeech() {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
 }
 
+/** iPhone keeps audio in "call" mode (built-in mic + loudspeaker) after the mic has listened, so answers came
+ *  out of the speaker even with AirPods in. Switch to plain playback (follows AirPods/Bluetooth) while talking,
+ *  and back to automatic before listening. Safari 16.4+; elsewhere nothing happens. */
+function audioMode(type) {
+  try {
+    const session = navigator.audioSession;
+    if (session && session.type !== type) {
+      session.type = type;
+      trace("audio-mode", type);
+    }
+  } catch (_err) { /* not supported */ }
+}
+
 /** The phone's own voice, in sentence-sized pieces so it pauses like a person. onDone runs when it ends. */
 function phoneSay(text, onDone) {
   if (!window.speechSynthesis) { if (onDone) onDone(); return; }
+  audioMode("playback");
   const turn = sayTurn;
   const voice = chosenVoice();
   const parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];
@@ -341,6 +355,7 @@ async function say(text, onDone) {
   if (!text) return;
   stopListening();
   stopSpeech();
+  audioMode("playback");
   const turn = sayTurn;
   const natural = naturalChoice();
   if (!natural || !token()) { phoneSay(text, onDone); return; }
@@ -1974,6 +1989,7 @@ function listen() {
   };
   const startedAt = Date.now();
   try {
+    audioMode("auto");
     r.start();
     trace("mic-start");
     micStopped = false;
