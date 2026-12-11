@@ -239,6 +239,9 @@ let voices = [];
 let tts = { enabled: false, default: "" };
 const ttsAudio = new Audio();
 ttsAudio.setAttribute("playsinline", "");
+["ended", "pause"].forEach((type) => ttsAudio.addEventListener(type, () => setTimeout(() => {
+  if (typeof reviveCamera === "function") reviveCamera();
+}, 300)));
 let sayTurn = 0;
 localStorage.removeItem("pa_voice");  // the old voice picker's choice
 
@@ -1368,15 +1371,78 @@ function stopFix() {
   photoWatch = null;
 }
 
+// The first time, ask for the camera and the microphone together: one prompt instead of two, and the phone
+// keeps the microphone answer for hands-free talk. The microphone track is let go at once (no recording).
+let micAsked = false;
 async function startPhotoCamera() {
   if (photoStream) return;
-  photoStream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
-    audio: false,
-  });
+  const video = { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } };
+  let stream = null;
+  if (!micAsked) {
+    micAsked = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
+      stream.getAudioTracks().forEach((track) => { track.stop(); stream.removeTrack(track); });
+    } catch (_err) {
+      stream = null;  // microphone refused: still try the camera alone
+    }
+  }
+  photoStream = stream || await navigator.mediaDevices.getUserMedia({ video, audio: false });
   photoPreview.srcObject = photoStream;
+  photoStream.getVideoTracks().forEach((track) => {
+    track.addEventListener("ended", () => reviveCamera());
+    track.addEventListener("unmute", () => reviveCamera());
+  });
   await photoPreview.play();
 }
+
+// ---------- Camera watchdog ----------
+// iPhone pauses or cuts the camera when speech recognition takes the microphone, when sound plays, or when
+// the app comes back from the background, and the picture freezes. Resume a paused picture; restart a
+// camera whose feed was ended or interrupted. Never while the phone is listening (that would cut it off).
+let camRevivedAt = 0;
+let camLastTime = -1;
+let camStillSince = 0;
+
+function cameraCut() {
+  const track = photoStream && photoStream.getVideoTracks()[0];
+  return !track || track.readyState === "ended" || track.muted;
+}
+
+async function reviveCamera() {
+  if (photoPane.hidden || document.visibilityState !== "visible" || recognizer || !camBlocked.hidden) return;
+  if (photoStream && !cameraCut()) {
+    if (photoPreview.paused) { try { await photoPreview.play(); } catch (_err) { /* next check */ } }
+    return;
+  }
+  if (Date.now() - camRevivedAt < 3000) return;
+  camRevivedAt = Date.now();
+  if (photoStream) photoStream.getTracks().forEach((track) => track.stop());
+  photoStream = null;
+  photoPreview.srcObject = null;
+  try {
+    await startPhotoCamera();
+  } catch (_err) {
+    camBlocked.hidden = false;
+    $("snap").disabled = true;
+  }
+}
+
+setInterval(() => {
+  if (photoPane.hidden || document.visibilityState !== "visible" || recognizer || !photoStream) {
+    camStillSince = 0;
+    return;
+  }
+  const now = photoPreview.currentTime;
+  const stuck = photoPreview.paused || cameraCut() || now === camLastTime;
+  camLastTime = now;
+  if (!stuck) { camStillSince = 0; return; }
+  if (!camStillSince) { camStillSince = Date.now(); return; }
+  if (Date.now() - camStillSince >= 2000) {
+    camStillSince = 0;
+    reviveCamera();
+  }
+}, 1000);
 
 function stopPhotoCamera() {
   if (photoTimer) clearInterval(photoTimer);
@@ -1502,8 +1568,9 @@ $("thread-close").addEventListener("click", closeThread);
 
 document.addEventListener("visibilitychange", () => {
   if (photoPane.hidden) return;
-  if (document.visibilityState === "hidden") stopFix();
-  else startFix();
+  // Keep the location watch running in the background (the phone pauses it): stopping and starting it again
+  // made iPhone ask for location every time the app came back.
+  if (document.visibilityState === "visible") { startFix(); setTimeout(reviveCamera, 300); }
 });
 
 $("snap").addEventListener("click", () => {
@@ -1619,6 +1686,7 @@ function listen() {
   r.onend = () => {
     recognizer = null;
     micOn(false);
+    setTimeout(reviveCamera, 300);  // listening can pause the camera on iPhone
     if (refused) {
       talking = false;
       setPhotoStatus("Allow the microphone, then tap the mic to talk.", "error", true);
