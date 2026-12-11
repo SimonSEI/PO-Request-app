@@ -11,8 +11,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections import OrderedDict
 from typing import Awaitable, Callable
+
+import httpx
 
 log = logging.getLogger(__name__)
 
@@ -62,10 +65,40 @@ async def edge_stream(text: str, neural_voice: str):
             yield part["data"]
 
 
+class LocalVoice:
+    """Andrew made on our own Mac mini, next to the local model: a second or less, where Microsoft's
+    service took 15-25 seconds from Railway. Any OpenAI-style speech server works
+    (POST /v1/audio/speech, Bearer key). The key is never logged."""
+
+    def __init__(self, url: str, key: str, voice: str, *, timeout_s: float = 8.0,
+                 transport: httpx.AsyncBaseTransport | None = None):
+        self.url = url.rstrip("/")
+        self.voice = voice
+        self._key = key
+        self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=4.0))
+
+    async def mp3(self, text: str) -> bytes:
+        headers = {"Content-Type": "application/json"}
+        if self._key:
+            headers["Authorization"] = "Bearer " + self._key
+        response = await self._client.post(self.url + "/v1/audio/speech", headers=headers, json={
+            "model": "tts-1", "input": text, "voice": self.voice, "response_format": "mp3", "speed": 1.0,
+        })
+        if response.status_code != 200:
+            raise SpeechError("Local voice answered %d" % response.status_code)
+        if not response.content:
+            raise SpeechError("Local voice returned no audio")
+        return response.content
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
 class Speech:
     def __init__(self, *, enabled: bool = True, default: str = DEFAULT_VOICE, synth: Synth | None = None,
-                 timeout_s: float = 30.0, cache_size: int = 48):
+                 timeout_s: float = 30.0, cache_size: int = 48, local: LocalVoice | None = None):
         self.enabled = enabled
+        self.local = local
         self.default = voice_id(default)
         self._synth = synth or edge_synth
         self._streams = synth is None  # a test's stand-in synth is played whole
@@ -87,6 +120,11 @@ class Speech:
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
+        audio = await self._local_mp3(words)
+        if audio:
+            self._keep(key, audio)
+            return audio
+        started = time.monotonic()
         try:
             audio = await asyncio.wait_for(self._synth(words, VOICES[vid][0]), self._timeout)
         except asyncio.TimeoutError:
@@ -97,10 +135,29 @@ class Speech:
             raise SpeechError("The natural voice is unavailable right now") from None
         if not audio:
             raise SpeechError("The voice returned no audio")
+        log.info("Voice: %d characters in %d ms (Microsoft)", len(words), (time.monotonic() - started) * 1000)
+        self._keep(key, audio)
+        return audio
+
+    async def _local_mp3(self, words: str) -> bytes | None:
+        """The Mac mini's voice, or None (then Microsoft's) if it isn't set up or doesn't answer."""
+        if not self.local:
+            return None
+        started = time.monotonic()
+        try:
+            audio = await self.local.mp3(words)
+        except Exception as exc:  # timeout, Mac asleep, server down: fall back, never fail the answer
+            log.warning("Local voice failed after %d ms (%s); using Microsoft's",
+                        (time.monotonic() - started) * 1000, type(exc).__name__)
+            return None
+        log.info("Voice: %d characters in %d ms (Mac mini)", len(words), (time.monotonic() - started) * 1000)
+        return audio
+
+    def _keep(self, key: tuple[str, str], audio: bytes) -> None:
         self._cache[key] = audio
+        self._cache.move_to_end(key)
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
-        return audio
 
     def cached(self, text: str, voice: str | None = None) -> bytes | None:
         return self._cache.get((voice_id(voice, self.default), clean(text)))
@@ -117,7 +174,13 @@ class Speech:
         if key in self._cache or not self._streams:
             yield await self.mp3(words, vid)
             return
+        local = await self._local_mp3(words)
+        if local:
+            self._keep(key, local)
+            yield local
+            return
         parts: list[bytes] = []
+        started = time.monotonic()
         try:
             async for chunk in edge_stream(words, VOICES[vid][0]):
                 parts.append(chunk)
@@ -128,6 +191,5 @@ class Speech:
                 raise SpeechError("The natural voice is unavailable right now") from None
             return
         if parts:
-            self._cache[key] = b"".join(parts)
-            while len(self._cache) > self._cache_size:
-                self._cache.popitem(last=False)
+            log.info("Voice: %d characters in %d ms (Microsoft, streamed)", len(words), (time.monotonic() - started) * 1000)
+            self._keep(key, b"".join(parts))

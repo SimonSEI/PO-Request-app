@@ -25,7 +25,7 @@ from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAICon
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
-from pump_assistant.speech import Speech, SpeechError, clean as clean_speech
+from pump_assistant.speech import LocalVoice, Speech, SpeechError, clean as clean_speech
 from pump_assistant.vision import build_vision
 
 log = logging.getLogger("pump_assistant")
@@ -54,6 +54,7 @@ def create_app(
     vision_transport=None,
     realtime_factory=None,
     speech_synth=None,
+    local_tts_transport=None,
     local_ai_transport=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
@@ -65,6 +66,8 @@ def create_app(
         yield
         await app.state.pumps.aclose()
         await app.state.local_ai.aclose()
+        if app.state.speech.local:
+            await app.state.speech.local.aclose()
         closer = getattr(app.state.vision, "aclose", None)
         if closer:
             await closer()
@@ -91,7 +94,10 @@ def create_app(
     app.state.library = Library(settings.pump_library_dir, settings.data_dir / "library.sqlite")
     app.state.ledger = NoteLedger(db, pumps, settings.data_dir / "photo_stubs")
     app.state.latency = LatencyLog(db)
-    app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth)
+    local_voice = (LocalVoice(settings.local_tts_url, settings.local_tts_key, settings.local_tts_voice,
+                              transport=local_tts_transport) if settings.local_tts_url else None)
+    app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth,
+                                       local=local_voice)
     app.state.probe = dict(REALTIME_IMAGE_FINDING)
     app.state.realtime_factory = realtime_factory or (lambda _resume=None: XAIConnection(settings))
 
@@ -121,6 +127,7 @@ def create_app(
             "vision_model": vision.model,
             "local_ai_configured": local_ai.configured,
             "local_ai_model": local_ai.model if local_ai.configured else "",
+            "local_voice_configured": bool(app.state.speech.local),
             "scada_provider": app.state.scada.name,
             "scada_read_only": True,
             "library": app.state.library.status,
@@ -458,6 +465,10 @@ def create_app(
             first = await chunks.__anext__()
         except (SpeechError, StopAsyncIteration) as exc:
             return JSONResponse({"error": str(exc) or "No audio"}, status_code=503)
+        done = speech.cached(text, voice)
+        if done:  # made whole (the Mac mini's voice): send it with its length, which iPhone plays at once
+            await chunks.aclose()
+            return Response(done, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
 
         async def body():
             yield first

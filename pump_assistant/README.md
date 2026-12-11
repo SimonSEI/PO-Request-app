@@ -141,7 +141,10 @@ Variables:
 | `LOCAL_AI_MODEL` | `qwen3-vl:30b-a3b-instruct` (default; the Thinking edition is much slower) |
 | `LOCAL_AI_TIMEOUT_S` | `30` (default). After this, the question goes to Pump Manager instead |
 | `TTS_ENABLED` | `true` (default). `false` reads replies in the phone's own voice |
-| `TTS_VOICE` | Default natural voice: `andrew` (default), `brian`, `ava` or `emma` |
+| `TTS_VOICE` | Natural voice: `andrew` (the only one) |
+| `LOCAL_TTS_URL` | Optional. An OpenAI-style speech server on the Mac mini (`POST /v1/audio/speech`), e.g. the same Tailscale address as `LOCAL_AI_URL`. Andrew is made there in about a second; Microsoft's service, reached from Railway, took 15-25 s. Falls back to Microsoft if it doesn't answer in 8 s |
+| `LOCAL_TTS_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY` (one key proxy guards both). Never logged |
+| `LOCAL_TTS_VOICE` | Voice name sent to it (default `en-US-AndrewMultilingualNeural`) |
 | `XAI_VOICE_ENABLED` | `false` (default). `true` turns on the paid xAI voice call and the Talk tab |
 | `PUMP_MANAGER_WEBHOOK_KEY` | `${{Office App.PUMP_MANAGER_WEBHOOK_KEY}}` |
 | `PUMPS_BASE_URL` | `https://web-production-01609.up.railway.app` |

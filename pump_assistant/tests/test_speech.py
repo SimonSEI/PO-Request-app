@@ -96,3 +96,54 @@ def test_the_page_always_loads_this_builds_script(settings):
         page = client.get("/")
     assert page.headers["cache-control"] == "no-cache"
     assert '/static/app.js?v=' in page.text and '/static/app.css?v=' in page.text
+
+
+def _mac_settings(settings):
+    return dataclasses.replace(settings, local_tts_url="https://mac.test", local_tts_key="mac-secret",
+                               local_tts_voice="en-US-AndrewMultilingualNeural")
+
+
+def test_andrew_comes_from_the_mac_mini_when_it_is_set_up(settings, caplog):
+    import httpx
+
+    seen = []
+
+    def mac(request):
+        seen.append(request)
+        return httpx.Response(200, content=b"ID3-mac-mp3")
+
+    async def edge(_text, _neural):
+        raise AssertionError("Microsoft must not be asked when the Mac answers")
+
+    application = create_app(_mac_settings(settings), speech_synth=edge, local_tts_transport=httpx.MockTransport(mac))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        assert client.get("/health").json().get("local_voice_configured") is True
+        client.get("/api/me", headers={"Authorization": "Bearer " + token})
+        r = client.get("/api/speech/stream", params={"text": "Check the intake.", "voice": "andrew"})
+        assert r.status_code == 200 and r.content == b"ID3-mac-mp3"
+        assert r.headers["content-length"] == str(len(b"ID3-mac-mp3"))  # whole clip: iPhone plays it at once
+    request = seen[0]
+    assert request.url == "https://mac.test/v1/audio/speech"
+    assert request.headers["authorization"] == "Bearer mac-secret"
+    body = __import__("json").loads(request.content)
+    assert body["input"] == "Check the intake." and body["voice"] == "en-US-AndrewMultilingualNeural"
+    assert body["response_format"] == "mp3"
+    assert "mac-secret" not in caplog.text
+
+
+def test_microsoft_reads_it_when_the_mac_mini_voice_is_down(settings, caplog):
+    import httpx
+
+    def mac(_request):
+        raise httpx.ConnectError("Mac asleep")
+
+    async def edge(text, _neural):
+        return b"ID3-edge-" + text.encode()
+
+    application = create_app(_mac_settings(settings), speech_synth=edge, local_tts_transport=httpx.MockTransport(mac))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        r = client.post("/api/speech", json={"text": "Hello"}, headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 200 and r.content == b"ID3-edge-Hello"
+    assert "Local voice failed" in caplog.text and "mac-secret" not in caplog.text

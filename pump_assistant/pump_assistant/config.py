@@ -36,6 +36,9 @@ class Settings:
     local_ai_photos: int = 1
     local_ai_image_edge: int = 896
     tts_voice: str = "andrew"
+    local_tts_url: str = ""
+    local_tts_key: str = ""
+    local_tts_voice: str = "en-US-AndrewMultilingualNeural"
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
     voice: str = "eve"
@@ -74,6 +77,10 @@ class Settings:
             local_ai_image_edge=max(384, min(_int("LOCAL_AI_IMAGE_EDGE", 896), 1600)),
             tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
             tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",
+            local_tts_url=os.environ.get("LOCAL_TTS_URL", "").strip().rstrip("/"),
+            # The Mac mini's key proxy guards both, so the voice reuses the model's key unless told otherwise.
+            local_tts_key=(os.environ.get("LOCAL_TTS_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
+            local_tts_voice=os.environ.get("LOCAL_TTS_VOICE", "").strip() or "en-US-AndrewMultilingualNeural",
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),
             realtime_model=os.environ.get("XAI_REALTIME_MODEL", "grok-voice-latest").strip(),
             voice=os.environ.get("XAI_VOICE", "eve").strip() or "eve",
