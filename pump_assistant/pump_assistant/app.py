@@ -48,6 +48,7 @@ def create_app(
     *,
     pumps_transport=None,
     vision_transport=None,
+    scada_transport=None,
     realtime_factory=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
@@ -58,9 +59,10 @@ def create_app(
         await asyncio.to_thread(app.state.library.rebuild)
         yield
         await app.state.pumps.aclose()
-        closer = getattr(app.state.vision, "aclose", None)
-        if closer:
-            await closer()
+        for service in (app.state.vision, app.state.scada):
+            closer = getattr(service, "aclose", None)
+            if closer:
+                await closer()
 
     app = FastAPI(title="Pump Assistant", docs_url=None, redoc_url=None, lifespan=lifespan)
     db = Database(settings.data_dir / "pump_assistant.sqlite")
@@ -74,7 +76,14 @@ def create_app(
     app.state.secret = _secret(settings)
     app.state.pumps = pumps
     app.state.vision = vision
-    app.state.scada = build_scada(settings.scada_provider, pumps)
+    app.state.scada = build_scada(
+        settings.scada_provider,
+        pumps,
+        netbiter_key=settings.netbiter_access_key,
+        netbiter_base_url=settings.netbiter_base_url,
+        netbiter_system_map=settings.netbiter_system_map,
+        transport=scada_transport,
+    )
     app.state.library = Library(settings.pump_library_dir, settings.data_dir / "library.sqlite")
     app.state.ledger = NoteLedger(db, pumps, settings.data_dir / "photo_stubs")
     app.state.latency = LatencyLog(db)
@@ -383,7 +392,12 @@ def create_app(
     def scada_setup(request: Request):
         if not device_from(request):
             return JSONResponse({"error": "Unknown device"}, status_code=401)
-        return {"provider": app.state.scada.name, "netbiter": NETBITER_CREDENTIALS_NOTE, "read_only": True}
+        return {
+            "provider": app.state.scada.name,
+            "configured": bool(getattr(app.state.scada, "configured", True)),
+            "netbiter": NETBITER_CREDENTIALS_NOTE,
+            "read_only": True,
+        }
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):

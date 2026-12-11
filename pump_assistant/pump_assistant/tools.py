@@ -120,10 +120,19 @@ def tool_defs() -> list[dict]:
         ),
         _fn(
             "station_live",
-            "Read-only live SCADA for one station (pressure, flow, alarms, online) when the source has them. "
-            "Never starts, stops, or changes a setpoint. If the result says there are no live readings, say so and do not invent numbers.",
+            "Read-only live SCADA for one station from Argos: current values (pressure, flow, amps, levels), "
+            "online/offline, active alarms and recent alarms with times. "
+            "Never starts, stops, resets, acknowledges, or changes a setpoint. If the result says there are no live readings, say so and do not invent numbers. "
+            "If it lists candidates, ask the tech which station.",
             {"station": {"type": "string", "description": "Site or station name, for example Autumn Woods."}},
             ["station"],
+        ),
+        _fn(
+            "scada_overview",
+            "Read-only list of every Argos station with online/offline and alarm status, troubled ones first. "
+            "Use it to find a station's exact name or to say which stations are down or alarming.",
+            {},
+            [],
         ),
         _fn(
             "propose_note",

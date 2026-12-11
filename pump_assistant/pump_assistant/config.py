@@ -37,7 +37,10 @@ class Settings:
     vision_model: str = "grok-4.7"
     vision_reasoning_effort: str = "low"
     vision_image_detail: str = "high"
-    scada_provider: str = "pumps"
+    scada_provider: str = ""
+    netbiter_access_key: str = ""
+    netbiter_base_url: str = "https://api.netbiter.net"
+    netbiter_system_map: str = ""
     watch_interval_s: float = 3.0
     watch_hamming_max: int = 4
     note_confirm_timeout_s: float = 45.0
@@ -66,7 +69,11 @@ class Settings:
             vision_model=os.environ.get("VISION_MODEL", "grok-4.7").strip() or "grok-4.7",
             vision_reasoning_effort=os.environ.get("VISION_REASONING_EFFORT", "low").strip() or "low",
             vision_image_detail=os.environ.get("VISION_IMAGE_DETAIL", "high").strip() or "high",
-            scada_provider=os.environ.get("SCADA_PROVIDER", "pumps").strip().lower() or "pumps",
+            scada_provider=os.environ.get("SCADA_PROVIDER", "").strip().lower(),
+            netbiter_access_key=os.environ.get("NETBITER_ACCESS_KEY", "").strip(),
+            netbiter_base_url=os.environ.get("NETBITER_BASE_URL", "https://api.netbiter.net").strip().rstrip("/")
+            or "https://api.netbiter.net",
+            netbiter_system_map=os.environ.get("NETBITER_SYSTEM_MAP", "").strip(),
             watch_interval_s=_float("WATCH_INTERVAL_S", 3.0),
             watch_hamming_max=_int("WATCH_HAMMING_MAX", 4),
             note_confirm_timeout_s=_float("NOTE_CONFIRM_TIMEOUT_S", 45.0),

@@ -4,16 +4,25 @@ PumpsAgentScadaProvider calls GET /pumps/api/agent/scada and returns live
 readings only when that payload actually has them. Today's Office App response
 is the renewal list (client, due date, quote), not Argos pressure or alarms.
 
-NetbiterArgosProvider is a stub. It does not log in and does not open a socket.
-A later version can call HMS's REST API through assert_read_only, which refuses
-every write, start, stop, setpoint, and command.
+NetbiterArgosProvider reads HMS Netbiter Argos directly with a read-only API
+access key (NETBITER_ACCESS_KEY): the station list with online/alarm status,
+live values, and recent alarms. Every request goes through assert_read_only,
+which refuses every write, start, stop, setpoint, reset, acknowledge and command.
+Argos replies are parsed tolerantly (several field names, bare or wrapped lists)
+so a renamed field degrades to "no reading" rather than a wrong number.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
-from typing import Any, Protocol
+import time
+from datetime import datetime, timezone
+from typing import Any, Callable, Protocol
 from urllib.parse import parse_qsl, urlsplit
+
+import httpx
 
 from pump_assistant.pumps_api import PumpsClient
 
@@ -44,6 +53,7 @@ _ALLOWED_PATHS = (
     re.compile(r"^/operation/v1/rest/json/system/[^/]+/?$"),
     re.compile(r"^/operation/v1/rest/json/system/[^/]+/log(?:/.*)?$"),
     re.compile(r"^/operation/v1/rest/json/system/[^/]+/alarms?/?$"),
+    re.compile(r"^/operation/v1/rest/json/alarms?/?$"),
     re.compile(r"^/operation/v1/rest/json/system/[^/]+/live(?:/config|/data)?/?$"),
     re.compile(r"^/operation/v1/rest/json/updated/alarms?/?$"),
 )
@@ -57,17 +67,16 @@ _LIVE_KEYS = frozenset({
 })
 _LIVE_OBJECTS = frozenset({"readings", "live", "points", "values"})
 
-# What a future direct Argos connection would need. No login is implemented.
+NETBITER_BASE_URL = "https://api.netbiter.net"
+NETBITER_PREFIX = "/operation/v1/rest/json"
+
 NETBITER_CREDENTIALS_NOTE = (
-    "A direct HMS Netbiter Argos provider is not connected and this service does not log in. "
-    "When it is added it needs an Argos API access key (Account → External data access → Add) "
+    "Direct HMS Netbiter Argos needs an Argos API access key (Account → External data access → Add) "
     "scoped to the WetTech project or specific systems, with Read data on and Write data, "
-    "Remote access, and Ack alarms off. The key is about 32 characters, sent as accesskey, "
-    "and must not be a person's password. Also required: each station's Argos system id "
-    "(Management → All systems) mapped to the property name. "
-    "Base URL https://api.netbiter.net, prefix /operation/v1/rest/json, HTTPS port 443. "
-    "Reads only: system info, live values, log history, and alarms. "
-    "Reserved env names, left unset: NETBITER_ACCESS_KEY and NETBITER_SYSTEM_MAP."
+    "Remote access, and Ack alarms off. It must not be a person's password. Save it as "
+    "NETBITER_ACCESS_KEY on the Pump Assistant service. Stations are matched to properties by name; "
+    "NETBITER_SYSTEM_MAP (Property Name=systemId;Other=systemId) fixes any that do not match. "
+    "Reads only: station list, live values, and alarms."
 )
 
 
@@ -226,19 +235,369 @@ class PumpsAgentScadaProvider:
         return interpret_pumps_payload(payload, station)
 
 
+class ArgosError(Exception):
+    pass
+
+
+def _first(row: dict, *keys: str) -> Any:
+    for key in keys:
+        value = row.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _items(payload: Any) -> list[dict]:
+    """Argos lists come bare or wrapped. Return the dict rows either way."""
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    if isinstance(payload, dict):
+        for key in ("data", "items", "result", "results", "systems", "alarms", "values", "parameters", "list"):
+            inner = payload.get(key)
+            if isinstance(inner, list):
+                return [row for row in inner if isinstance(row, dict)]
+    return []
+
+
+try:
+    from zoneinfo import ZoneInfo
+
+    _LOCAL = ZoneInfo("America/New_York")
+except Exception:  # pragma: no cover - no tz database
+    _LOCAL = timezone.utc
+
+
+def _when(value: Any) -> str:
+    """Epoch seconds or milliseconds become local time. Strings pass through."""
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+        number = float(value)
+        if number > 1e11:
+            number /= 1000.0
+        try:
+            return datetime.fromtimestamp(number, _LOCAL).strftime("%Y-%m-%d %H:%M %Z")
+        except (OverflowError, OSError, ValueError):
+            return ""
+    return str(value)[:40]
+
+
+def _norm(text: Any) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+# Words that say nothing about which property a station is.
+_GENERIC = frozenset({
+    "the", "and", "of", "at", "hoa", "poa", "coa", "inc", "llc", "assn", "association",
+    "pump", "pumps", "station", "stations", "irrigation", "ps", "lift", "well", "wells",
+    "club", "country", "golf", "village", "villas", "condo", "condominium", "community",
+    "master", "main", "north", "south", "east", "west", "phase", "system", "site",
+})
+
+
+def parse_system_map(raw: str) -> dict[str, str]:
+    """'Corsa HOA=123;Banyan Bay=456' or a JSON object -> {normalized name: id}."""
+    raw = (raw or "").strip()
+    if not raw:
+        return {}
+    pairs: list[tuple[str, str]] = []
+    if raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = {}
+        if isinstance(data, dict):
+            pairs = [(str(k), str(v)) for k, v in data.items()]
+    else:
+        for chunk in re.split(r"[;\n]", raw):
+            name, sep, system_id = chunk.partition("=")
+            if sep:
+                pairs.append((name, system_id))
+    return {_norm(name): sid.strip() for name, sid in pairs if _norm(name) and sid.strip()}
+
+
+def _system_row(row: dict) -> dict | None:
+    system_id = _first(row, "id", "systemId", "systemID", "system_id")
+    if system_id is None:
+        return None
+    status = _first(row, "status", "systemStatus", "connectionStatus", "communicationStatus", "state")
+    online = _first(row, "online", "isOnline", "connected")
+    if online is None and isinstance(status, str):
+        low = status.lower()
+        if "offline" in low or "lost" in low or "disconnect" in low:
+            online = False
+        elif "online" in low or low in {"ok", "connected", "normal"}:
+            online = True
+    alarm = _first(row, "alarmStatus", "alarmState", "activeAlarms", "activeAlarmCount", "alarmCount")
+    project = row.get("project") if isinstance(row.get("project"), dict) else {}
+    return {
+        "id": str(system_id),
+        "name": str(_first(row, "name", "systemName", "displayName", "description") or system_id),
+        "status": status if isinstance(status, (str, int, float, bool)) else None,
+        "online": online if isinstance(online, bool) else None,
+        "alarm": alarm if isinstance(alarm, (str, int, float, bool)) else None,
+        "last_contact": _when(_first(row, "lastContact", "lastContactTime", "lastSeen", "lastUpdated", "lastUpdate")),
+        "project": _first(row, "projectName") or _first(project, "name") or "",
+    }
+
+
+def _reading_row(row: dict) -> dict | None:
+    value = _first(row, "value", "currentValue", "lastValue", "val")
+    if isinstance(value, dict):
+        value = _first(value, "value", "val")
+    if value is None or isinstance(value, (dict, list)):
+        return None
+    name = _first(row, "name", "parameterName", "displayName", "label", "description", "parameter", "id")
+    out = {"name": str(name or "?")[:60], "value": value}
+    unit = _first(row, "unit", "units", "engineeringUnit")
+    if unit and not isinstance(unit, (dict, list)):
+        out["unit"] = str(unit)[:16]
+    when = _when(_first(row, "timestamp", "time", "updated", "lastUpdated", "date"))
+    if when:
+        out["time"] = when
+    return out
+
+
+def _alarm_row(row: dict) -> dict:
+    active = _first(row, "active", "isActive")
+    if active is None:
+        state = str(_first(row, "state", "status") or "").lower()
+        if state:
+            active = "inactive" not in state and "cleared" not in state and "active" in state
+    out = {
+        "alarm": str(_first(row, "parameterName", "name", "alarmName", "description", "message", "text", "type") or "alarm")[:80],
+        "active": active if isinstance(active, bool) else None,
+        "acked": _first(row, "acked", "acknowledged", "isAcked", "isAcknowledged"),
+        "severity": _first(row, "severity", "priority", "level", "alarmLevel"),
+        "raised": _when(_first(row, "activeTimestamp", "activeTime", "startTime", "timestamp", "raised", "time")),
+        "cleared": _when(_first(row, "inactiveTimestamp", "inactiveTime", "endTime", "cleared")),
+    }
+    message = _first(row, "message", "text", "alarmText")
+    if message and str(message)[:80] != out["alarm"]:
+        out["detail"] = str(message)[:160]
+    value = _first(row, "value", "triggerValue", "activeValue")
+    if value is not None and not isinstance(value, (dict, list)):
+        out["value"] = value
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
 class NetbiterArgosProvider:
-    """Stub. station_live does not log in and does not call request()."""
+    """Read-only HMS Netbiter Argos client.
+
+    With no access key it sends nothing and says so. With a key, it reads the
+    station list, live values and alarms. Every request passes assert_read_only
+    first; the key is sent as the accesskey query parameter and never logged or
+    returned.
+    """
 
     name = "netbiter"
-    configured = False
 
-    def __init__(self):
+    def __init__(
+        self,
+        access_key: str = "",
+        *,
+        base_url: str = NETBITER_BASE_URL,
+        system_map: str = "",
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        timeout_s: float = 8.0,
+    ):
+        self._key = (access_key or "").strip()
+        self.base_url = (base_url or NETBITER_BASE_URL).rstrip("/")
+        self.system_map = parse_system_map(system_map)
+        self.clock = clock
         self.http_calls: list[tuple[str, str]] = []
+        self._transport = transport
+        self._timeout = timeout_s
+        self._client: httpx.AsyncClient | None = None
+        self._systems: list[dict] | None = None
+        self._systems_at = 0.0
 
-    async def station_live(self, station: str) -> dict:
+    @property
+    def configured(self) -> bool:
+        return bool(self._key)
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    def _redact(self, text: str) -> str:
+        return text.replace(self._key, "***") if self._key else text
+
+    async def request(self, method: str, url: str, params: dict | None = None) -> Any:
+        """The only HTTP exit. Refuses anything that is not a listed GET read."""
+        path = url if url.startswith(NETBITER_PREFIX) else NETBITER_PREFIX + "/" + url.lstrip("/")
+        query = "&".join(f"{k}={v}" for k, v in (params or {}).items())
+        assert_read_only(method, path + ("?" + query if query else ""))
+        if not self._key:
+            raise ScadaNotConfigured("NETBITER_ACCESS_KEY is not set")
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self.base_url, timeout=self._timeout, transport=self._transport,
+                headers={"Accept": "application/json"},
+            )
+        self.http_calls.append(("GET", path))
+        try:
+            response = await self._client.get(path, params={**(params or {}), "accesskey": self._key})
+        except httpx.HTTPError as exc:
+            raise ArgosError("Argos could not be reached: " + self._redact(type(exc).__name__)) from None
+        if response.status_code in (401, 403):
+            raise ArgosError("Argos rejected the access key")
+        if response.status_code == 404:
+            raise ArgosError("Argos has no such station or data")
+        if response.status_code == 429:
+            raise ArgosError("Argos is rate limiting. Try again in a minute")
+        if response.status_code >= 400:
+            raise ArgosError(f"Argos answered {response.status_code}")
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            raise ArgosError("Argos sent something that is not JSON") from None
+
+    async def systems(self) -> list[dict]:
+        if self._systems is not None and self.clock() - self._systems_at < 300:
+            return self._systems
+        rows = [r for r in (_system_row(row) for row in _items(await self.request("GET", "/system"))) if r]
+        self._systems, self._systems_at = rows, self.clock()
+        return rows
+
+    def resolve(self, systems: list[dict], station: str) -> list[dict]:
+        query = _norm(station)
+        if not query:
+            return []
+        by_id = {s["id"]: s for s in systems}
+        mapped = self.system_map.get(query)
+        if mapped is None:
+            mapped = next((sid for name, sid in self.system_map.items() if name in query or query in name), None)
+        if mapped is not None:
+            if mapped in by_id:
+                return [by_id[mapped]]
+            return [{"id": mapped, "name": station.strip(), "status": None, "online": None, "alarm": None,
+                     "last_contact": "", "project": ""}]
+        named = [(s, _norm(s["name"])) for s in systems]
+        tiers = [
+            [s for s, n in named if n == query],
+            [s for s, n in named if n and (query in n or n in query)],
+        ]
+        words = [w for w in query.split() if len(w) > 2]
+        if words:
+            tiers.append([s for s, n in named if all(w in n.split() for w in words)])
+        key_words = [w for w in words if w not in _GENERIC]
+        if key_words:
+            tiers.append([s for s, n in named if any(w in n.split() for w in key_words)])
+        for tier in tiers:
+            if tier:
+                return tier
+        return []
+
+    async def overview(self) -> dict:
+        """Every station's status in one read. Offline and alarming ones first."""
+        if not self._key:
+            return self._not_configured("")
+        try:
+            systems = await self.systems()
+        except (ArgosError, ScadaWriteBlocked) as exc:
+            return self._failed("", str(exc))
+
+        def trouble(s: dict) -> int:
+            if s["online"] is False:
+                return 0
+            if s["alarm"] not in (None, 0, "0", False, "", "none", "None", "NONE", "ok", "OK"):
+                return 1
+            return 2
+
+        ranked = sorted(systems, key=lambda s: (trouble(s), s["name"].lower()))
         return {
             "provider": "netbiter",
-            "station": (station or "").strip(),
+            "configured": True,
+            "stations": [{k: v for k, v in s.items() if v not in (None, "")} for s in ranked[:60]],
+            "station_count": len(systems),
+            "offline": [s["name"] for s in systems if s["online"] is False][:20],
+            "read_only": True,
+            "note": "Argos station list read just now. Read only. Use station_live for one station's values and alarms.",
+        }
+
+    async def station_live(self, station: str) -> dict:
+        station = (station or "").strip()
+        if not self._key:
+            return self._not_configured(station)
+        try:
+            systems = await self.systems()
+        except (ArgosError, ScadaWriteBlocked) as exc:
+            return self._failed(station, str(exc))
+        hits = self.resolve(systems, station)
+        if not hits:
+            return {
+                **self._base(station),
+                "has_live_readings": False,
+                "readings": None,
+                "note": (
+                    f"No Argos station matched {station or 'that name'}. Do not invent a reading. "
+                    "Ask which station, or call scada_overview for the list."
+                ),
+            }
+        if len(hits) > 1:
+            return {
+                **self._base(station),
+                "has_live_readings": False,
+                "readings": None,
+                "candidates": [s["name"] for s in hits[:8]],
+                "note": "Several Argos stations match. Ask the tech which one, then call station_live with that name.",
+            }
+        system = hits[0]
+        sid = system["id"]
+        live_raw, alarm_raw = await asyncio.gather(
+            self.request("GET", f"/system/{sid}/live"),
+            self.request("GET", f"/system/{sid}/alarm", {"limitrows": 20}),
+            return_exceptions=True,
+        )
+        problems = []
+        readings: list[dict] = []
+        if isinstance(live_raw, BaseException):
+            problems.append("live values: " + str(live_raw))
+        else:
+            readings = [r for r in (_reading_row(row) for row in _items(live_raw)) if r][:40]
+        alarms: list[dict] = []
+        if isinstance(alarm_raw, BaseException):
+            problems.append("alarms: " + str(alarm_raw))
+        else:
+            alarms = [_alarm_row(row) for row in _items(alarm_raw)]
+        active = [a for a in alarms if a.get("active") is True]
+        recent = [a for a in alarms if a.get("active") is not True][:8]
+        note = "Read from Argos just now. Read only: never start, stop, reset, acknowledge, or change a setpoint."
+        if not readings:
+            note += " Argos returned no live values for this station, so do not quote a number."
+        if problems:
+            note += " Could not read " + "; ".join(problems) + "."
+        return {
+            **self._base(station),
+            "system": {k: v for k, v in system.items() if v not in (None, "")},
+            "has_live_readings": bool(readings),
+            "readings": readings or None,
+            "active_alarms": active,
+            "recent_alarms": recent,
+            "note": note,
+        }
+
+    def _base(self, station: str) -> dict:
+        return {"provider": "netbiter", "station": station, "configured": True, "read_only": True}
+
+    def _failed(self, station: str, reason: str) -> dict:
+        return {
+            **self._base(station),
+            "has_live_readings": False,
+            "readings": None,
+            "error": self._redact(reason)[:200],
+            "note": "Argos could not be read. Tell the tech you do not have a live number. Do not invent one.",
+        }
+
+    def _not_configured(self, station: str) -> dict:
+        return {
+            "provider": "netbiter",
+            "station": station,
             "configured": False,
             "login_attempted": False,
             "has_live_readings": False,
@@ -246,24 +605,27 @@ class NetbiterArgosProvider:
             "read_only": True,
             "direct_netbiter": "not_connected",
             "note": (
-                "Direct HMS Netbiter Argos is not connected. No access key, username, "
-                "or password was sent, and no reading was fetched. Do not invent one. "
-                + NETBITER_CREDENTIALS_NOTE
+                "Argos is not connected (no access key is set), so no reading was fetched. "
+                "Do not invent one. " + NETBITER_CREDENTIALS_NOTE
             ),
         }
 
-    async def request(self, method: str, url: str) -> None:
-        """Future HTTP exit. Refuses writes. This version still sends nothing."""
-        assert_read_only(method, url)
-        raise ScadaNotConfigured("Netbiter Argos login is not implemented")
 
-
-def build_scada(provider_name: str, pumps: PumpsClient) -> ScadaProvider:
-    name = (provider_name or "pumps").strip().lower()
+def build_scada(
+    provider_name: str,
+    pumps: PumpsClient,
+    *,
+    netbiter_key: str = "",
+    netbiter_base_url: str = NETBITER_BASE_URL,
+    netbiter_system_map: str = "",
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> ScadaProvider:
+    """'' picks Argos when a key is set, else the Pumps list."""
+    name = (provider_name or "").strip().lower() or ("netbiter" if netbiter_key else "pumps")
     if name == "pumps":
         return PumpsAgentScadaProvider(pumps)
-    if name == "netbiter":
-        return NetbiterArgosProvider()
-    raise ValueError(
-        f"Unknown SCADA_PROVIDER {provider_name!r}. This version has 'pumps' and the 'netbiter' stub."
-    )
+    if name in ("netbiter", "argos"):
+        return NetbiterArgosProvider(
+            netbiter_key, base_url=netbiter_base_url, system_map=netbiter_system_map, transport=transport,
+        )
+    raise ValueError(f"Unknown SCADA_PROVIDER {provider_name!r}. Use 'netbiter' (Argos) or 'pumps'.")

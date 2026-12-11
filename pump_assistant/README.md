@@ -28,19 +28,20 @@ JSON alarm snapshots in the library are not indexed. They are not live readings.
 
 ## SCADA
 
-`station_live` is read-only. The provider is `SCADA_PROVIDER` (`pumps` by default).
+`station_live` and `scada_overview` are read-only. When `NETBITER_ACCESS_KEY` is set the provider is HMS Netbiter Argos; otherwise it is the Pumps renewal list. `SCADA_PROVIDER=pumps` or `netbiter` forces one.
 
-The Pumps agent call `GET /pumps/api/agent/scada` is the renewal list (client, due date, renewal state). It does not include live pressure, flow, amps, alarms, or online/offline. The tool says that, and the assistant is not allowed to invent a number. If a future response adds a `readings` object (or fields such as `pressure_psi` or `alarms`), the same tool returns them.
+**Argos.** With the key set, the assistant can:
 
-`SCADA_PROVIDER=netbiter` selects a stub. It does not log in and does not open a socket. A later version would need:
+- `scada_overview`: list every station with online/offline and alarm status, offline and alarming ones first (`GET /system`, cached 5 minutes).
+- `station_live`: one station's current values with units and times, plus active and recent alarms (`GET /system/{id}/live`, `GET /system/{id}/alarm?limitrows=20`). Picking a property also runs it once.
 
-- An Argos API access key made by an administrator under **Account → External data access → Add**, scoped to the WetTech project or to specific systems, with **Read data** on and **Write data**, **Remote access**, and **Ack alarms** off. The key is about 32 characters. Do not use a person's Argos password, and do not implement the username/password exchange that mints a session key.
-- Each station's Argos system id (**Management → All systems**), mapped to the property name.
-- Base URL `https://api.netbiter.net`, prefix `/operation/v1/rest/json`, HTTPS port 443. Reads only: system info, live values, log history, and alarms.
+The key must be an Argos API access key made by an administrator under **Account → External data access → Add**, scoped to the WetTech project or to specific systems, with **Read data** on and **Write data**, **Remote access**, and **Ack alarms** off. Do not use a person's Argos password. It is sent as `accesskey` to `https://api.netbiter.net/operation/v1/rest/json` and is never logged or returned.
 
-Reserved names, left unset: `NETBITER_ACCESS_KEY`, `NETBITER_SYSTEM_MAP`.
+Stations are matched to properties by name (exact, then contained, then shared distinctive words). When several match, the assistant asks which. `NETBITER_SYSTEM_MAP` pins the ones that do not match by name: `Property Name=systemId;Other Property=systemId` (the id is under **Management → All systems**).
 
-`pump_assistant/scada.py` refuses every non-GET, and every path or query that starts, stops, sets a setpoint, commands, writes, acknowledges, or resets. The only Pumps call `station_live` makes is `GET /pumps/api/agent/scada`. The station name is not put on the URL.
+**Pumps.** `GET /pumps/api/agent/scada` is the renewal list (client, due date, renewal state). It does not include live pressure, flow, amps, alarms, or online/offline. The tool says that, and the assistant is not allowed to invent a number.
+
+`pump_assistant/scada.py` refuses every non-GET, and every path or query that starts, stops, sets a setpoint, commands, writes, acknowledges, or resets. The only Pumps call `station_live` makes is `GET /pumps/api/agent/scada`; the station name is not put on the URL. Argos calls are limited to the station list, live values and alarms, and an Argos system id that would form a command path is refused.
 
 ## Pumps writes
 
@@ -136,7 +137,9 @@ Variables:
 | `VISION_PROVIDER` | `xai` |
 | `VISION_MODEL` | `grok-4.7` |
 | `VISION_REASONING_EFFORT` | `low` |
-| `SCADA_PROVIDER` | `pumps` |
+| `NETBITER_ACCESS_KEY` | read-only Argos API key (optional; turns on Argos) |
+| `NETBITER_SYSTEM_MAP` | optional `Property=systemId;...` for stations whose names do not match |
+| `SCADA_PROVIDER` | optional: `netbiter` or `pumps` (default: Argos when the key is set) |
 | `XAI_REALTIME_MODEL` | `grok-voice-latest` |
 | `XAI_VOICE` | `eve` (optional) |
 | `WATCH_INTERVAL_S` | `3` (optional) |
@@ -180,5 +183,5 @@ The Railway address is HTTPS. Safari on the iPhone needs that for the microphone
 - **Voice reasoning is `none`.** The voice API only offers `high` (the default) or `none`. `high` thinks before the first audio sample, which fights the 1.5 second target. Vision stays at `low`, which `grok-4.7` documents.
 - **Images are not sent on the voice socket.** As of the 2026-12-10 docs, `conversation.item.create` accepts text, a function call, or a function call output. `enable_image_understanding` applies to web search, not the camera. A live probe runs only if `PROBE_REALTIME_IMAGE=1` and `XAI_API_KEY` is set; this environment had no key, so the probe was not run. `/health` shows the finding.
 - **Vision is a `VisionProvider`.** `VISION_PROVIDER` and `VISION_MODEL` choose it. Only `xai` is implemented. Every vision latency row stores the provider and model.
-- **SCADA is a `ScadaProvider`.** The Pumps list is not a live feed today, so the tool says so instead of guessing. The Netbiter class is the seam for later and cannot issue a command.
+- **SCADA is a `ScadaProvider`.** The Pumps list is not a live feed today, so the tool says so instead of guessing. The Argos provider reads only and cannot issue a command.
 - **Uvicorn, one process, not gunicorn.** The Office App's gunicorn command does not serve this WebSocket.

@@ -628,6 +628,11 @@ class VoiceSession:
                 return await self.pumps.scada()
             if name == "station_live":
                 return await self.scada.station_live(str(args.get("station") or self.property_name or ""))
+            if name == "scada_overview":
+                overview = getattr(self.scada, "overview", None)
+                if overview is None:
+                    return {"error": "The station list needs Argos, which is not connected. Do not invent one."}
+                return await overview()
         except UpstreamAuthError:
             return {"error": "Pumps rejected the key. Tell the tech the office list is unavailable."}
         except (PumpsError, DisallowedAction, ValueError) as exc:

@@ -133,3 +133,119 @@ def test_netbiter_stub_does_not_log_in_or_send():
 def test_unknown_provider_is_rejected():
     with pytest.raises(ValueError):
         build_scada("argos-admin", PumpsClient("https://pumps.test", "k"))
+
+
+# ---------- Direct Argos (Netbiter) ----------
+
+ARGOS_KEY = "A" * 32
+SYSTEMS = [
+    {"id": "1001", "name": "Corsa PS1", "status": "ONLINE", "lastContact": 1765400000000, "projectName": "WetTech"},
+    {"id": "1002", "name": "Banyan Bay Pump Station", "status": "OFFLINE", "projectName": "WetTech"},
+    {"id": "1003", "name": "Autumn Woods", "status": "ONLINE", "alarmStatus": "ACTIVE"},
+    {"id": "1004", "name": "Autumn Woods North", "status": "ONLINE"},
+]
+LIVE = [
+    {"id": "p1", "name": "Discharge pressure", "value": 61.5, "unit": "psi", "timestamp": 1765400000000},
+    {"id": "p2", "name": "Flow", "value": 118, "unit": "gpm"},
+    {"id": "p3", "name": "Motor amps", "value": None},
+]
+ALARMS = [
+    {"id": "a1", "parameterName": "Low pressure", "active": True, "acked": False, "severity": "MAJOR",
+     "activeTimestamp": 1765390000000},
+    {"id": "a2", "parameterName": "VFD fault", "active": False, "acked": True,
+     "activeTimestamp": 1765300000000, "inactiveTimestamp": 1765310000000},
+]
+
+
+def argos(seen, *, status=200, systems=SYSTEMS):
+    def handler(request):
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if status != 200:
+            return httpx.Response(status, json={"error": "nope"})
+        path = request.url.path.removeprefix("/operation/v1/rest/json")
+        if path == "/system":
+            return httpx.Response(200, json=systems)
+        if path.endswith("/live"):
+            return httpx.Response(200, json={"data": LIVE})
+        if path.endswith("/alarm"):
+            return httpx.Response(200, json=ALARMS)
+        return httpx.Response(404)
+    return httpx.MockTransport(handler)
+
+
+def provider(seen, system_map="", **kw):
+    return NetbiterArgosProvider(ARGOS_KEY, system_map=system_map, transport=argos(seen, **kw))
+
+
+def test_argos_reads_live_values_and_alarms_for_one_station():
+    seen = []
+    p = provider(seen)
+    report = asyncio.run(p.station_live("Corsa HOA"))
+    assert report["system"]["name"] == "Corsa PS1"
+    assert report["has_live_readings"] is True
+    names = [r["name"] for r in report["readings"]]
+    assert names == ["Discharge pressure", "Flow"]  # a null value is not a reading
+    assert report["readings"][0]["unit"] == "psi" and report["readings"][0]["time"]
+    assert [a["alarm"] for a in report["active_alarms"]] == ["Low pressure"]
+    assert [a["alarm"] for a in report["recent_alarms"]] == ["VFD fault"]
+    assert report["recent_alarms"][0]["cleared"]
+    assert report["read_only"] is True
+    assert all(method == "GET" for method, _path, _q in seen)
+    assert all(q.get("accesskey") == ARGOS_KEY for *_rest, q in seen)
+    assert ARGOS_KEY not in str(report)
+
+
+def test_argos_ambiguous_name_asks_and_map_settles_it():
+    seen = []
+    report = asyncio.run(provider(seen).station_live("autumn"))
+    assert report["has_live_readings"] is False
+    assert sorted(report["candidates"]) == ["Autumn Woods", "Autumn Woods North"]
+    assert not any(path.endswith("/live") for _m, path, _q in seen)
+
+    seen = []
+    report = asyncio.run(provider(seen, system_map="Autumn=1004;Other=9").station_live("Autumn"))
+    assert report["system"]["id"] == "1004"
+
+
+def test_argos_no_match_does_not_invent():
+    report = asyncio.run(provider([]).station_live("Zzyzx Lakes"))
+    assert report["has_live_readings"] is False
+    assert "do not invent" in report["note"].lower()
+
+
+def test_argos_rejected_key_is_reported_without_the_key():
+    report = asyncio.run(provider([], status=401).station_live("Corsa"))
+    assert report["error"] == "Argos rejected the access key"
+    assert ARGOS_KEY not in str(report)
+
+
+def test_argos_overview_puts_offline_and_alarming_first():
+    report = asyncio.run(provider([]).overview())
+    assert [s["name"] for s in report["stations"]][:2] == ["Banyan Bay Pump Station", "Autumn Woods"]
+    assert report["offline"] == ["Banyan Bay Pump Station"]
+    assert report["station_count"] == 4
+
+
+def test_argos_station_names_that_look_like_commands_stay_reads():
+    seen = []
+    p = provider(seen, systems=[{"id": "ack", "name": "Reset Lakes"}, {"id": "7", "name": "Start Point"}])
+
+    async def run():
+        blocked = await p.station_live("Reset Lakes")  # id "ack" would be an acknowledge path
+        assert blocked["has_live_readings"] is False
+        await p.station_live("start point")
+        with pytest.raises(ScadaWriteBlocked):
+            await p.request("GET", "/system/7/alarm/ack")
+        with pytest.raises(ScadaWriteBlocked):
+            await p.request("POST", "/system/7/live")
+
+    asyncio.run(run())
+    assert all(method == "GET" for method, _p, _q in seen)
+    assert not any("ack" in path.split("/") for _m, path, _q in seen)
+
+
+def test_build_scada_picks_argos_when_a_key_is_set():
+    pumps = PumpsClient("https://pumps.test", "k")
+    assert build_scada("", pumps).name == "pumps"
+    assert build_scada("", pumps, netbiter_key=ARGOS_KEY).name == "netbiter"
+    assert build_scada("pumps", pumps, netbiter_key=ARGOS_KEY).name == "pumps"
