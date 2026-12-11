@@ -1003,6 +1003,7 @@ async function sendReview(requestType, question) {
     const fresh = await uploadStill("tap", true).catch(() => null);
     const ids = reviewPhotoIds();
     if (fresh && !ids.includes(fresh)) ids.push(fresh);
+    setPhotoStatus("Asked: " + String(question).slice(0, 80) + " — answering...", "ok");
     let response = null;
     // The office's own model can answer within this request (a few seconds), so show it working now.
     lookingEl.hidden = false;
@@ -1702,8 +1703,9 @@ function listen() {
   let heard = "";
   let refused = false;
   r.onresult = (ev) => {
+    if (document.activeElement === $("caption")) return;  // the tech is typing: never overwrite it
     heard = Array.from(ev.results).map((res) => res[0].transcript).join(" ").trim();
-    $("caption").value = heard;
+    $("caption").value = micText = heard;
   };
   r.onerror = (ev) => {
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed") refused = true;
@@ -1766,6 +1768,19 @@ $("ask").addEventListener("click", () => {
   const kind = (threadEl.querySelector(".msg:not(.pending)")) ? "followup" : "ask";
   sendReview(kind, text);
 });
+
+// Typing takes over from the mic: stop listening, so desk noise isn't sent and the typed words aren't replaced.
+let micText = "";  // what the mic last wrote into the box
+function typingNow() {
+  if (!talking && !recognizer) return;
+  talking = false;
+  stopListening();
+  if (micText && $("caption").value.trim() === micText) $("caption").value = "";  // drop what the mic heard
+  micText = "";
+  setPhotoStatus("Type your question, then tap send.");
+}
+$("caption").addEventListener("focus", typingNow);
+$("caption").addEventListener("input", typingNow);
 
 $("caption").addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
