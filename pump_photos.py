@@ -599,7 +599,9 @@ def thread(conn, case_id):
 REPLY_SOURCES = ('', 'local_ollama')
 
 
-def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None, source=''):
+def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None, source='', interim=False):
+    """interim=True (the fast local model only): a holding reply ("checking with Pump Manager") that leaves the
+    question open, so Pump Manager still answers it and the tech's phone keeps waiting for that answer."""
     case_id = int(case_id)
     case = conn.execute('SELECT id FROM pump_cases WHERE id=?', (case_id,)).fetchone()
     if not case:
@@ -611,6 +613,9 @@ def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None, source=''
     source = (source or '').strip().lower()
     if source not in REPLY_SOURCES:
         raise ValueError('source is local_ollama or empty')
+    interim = interim is True
+    if interim and source != 'local_ollama':
+        raise ValueError('only the fast local model sends a holding reply (interim)')
     parsed = normalize_steps(text, steps)
     review = None
     if request_id not in (None, ''):
@@ -629,9 +634,10 @@ def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None, source=''
     cur = conn.execute(
         '''INSERT INTO pump_tech_messages (case_id, role, text, request_type, steps_json, review_id, pending, source, created_at)
            VALUES (?,?,?,?,?,?,0,?,?)''',
-        (case_id, 'manager', text, 'reply', json.dumps(parsed), review['id'] if review else None, source, created))
+        (case_id, 'manager', text, 'interim' if interim else 'reply', json.dumps(parsed),
+         review['id'] if review else None, source, created))
     message_id = cur.lastrowid
-    if review:
+    if review and not interim:
         conn.execute(
             '''UPDATE pump_photo_reviews SET status='answered', reply_text=?, reply_message_id=?, replied_at=? WHERE id=?''',
             (text, message_id, created, review['id']))

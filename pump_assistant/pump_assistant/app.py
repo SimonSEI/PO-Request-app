@@ -19,7 +19,8 @@ from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
 from pump_assistant.library_index import Library
-from pump_assistant.local_ai import LocalAI, LocalAIError, answer_question, prime_question
+from pump_assistant.local_ai import (HOLDING_LINE, LocalAI, LocalAIError, answer_question, prime_question,
+                                     wants_pump_manager)
 from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
@@ -517,30 +518,42 @@ def create_app(
         # Manager, which files the visit. Any failure falls through to the Pump Manager webhook below.
         if local_ai.configured and request_type in ("ask", "followup") and question.strip() and case_id > 0:
             try:
-                answer, stats = await answer_question(
-                    local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada,
-                    case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos)
+                if wants_pump_manager(question):  # asked for Pump Manager by name: no need to wait for Qwen
+                    answer, stats = HOLDING_LINE, {"elapsed_ms": 0, "photos": 0, "stations": [], "handoff": True}
+                else:
+                    answer, stats = await answer_question(
+                        local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada,
+                        case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos)
             except LocalAIError as exc:
                 log.warning("Local AI failed for job %s (%s); falling back to Pump Manager", case_id, exc)
             except Exception as exc:  # context gathering trouble: still never leave the tech without an answer
                 log.warning("Local AI path failed for job %s (%s); falling back to Pump Manager",
                             case_id, type(exc).__name__)
             else:
-                speech.prepare(answer)  # Michael starts on the answer while it is being saved
+                handoff = bool(stats.get("handoff"))
                 remember_stations(case_id, stats.get("stations") or [])
                 scada_watch.fire("watch", stats.get("stations") or [], ttl_seconds=300)
                 try:
+                    # Easy questions: Qwen's answer closes it and Pump Manager isn't bothered. Harder ones: Pump
+                    # Manager is called as usual, and Qwen's holding line keeps the tech company meanwhile.
                     saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=question,
-                                                       photo_ids=ids, device_name=found["name"], notify=False)
+                                                       photo_ids=ids, device_name=found["name"], notify=handoff)
                     review_id = int(((saved or {}).get("review") or {}).get("id") or 0)
-                    reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer)
+                    if handoff and (saved or {}).get("webhook") != "sent":
+                        answer = ("I couldn't reach Pump Manager just now. Your question is saved on the job and "
+                                  "it will see it there.")
+                    speech.prepare(answer)  # Michael starts on it while it is being saved
+                    reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer,
+                                                          interim=handoff)
                 except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
                     return JSONResponse({"error": "The answer was ready but could not be saved: " + str(exc)[:200]},
                                         status_code=502)
-                log.info("Local AI answered job %s in %d ms with %d photo(s) (model %s)",
-                         case_id, stats["elapsed_ms"], stats["photos"], local_ai.model)
-                return {**saved, "webhook": "skipped", "answered": True, "source": "local_ollama",
-                        "elapsed_ms": stats["elapsed_ms"], "message": (reply or {}).get("message")}
+                log.info("Local AI %s job %s in %d ms with %d photo(s) (model %s)",
+                         "handed to Pump Manager" if handoff else "answered", case_id, stats["elapsed_ms"],
+                         stats["photos"], local_ai.model)
+                return {**saved, "webhook": (saved or {}).get("webhook") if handoff else "skipped", "answered": True,
+                        "handoff": handoff, "source": "local_ollama", "elapsed_ms": stats["elapsed_ms"],
+                        "message": (reply or {}).get("message")}
         try:
             return await pumps.request_review(
                 case_id=case_id,

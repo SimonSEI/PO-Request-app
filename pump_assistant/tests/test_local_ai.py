@@ -64,6 +64,9 @@ def local_mock(calls, mode="ok"):
             raise httpx.ConnectError("down", request=request)
         if mode in ("502", "401"):
             return httpx.Response(int(mode), json={"error": "nope"})
+        if mode == "handoff":
+            return httpx.Response(200, json={"message": {"role": "assistant", "content":
+                                                         "HANDOFF: Let me check the manual with Pump Manager. Meanwhile, check the breaker."}})
         return httpx.Response(200, json={"message": {"role": "assistant", "content":
                                                      "<think>hm</think>The keypad shows F004, low suction. 1. Check the intake screen."}})
     return httpx.MockTransport(handler)
@@ -214,3 +217,36 @@ def test_the_mac_starts_reading_while_the_tech_talks_and_the_question_reuses_it(
     assert "Why did the drive trip?" not in json.dumps(primed) and "Why did the drive trip?" in asked["messages"][2]["content"]
     assert actions == [] or [a["type"] for a in actions] == ["request_review", "reply_to_tech"]  # priming saves nothing
     assert "Local AI primed" in caplog.text and LOCAL_KEY not in caplog.text
+
+
+def test_hard_questions_go_to_pump_manager_with_a_holding_line(settings, caplog):
+    caplog.set_level(logging.INFO)
+    app, auth, actions, calls = make(settings, mode="handoff")
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json={**ASK, "question": "What's the part number for this seal?"},
+                           headers=auth).json()
+    assert body["answered"] is True and body["handoff"] is True and body["webhook"] == "sent"
+    assert body["message"]["text"] == "Let me check the manual with Pump Manager. Meanwhile, check the breaker."
+    review, reply = actions
+    assert review["type"] == "request_review" and review.get("notify", True) is True  # Pump Manager is called
+    assert reply["type"] == "reply_to_tech" and reply["interim"] is True and reply["source"] == "local_ollama"
+    assert "HANDOFF" not in reply["text"]
+    assert "handed to Pump Manager" in caplog.text
+
+
+def test_asking_for_pump_manager_by_name_skips_qwen(settings):
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json={**ASK, "question": "Ask Pump Manager what we did here last time"},
+                           headers=auth).json()
+    assert calls == []  # no wait on the local model
+    assert body["handoff"] is True and "Pump Manager" in body["message"]["text"]
+    assert actions[1]["interim"] is True
+
+
+def test_easy_questions_stay_with_qwen_and_dont_call_pump_manager(settings):
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    assert body["handoff"] is False and body["webhook"] == "skipped"
+    assert actions[0]["notify"] is False and "interim" not in actions[1]

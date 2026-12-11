@@ -155,3 +155,15 @@ def test_reply_to_tech_is_only_ever_the_local_models_answer():
 
     asyncio.run(run())
     assert seen == [{**base, "source": "local_ollama"}]
+
+
+def test_a_holding_reply_is_only_ever_interim_true_and_only_as_the_local_model():
+    import pytest as _pytest
+    from pump_assistant.pumps_api import DisallowedAction, PumpsClient
+    client = PumpsClient("https://pumps.test", "k")
+    ok = {"type": "reply_to_tech", "case_id": 41, "request_id": 7, "text": "Checking with Pump Manager.",
+          "source": "local_ollama", "interim": True}
+    client.check_action(ok) if hasattr(client, "check_action") else client._check_reply_to_tech(ok)
+    for bad in ({**ok, "interim": False}, {**ok, "interim": "yes"}, {**ok, "source": ""}):
+        with _pytest.raises(DisallowedAction):
+            client._check_reply_to_tech(bad)

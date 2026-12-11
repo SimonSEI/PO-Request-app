@@ -879,7 +879,7 @@ let heardThread = false;
 let matchToken = 0;
 let statusTimer = null;
 // Waiting on Pump Manager: when the question went out, and why it won't be answered if the hand-off failed.
-const REVIEW_PATIENCE_MS = 3 * 60 * 1000;
+const REVIEW_PATIENCE_MS = 10 * 60 * 1000;  // Pump Manager may dig through manuals and history
 let reviewSentAt = 0;
 let threadWaiting = false;
 let reviewProblem = "";
@@ -1102,10 +1102,18 @@ async function sendReview(requestType, question) {
         speakManager(msg.text);
       }
       reviewProblem = "";
-      reviewSentAt = 0;
-      threadWaiting = false;
-      lookingEl.hidden = true;
-      setPhotoStatus("");
+      if (data.handoff) {
+        // Qwen handed it to Pump Manager (manuals, client history...). Its answer is read out when it arrives.
+        reviewSentAt = Date.now();
+        threadWaiting = true;
+        lookingEl.hidden = false;
+        setPhotoStatus("Pump Manager is working on it. Keep going; its answer will be read out.", "ok");
+      } else {
+        reviewSentAt = 0;
+        threadWaiting = false;
+        lookingEl.hidden = true;
+        setPhotoStatus("");
+      }
     } else if (data.webhook === "error") {
       // The question is on the job, but Pump Manager was not told. Don't pretend it is looking.
       reviewProblem = "Pump Manager wasn't notified. Your question is saved on the job, but no answer is coming yet.";

@@ -32,6 +32,13 @@ SYSTEM_PROMPT = (
     "likely alternative.\n"
     "If the photo clearly shows a gauge reading, nameplate spec or fault code that matters, say it in a few words. "
     "Never invent a reading, code or spec you can't clearly see; ask for a closer photo instead.\n"
+    "You are the quick first line. Pump Manager, the office's senior AI, has the manuals, Jobber, each client's "
+    "history and notes on past problems, and works in the background. Answer yourself when it is quick: what is in "
+    "the photo, a gauge or display reading, a simple check, a safety reminder, routine steps. Hand it to Pump "
+    "Manager when it needs the manuals, part numbers, specs, this client's history or past visits, pricing, "
+    "parts, warranty, scheduling, or real diagnosis of a fault you can't settle from the photo. To hand off, "
+    "start your reply with HANDOFF: then one short spoken line saying you're checking with Pump Manager, plus one "
+    "quick safe thing to check meanwhile if there is one.\n"
     "SCADA values are cached snapshots; if one matters, say how old it is. "
     "If wiring or a drive is involved, remind them to lock out first. Never suggest starting, stopping, resetting "
     "or changing settings through SCADA; it is read only."
@@ -237,6 +244,28 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     tail.append("Tech's question: " + question.strip())
     user = (steady + "\n\n" + "\n\n".join(tail))[:4000]
     answer = await local.chat(system, user, images)
+    handoff, answer = split_handoff(answer)
+    if wants_pump_manager(question):
+        handoff = True
     from pump_assistant.scada import stations_for
     return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images),
-                    "stations": stations_for(prop.get("scada"))}
+                    "stations": stations_for(prop.get("scada")), "handoff": handoff}
+
+
+_HANDOFF = re.compile(r"^\W*hand\s*-?\s*off\W*", re.I)
+_ASKS_FOR_PM = re.compile(r"\b(pump\s*manager|ask\s+(?:the\s+)?(?:office|grok)|grok\s*bot)\b", re.I)
+HOLDING_LINE = "Let me check that with Pump Manager. It has the manuals and this client's history; I'll read its answer when it's in."
+
+
+def split_handoff(text: str) -> tuple[bool, str]:
+    """(handed off?, the words to say). The model marks a hand-off with a leading HANDOFF:."""
+    text = (text or "").strip()
+    if _HANDOFF.match(text):
+        rest = _HANDOFF.sub("", text, count=1).strip()
+        return True, rest or HOLDING_LINE
+    return False, text
+
+
+def wants_pump_manager(question: str) -> bool:
+    """The tech asked for Pump Manager by name: it always gets the question."""
+    return bool(_ASKS_FOR_PM.search(question or ""))

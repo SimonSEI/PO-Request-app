@@ -9377,6 +9377,31 @@ class PhotoApiTest(unittest.TestCase):
         self.assertEqual(answered['status'], 'answered')
         self.assertTrue(any(e['actor'] == P.LOCAL_AI_AGENT for e in self.case_events(cid)))
 
+    def test_local_ai_holding_reply_leaves_the_question_for_pump_manager(self):
+        """Qwen hands a hard question to Pump Manager: its holding line goes on the thread, the question stays
+        open, and Pump Manager's own answer then closes it (Dec 2026)."""
+        cid = self._case()
+        act = lambda body: self.c.post('/pumps/api/agent/actions', json=body, headers=self.H)
+        ask = act({'type': 'request_review', 'case_id': cid, 'request_type': 'ask', 'question': 'Part number?',
+                   'device_name': 'Tech iPhone'}).get_json()
+        rid = ask['review']['id']
+        # Only the fast local model may send a holding reply.
+        self.assertEqual(act({'type': 'reply_to_tech', 'case_id': cid, 'request_id': rid, 'text': 'Checking.',
+                              'interim': True}).status_code, 400)
+        hold = act({'type': 'reply_to_tech', 'case_id': cid, 'request_id': rid, 'source': 'local_ollama',
+                    'interim': True, 'text': 'Let me check that with Pump Manager.'}).get_json()
+        self.assertEqual(hold['message']['request_type'], 'interim')
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        self.assertTrue(thread['waiting'])
+        self.assertEqual([r['status'] for r in thread['reviews'] if r['id'] == rid], ['pending'])
+        # Pump Manager answers later, without naming the review: it closes the open question.
+        act({'type': 'reply_to_tech', 'case_id': cid, 'text': 'Seal kit 12-345, see manual p. 40.'})
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        self.assertFalse(thread['waiting'])
+        answered = [r for r in thread['reviews'] if r['id'] == rid][0]
+        self.assertEqual((answered['status'], answered['reply_text']), ('answered', 'Seal kit 12-345, see manual p. 40.'))
+        self.assertEqual([m['source'] for m in thread['messages'] if m['role'] == 'manager'], ['local_ollama', ''])
+
     def test_agent_photos_flags_thread_and_location(self):
         import base64
         import pumps_page

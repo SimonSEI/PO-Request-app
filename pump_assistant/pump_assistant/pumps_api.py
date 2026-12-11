@@ -209,9 +209,11 @@ class PumpsClient:
 
     def _check_reply_to_tech(self, body):
         """The local model's answer on the job thread. Always tagged local_ollama; never as Pump Manager."""
-        extra = set(body) - {"type", "case_id", "text", "request_id", "source"}
+        extra = set(body) - {"type", "case_id", "text", "request_id", "source", "interim"}
         if extra:
             raise DisallowedAction("reply_to_tech does not take " + ", ".join(sorted(extra)))
+        if "interim" in body and body["interim"] is not True:
+            raise DisallowedAction("interim is only ever true (a holding reply while Pump Manager works)")
         self._case_id(body, "reply_to_tech")
         if body.get("source") != LOCAL_AI_SOURCE:
             raise DisallowedAction("reply_to_tech is only for the local model's answers")
@@ -336,9 +338,12 @@ class PumpsClient:
             body["notify"] = False  # the local model answers it, so the Pump Manager webhook isn't fired
         return await self._request("POST", "/pumps/api/agent/actions", body=body)
 
-    async def reply_as_local_ai(self, *, case_id: int, review_id: int, text: str) -> Any:
+    async def reply_as_local_ai(self, *, case_id: int, review_id: int, text: str, interim: bool = False) -> Any:
+        """The local model's answer. interim=True: a holding reply that leaves the question open for Pump Manager."""
         body = {"type": "reply_to_tech", "case_id": int(case_id), "request_id": int(review_id),
                 "text": (text or "").strip()[:4000], "source": LOCAL_AI_SOURCE}
+        if interim:
+            body["interim"] = True
         return await self._request("POST", "/pumps/api/agent/actions", body=body)
 
     async def photo_jpeg(self, photo_id: int) -> bytes:

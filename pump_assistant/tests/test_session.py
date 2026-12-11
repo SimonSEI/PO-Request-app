@@ -389,5 +389,5 @@ def test_waiting_on_pump_manager_never_spins_forever():
     assert 'if (data.webhook === "error") {' in js
     assert "Pump Manager wasn't notified." in js
     # Any wait stops spinning after a few minutes with no answer.
-    assert "const REVIEW_PATIENCE_MS = 3 * 60 * 1000;" in js
+    assert "const REVIEW_PATIENCE_MS = 10 * 60 * 1000;" in js  # Pump Manager may dig through manuals
     assert "lookingEl.hidden = !waiting || stalled;" in js

@@ -19603,7 +19603,9 @@ PM_AGENT_ACTIONS = {
     'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job.",
                       {'case_id': 'the job', 'text': 'the reply', 'request_id': 'optional review id',
                        'steps': 'optional list of step strings',
-                       'source': "optional; 'local_ollama' when the office's own fast model wrote it"}),
+                       'source': "optional; 'local_ollama' when the office's own fast model wrote it",
+                       'interim': "optional, local_ollama only; true = a holding reply that leaves the question open "
+                                  "for Pump Manager"}),
     'tick_steps': ('Tick steps on a Pump Manager reply. Does not delete them.',
                    {'case_id': 'the job', 'message_id': 'the reply', 'done': 'step numbers, 1-based'}),
     'confirm_pump_location': ('Save the GPS point the tech confirmed onto that pump. Updates the one pin. Not a location trail.',
@@ -20317,7 +20319,8 @@ def run_photo_action(body):
                 raise ValueError('case_id is required')
             result = pump_photos.reply_to_tech(
                 conn, case_id=int(cid), text=str(body.get('text') or body.get('answer') or ''),
-                request_id=body.get('request_id'), steps=body.get('steps'), source=str(body.get('source') or ''))
+                request_id=body.get('request_id'), steps=body.get('steps'), source=str(body.get('source') or ''),
+                interim=body.get('interim') is True)
             author = LOCAL_AI_AGENT if result['message'].get('source') == 'local_ollama' else PM_AGENT
             _event(conn, author, 'note', result['message']['text'][:2000], case_id=int(cid))
             conn.commit()
