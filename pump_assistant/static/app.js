@@ -230,6 +230,26 @@ function setBusy(button, busy) {
   button.disabled = !!busy;
 }
 
+// ---------- Trace: what the mic and voice did, sent to the server log so a lost question can be found ----------
+const traceStart = Date.now();
+let traceQueue = [];
+let traceTimer = null;
+function trace(event, detail) {
+  traceQueue.push({ t: ((Date.now() - traceStart) / 1000).toFixed(1), e: event, d: detail == null ? "" : String(detail).slice(0, 200) });
+  if (traceQueue.length > 60) traceQueue = traceQueue.slice(-60);
+  if (!traceTimer) traceTimer = setTimeout(flushTrace, 3000);
+}
+function flushTrace(leaving) {
+  clearTimeout(traceTimer);
+  traceTimer = null;
+  if (!traceQueue.length || !token()) return;
+  const body = JSON.stringify({ events: traceQueue.splice(0, 40) });
+  if (leaving && navigator.sendBeacon) { navigator.sendBeacon("/api/client-log", new Blob([body], { type: "application/json" })); return; }
+  fetch("/api/client-log", { method: "POST", headers: authHeaders(true), body: body, keepalive: true }).catch(() => {});
+}
+window.addEventListener("pagehide", () => flushTrace(true));
+document.addEventListener("visibilitychange", () => { trace(document.hidden ? "page-hidden" : "page-visible"); if (document.hidden) flushTrace(true); });
+
 // ---------- Read-aloud voice ----------
 // Every answer is read by one natural voice, Andrew, made on the server (/api/speech). If that fails,
 // the phone's best installed voice reads it instead, so a reply is never silent.
@@ -326,12 +346,15 @@ async function say(text, onDone) {
   if (!natural || !token()) { phoneSay(text, onDone); return; }
   const words = String(text).replace(/\s+/g, " ").trim().slice(0, 1500);
   const url = "/api/speech/stream?voice=" + encodeURIComponent(natural) + "&text=" + encodeURIComponent(words);
+  trace("say", words.slice(0, 60));
   try {
     await playUrl(url);
-  } catch (_err) {
+  } catch (err) {
+    trace("say-failed", (err && err.message) || "play refused");
     if (turn === sayTurn) phoneSay(words, onDone);
     return;
   }
+  trace("said");
   if (turn === sayTurn && onDone) onDone();
 }
 
@@ -991,8 +1014,36 @@ function reviewPhotoIds() {
   return ids;
 }
 
+// The moment the tech starts talking or typing, the Mac starts reading the job and the newest photo, so when the
+// question arrives it only has the question's own words left to read (~5 s sooner). The question then goes with
+// those same photos, or the Mac would have to read a new one from scratch.
+let primed = null;  // { caseId, ids, at }
+let priming = null;  // the head start in flight, so a quick question waits for it (well under a second)
+function primeAnswer() {
+  if (!photoConfirmed || !photoCase || priming || asking) return priming;
+  if (primed && primed.caseId === photoCase.id && Date.now() - primed.at < 40000) return null;
+  priming = primeNow().finally(() => { priming = null; });
+  return priming;
+}
+async function primeNow() {
+  const caseId = photoCase.id;
+  try {
+    const fresh = await uploadStill("tap", true).catch(() => null);
+    if (!photoCase || photoCase.id !== caseId) return;
+    const ids = reviewPhotoIds();
+    if (fresh && !ids.includes(fresh)) ids.push(fresh);
+    const response = await fetch("/api/reviews/prime", {
+      method: "POST", headers: authHeaders(true), body: JSON.stringify({ case_id: caseId, photo_ids: ids }),
+    });
+    if (response.ok && photoCase && photoCase.id === caseId) primed = { caseId: caseId, ids: ids, at: Date.now() };
+    trace("primed", response.status + " photos " + ids.slice(-1));
+  } catch (_err) { /* no head start this time; the question still works */ }
+}
+
 async function sendReview(requestType, question) {
+  trace("send", requestType + ": " + question);
   if (!photoConfirmed || !photoCase) {
+    trace("send-blocked", "no job confirmed");
     setPhotoStatus("Confirm the pump first.", "error");
     openPlaceSheet();
     return;
@@ -1004,9 +1055,16 @@ async function sendReview(requestType, question) {
   if (document.activeElement === $("caption")) $("caption").blur();  // keyboard down; the mic comes back after
   showMic();
   try {
-    const fresh = await uploadStill("tap", true).catch(() => null);
-    const ids = reviewPhotoIds();
-    if (fresh && !ids.includes(fresh)) ids.push(fresh);
+    if (priming) await Promise.race([priming, new Promise((done) => setTimeout(done, 2500))]);
+    let ids;
+    if (primed && primed.caseId === photoCase.id && Date.now() - primed.at < 90000) {
+      ids = primed.ids.slice();  // the photos the Mac already read
+    } else {
+      const fresh = await uploadStill("tap", true).catch(() => null);
+      ids = reviewPhotoIds();
+      if (fresh && !ids.includes(fresh)) ids.push(fresh);
+    }
+    primed = null;
     setPhotoStatus("Asked: " + String(question).slice(0, 80) + " — answering...", "ok");
     let response = null;
     // The office's own model can answer within this request (a few seconds), so show it working now.
@@ -1028,6 +1086,7 @@ async function sendReview(requestType, question) {
       return;
     }
     const data = await response.json().catch(() => ({}));
+    trace("sent", response.status + (data.answered ? " answered" : " " + (data.webhook || data.error || "")));
     if (!response.ok) {
       lookingEl.hidden = !threadWaiting;
       setPhotoStatus(data.error || "Could not reach Pump Manager.", "error");
@@ -1726,7 +1785,9 @@ let talking = false;   // hands-free loop on
 let recognizer = null;
 
 let micWanted = localStorage.getItem("pa_mic") !== "0";  // on unless the tech turned it off
-let asking = false;  // a question is on its way: don't listen (desk noise would become a second question)
+let asking = false;
+let quickEnds = 0;      // listening that ended at once, in a row
+let micStopped = false; // the phone kept refusing to listen: say so plainly  // a question is on its way: don't listen (desk noise would become a second question)
 
 function micOn(on) {
   $("dictate").classList.toggle("is-on", !!on);
@@ -1743,11 +1804,13 @@ function showMic() {
   let text = "Mic off · tap the mic to talk";
   if (recognizer) { state = "on"; text = "Listening · just talk"; }
   else if (!micWanted) { /* off */ }
+  else if (micStopped && !talking) { state = "stopped"; text = "Mic stopped · tap the mic to restart"; }
   else if (!ttsAudio.paused && !ttsAudio.ended && ttsAudio.src !== SILENT_CLIP) { state = "wait"; text = "Answering out loud"; }
   else if (asking) { state = "wait"; text = "Getting the answer..."; }
   else if (document.activeElement === $("caption")) { state = "wait"; text = "Mic paused while you type"; }
   else if (talking) { state = "wait"; text = "Mic on"; }
   else { state = "wait"; text = "Mic on · tap the mic to start"; }
+  if (pill.textContent !== text) trace("mic-pill", text);
   pill.dataset.state = state;
   pill.textContent = text;
 }
@@ -1772,7 +1835,7 @@ function keepTalking() {
 
 function listen() {
   if (!talking || !micWanted || !photoConfirmed || recognizer || asking) return;
-  if (document.activeElement === $("caption")) { showMic(); return; }
+  if (document.activeElement === $("caption")) { trace("mic-skip", "text box focused"); showMic(); return; }
   if (!Recognizer) {
     talking = false;
     setPhotoStatus("Type your question, or tap the mic on the keyboard.");
@@ -1786,13 +1849,16 @@ function listen() {
   let refused = false;
   r.onresult = (ev) => {
     if (document.activeElement === $("caption")) return;  // the tech is typing: never overwrite it
+    if (!heard) { primeAnswer(); trace("mic-hearing"); }  // they started talking: get the Mac reading now
     heard = Array.from(ev.results).map((res) => res[0].transcript).join(" ").trim();
     $("caption").value = micText = heard;
   };
   r.onerror = (ev) => {
+    trace("mic-error", ev.error + (ev.message ? " " + ev.message : ""));
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed") refused = true;
   };
   r.onend = () => {
+    trace("mic-end", heard ? "heard: " + heard : "nothing heard");
     recognizer = null;
     micOn(false);
     setTimeout(reviveCamera, 300);  // listening can pause the camera on iPhone
@@ -1809,21 +1875,31 @@ function listen() {
     }
     // Silence: the phone stops on its own after a few seconds, so start again. The mic stays on until the
     // tech turns it off (unless it keeps failing at once, then wait for a tap).
-    if (talking && micWanted && Date.now() - startedAt > 1500) {
-      setTimeout(() => { if (ttsAudio.paused || ttsAudio.ended) listen(); }, 250);
-      return;
+    if (talking && micWanted) {
+      const quick = Date.now() - startedAt < 1500;
+      quickEnds = quick ? quickEnds + 1 : 0;
+      if (quickEnds <= 3) {  // iPhone sometimes stops at once (e.g. right after audio): try again, a bit later each time
+        setTimeout(() => { if (ttsAudio.paused || ttsAudio.ended) listen(); }, quick ? 700 * quickEnds : 250);
+        return;
+      }
+      trace("mic-gave-up", "stopped at once 4 times");
+      micStopped = true;
     }
     talking = false;
-    setPhotoStatus("Tap the mic to talk.");
+    quickEnds = 0;
+    setPhotoStatus("The mic stopped. Tap the mic to talk.", micStopped ? "error" : undefined, micStopped);
     showMic();
   };
   const startedAt = Date.now();
   try {
     r.start();
+    trace("mic-start");
+    micStopped = false;
     recognizer = r;
     micOn(true);
     setPhotoStatus("Listening...");
-  } catch (_err) {
+  } catch (err) {
+    trace("mic-start-failed", err && err.message);
     talking = false;
     micOn(false);
     setPhotoStatus("Tap the mic to talk.");
@@ -1866,6 +1942,7 @@ $("ask").addEventListener("click", () => {
 // Typing takes over from the mic: stop listening, so desk noise isn't sent and the typed words aren't replaced.
 let micText = "";  // what the mic last wrote into the box
 function typingNow() {
+  primeAnswer();
   if (!recognizer) { showMic(); return; }
   stopListening();  // paused, not off: it listens again once the box is left
   if (micText && $("caption").value.trim() === micText) $("caption").value = "";  // drop what the mic heard

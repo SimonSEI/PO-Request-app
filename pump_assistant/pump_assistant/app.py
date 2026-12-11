@@ -19,7 +19,7 @@ from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
 from pump_assistant.library_index import Library
-from pump_assistant.local_ai import LocalAI, LocalAIError, answer_question
+from pump_assistant.local_ai import LocalAI, LocalAIError, answer_question, prime_question
 from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
@@ -283,6 +283,54 @@ def create_app(
             return json.loads((await request.body()) or b"{}")
         except ValueError:
             return None
+
+    @app.post("/api/client-log")
+    async def client_log(request: Request):
+        """What the phone's mic and voice did (listening, heard, errors, sent), so a question that never
+        arrives can be traced. Short labels only; no secrets are ever sent here."""
+        found = device_from(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = await _json_body(request)
+        events = body.get("events") if isinstance(body, dict) else None
+        for item in (events if isinstance(events, list) else [])[:40]:
+            if isinstance(item, dict):
+                log.info("Phone %s: +%ss %s %s", str(found.get("name") or "")[:40], str(item.get("t") or "")[:8],
+                         " ".join(str(item.get("e") or "").split())[:40], " ".join(str(item.get("d") or "").split())[:200])
+        return {"ok": True}
+
+    primes: dict[tuple[int, int], float] = {}  # (case_id, photo id) -> when the Mac was last asked to read it
+    prime_tasks: set[asyncio.Task] = set()
+
+    @app.post("/api/reviews/prime")
+    async def prime_review(request: Request):
+        """The tech started talking or typing a question: have the Mac read the job and newest photo now, in
+        the background, so the answer only waits for the question's own words. Saves nothing anywhere."""
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        body = await _json_body(request)
+        case_id = _case_from(body)
+        if case_id <= 0:
+            return JSONResponse({"error": "Give case_id"}, status_code=400)
+        try:
+            ids = [int(i) for i in (body.get("photo_ids") or [])][-50:]
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "photo_ids must be numbers"}, status_code=400)
+        if not local_ai.configured or not settings.local_ai_prime:
+            return {"primed": False}
+        key = (case_id, ids[-1] if ids else 0)
+        now = time.monotonic()
+        if now - primes.get(key, -1e9) < 45:  # already read this job + photo
+            return {"primed": "already"}
+        primes[key] = now
+        while len(primes) > 200:
+            primes.pop(next(iter(primes)))
+        task = asyncio.ensure_future(prime_question(
+            local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada, case_id=case_id,
+            photo_ids=ids, max_photos=settings.local_ai_photos))
+        prime_tasks.add(task)
+        task.add_done_callback(prime_tasks.discard)
+        return {"primed": "started"}
 
     @app.post("/api/scada/watch")
     async def scada_watch_route(request: Request):

@@ -88,20 +88,25 @@ class LocalAI:
     def _redact(self, text: str) -> str:
         return text.replace(self._key, "***") if self._key else text
 
-    async def chat(self, system: str, user: str, images_jpeg: list[bytes] | None = None) -> str:
+    async def chat(self, system: str, user: str, images_jpeg: list[bytes] | None = None, *,
+                   prime: bool = False) -> str:
+        """Ask the model. With prime=True it only reads (one token out): Ollama keeps what it read, so the real
+        question moments later, with the same opening, only reads its few new words."""
         if not self.configured:
             raise LocalAIError("Local AI is not configured")
-        message: dict[str, Any] = {"role": "user", "content": user}
         images = [base64.b64encode(shrink_jpeg(img, self.image_edge)).decode("ascii") for img in (images_jpeg or []) if img]
+        # Order matters for that reuse: what stays the same (instructions, job, photo) first, the question last.
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         if images:
-            message["images"] = images
+            messages.append({"role": "user", "content": "Photo from this visit:", "images": images})
+        messages.append({"role": "user", "content": user})
         body = {
             "model": self.model,
             "stream": False,
             "think": False,
             "keep_alive": -1,  # stay loaded for good, matching the Mac's OLLAMA_KEEP_ALIVE=-1 (no ~9 s cold load)
-            "options": {"num_predict": self.max_tokens, "temperature": 0.5},
-            "messages": [{"role": "system", "content": system}, message],
+            "options": {"num_predict": 1 if prime else self.max_tokens, "temperature": 0.5},
+            "messages": messages,
         }
         try:
             response = await self._client.post(
@@ -120,12 +125,16 @@ class LocalAI:
             text = _clean_reply(str(message.get("content") or ""))
         except (ValueError, KeyError, TypeError, AttributeError):
             raise LocalAIError("Local AI sent no answer") from None
+        ms = lambda k: int((data.get(k) or 0) / 1e6)  # noqa: E731  (Ollama reports nanoseconds)
+        if prime:
+            log.info("Local AI primed: %s prompt tokens read in %d ms", data.get("prompt_eval_count"),
+                     ms("prompt_eval_duration"))
+            return ""
         if not text:
             thinking = len(str(message.get("thinking") or ""))
             raise LocalAIError(
                 f"Local AI sent an empty answer (done_reason={data.get('done_reason')}, "
                 f"tokens={data.get('eval_count')}, hidden reasoning {thinking} chars: use an instruct model)")
-        ms = lambda k: int((data.get(k) or 0) / 1e6)  # noqa: E731  (Ollama reports nanoseconds)
         log.info("Local AI: %s tokens out in %d ms, %s prompt tokens read in %d ms, model load %d ms, "
                  "total on the Mac %d ms", data.get("eval_count"), ms("eval_duration"), data.get("prompt_eval_count"),
                  ms("prompt_eval_duration"), ms("load_duration"), ms("total_duration"))
@@ -153,12 +162,18 @@ def _thread_lines(thread: Any, limit: int = 4) -> str:
     return "\n".join(lines)
 
 
-async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int, question: str,
-                          photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
-    """Gather the job's context and photos, ask the local model, and return (answer, stats)."""
-    from pump_assistant.property import load_property  # here, to keep imports one-way
+def _job_notes(context: str) -> str:
+    """The job's notes without the SCADA part: that carries an age that changes every minute, and it is given
+    separately, after the photo, so the steady part of the prompt stays word-for-word the same."""
+    text = str(context or "")
+    for marker in ("SCADA at the start of this call", "SCADA: unavailable"):
+        if marker in text:
+            text = text[:text.index(marker)]
+    return " ".join(text.split())[:1200]
 
-    started = time.monotonic()
+
+async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_ids: list[int], max_photos: int):
+    from pump_assistant.property import load_property  # here, to keep imports one-way
 
     async def photos() -> list[bytes]:
         if max_photos <= 0:
@@ -175,28 +190,53 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
 
     prop, history, images = await asyncio.gather(
         load_property(pumps, library, scada, case_id=case_id), thread(), photos())
-    # Keep the prompt lean: every extra line is time the Mac spends before it can answer.
-    hits = (library.search(question, limit=2) or {}).get("results") or []
     job = prop.get("job") or {}
-    # The job's facts go with the instructions, which stay the same from one question to the next on a job, so
-    # the Mac can reuse what it already read. Only the question, recent chat and photo are new each time.
-    job_facts = "\n\n".join([
+    # Steady from one question to the next on a job (so the Mac can reuse what it read): instructions + job.
+    system = SYSTEM_PROMPT + "\n\n" + "\n\n".join([
         f"Job #{case_id}: {job.get('client_name') or prop.get('title') or ''}, {job.get('pump_name') or ''}, "
         f"{job.get('address') or ''}, status {job.get('status') or 'unknown'}.",
-        "Job notes: " + " ".join(str(prop.get("context") or "").split())[:1500],
-        _scada_note(prop.get("scada")),
+        "Job notes: " + _job_notes(prop.get("context")),
     ])
     parts: list[str] = []
-    if hits:
-        parts.append("Pump library: " + " | ".join(
-            f"{h.get('title') or ''}: {str(h.get('excerpt') or h.get('body') or '')[:200]}" for h in hits))
     earlier = _thread_lines(history)
     if earlier:
         parts.append("Earlier on this job:\n" + earlier)
     parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
-    parts.append("Tech's question: " + question.strip())
-    user = "\n\n".join(p for p in parts if p)[:4000]
-    answer = await local.chat(SYSTEM_PROMPT + "\n\n" + job_facts, user, images)
+    parts.append(_scada_note(prop.get("scada")))
+    steady = "\n\n".join(p for p in parts if p)[:3000]
+    return prop, system, steady, images
+
+
+async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int, photo_ids: list[int],
+                         max_photos: int = MAX_PHOTOS) -> dict:
+    """While the tech is still talking or typing: have the Mac read the job and photo now, so the question
+    itself only costs its own words. Returns stats; never raises."""
+    started = time.monotonic()
+    try:
+        prop, system, steady, images = await _gather(local, pumps=pumps, library=library, scada=scada,
+                                                     case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
+        await local.chat(system, steady, images, prime=True)
+    except Exception as exc:
+        log.warning("Local AI prime for job %s failed (%s)", case_id, type(exc).__name__)
+        return {"primed": False}
+    return {"primed": True, "elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images)}
+
+
+async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int, question: str,
+                          photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
+    """Gather the job's context and photos, ask the local model, and return (answer, stats)."""
+    started = time.monotonic()
+    prop, system, steady, images = await _gather(local, pumps=pumps, library=library, scada=scada,
+                                                 case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
+    # What changes with each question comes last: the library hits for it, then the question.
+    tail: list[str] = []
+    hits = (library.search(question, limit=2) or {}).get("results") or []
+    if hits:
+        tail.append("Pump library: " + " | ".join(
+            f"{h.get('title') or ''}: {str(h.get('excerpt') or h.get('body') or '')[:200]}" for h in hits))
+    tail.append("Tech's question: " + question.strip())
+    user = (steady + "\n\n" + "\n\n".join(tail))[:4000]
+    answer = await local.chat(system, user, images)
     from pump_assistant.scada import stations_for
     return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images),
                     "stations": stations_for(prop.get("scada"))}

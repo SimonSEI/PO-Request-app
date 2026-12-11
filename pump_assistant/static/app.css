@@ -628,6 +628,8 @@ body.voice-off .tabbar, body.voice-off #photo-close { display: none !important; 
 .mic-state[data-state="on"] { background: #FF3B30; }
 .mic-state[data-state="on"]::before { background: #fff; animation: mic-pulse 1.2s ease-in-out infinite; }
 .mic-state[data-state="wait"]::before { background: #34C759; }
+.mic-state[data-state="stopped"] { background: #FF9500; color: #000; }
+.mic-state[data-state="stopped"]::before { background: #000; }
 body:not(.voice-off) .mic-state { display: none; }
 @keyframes mic-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
 .composer #dictate.is-off { opacity: .75; }

@@ -100,14 +100,15 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     assert sent.headers["authorization"] == "Bearer " + LOCAL_KEY
     payload = json.loads(sent.content)
     assert payload["think"] is False and payload["stream"] is False and payload["model"] == "qwen3-vl:30b-a3b-instruct"
-    system, user = payload["messages"]
+    system, photo, user = payload["messages"]
     assert system["role"] == "system" and "never invent" in system["content"].lower()
-    # The job's facts sit with the instructions (the same every question, so the Mac reuses them);
-    # the question, recent chat and photo are the new part.
-    assert "Hodges Funeral Home" in system["content"] and "SCADA snapshot" in system["content"]
-    assert "Why did the drive trip?" in user["content"] and "Photograph the keypad" in user["content"]
-    assert "Hodges Funeral Home" not in user["content"]
-    (image,) = user["images"]
+    # Steady first (instructions + job, then the photo), so the Mac can reuse what it read; the SCADA
+    # snapshot (its age changes every minute), the chat and the question come after.
+    assert "Hodges Funeral Home" in system["content"] and "SCADA snapshot" not in system["content"]
+    assert photo["role"] == "user" and "images" in photo
+    assert "SCADA snapshot" in user["content"] and user["content"].rstrip().endswith("Tech's question: Why did the drive trip?")
+    assert "Photograph the keypad" in user["content"] and "Hodges Funeral Home" not in user["content"]
+    (image,) = photo["images"]
     shrunk = Image.open(io.BytesIO(base64.b64decode(image)))
     assert shrunk.format == "JPEG" and max(shrunk.size) <= 1024
     # Spoken like a person, quickly: short replies, the model kept loaded, a lean prompt.
@@ -168,7 +169,8 @@ def test_vision_provider_ollama_uses_api_chat_without_thinking(settings):
     assert result.say.startswith("The keypad shows F004")
     payload = json.loads(calls[0].content)
     assert str(calls[0].url) == "https://mac-mini.test/api/chat" and payload["think"] is False
-    assert "What does the gauge read?" in payload["messages"][1]["content"] and len(payload["messages"][1]["images"]) == 1
+    assert "What does the gauge read?" in payload["messages"][-1]["content"]
+    assert sum(len(m.get("images") or []) for m in payload["messages"]) == 1
 
 
 def test_asking_on_a_scada_job_keeps_its_station_fresh(settings):
@@ -187,3 +189,28 @@ def test_asking_on_a_scada_job_keeps_its_station_fresh(settings):
     (sent,) = watched
     assert str(sent.url) == "https://mac-mini.test/scada/watch"
     assert json.loads(sent.content) == {"station": "Hodges Funeral Home", "ttl_seconds": 300}
+
+
+def test_the_mac_starts_reading_while_the_tech_talks_and_the_question_reuses_it(settings, caplog):
+    import time
+    caplog.set_level(logging.INFO)
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        assert client.post("/api/reviews/prime", json={"case_id": 41}).status_code == 401
+        r = client.post("/api/reviews/prime", json={"case_id": 41, "photo_ids": [5, 6, 7]}, headers=auth)
+        assert r.json() == {"primed": "started"}
+        end = time.monotonic() + 2
+        while not calls and time.monotonic() < end:
+            time.sleep(0.02)
+        # Same job and photo again soon after: the Mac isn't asked to read it twice.
+        assert client.post("/api/reviews/prime", json={"case_id": 41, "photo_ids": [5, 6, 7]}, headers=auth).json() == {"primed": "already"}
+        assert client.post("/api/reviews", json=ASK, headers=auth).json()["answered"] is True
+    primed, asked = [json.loads(c.content) for c in calls]
+    assert primed["options"]["num_predict"] == 1 and asked["options"]["num_predict"] > 1
+    # Word for word the same opening (instructions, job, photo, chat), so Ollama reuses what it read...
+    assert primed["messages"][:2] == asked["messages"][:2]
+    assert asked["messages"][2]["content"].startswith(primed["messages"][2]["content"])
+    # ...and only the question is new.
+    assert "Why did the drive trip?" not in json.dumps(primed) and "Why did the drive trip?" in asked["messages"][2]["content"]
+    assert actions == [] or [a["type"] for a in actions] == ["request_review", "reply_to_tech"]  # priming saves nothing
+    assert "Local AI primed" in caplog.text and LOCAL_KEY not in caplog.text
