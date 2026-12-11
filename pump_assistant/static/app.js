@@ -166,7 +166,6 @@ const confirmBox = $("confirm");
 const confirmText = $("confirm-text");
 const confirmTitle = $("confirm-title");
 const confirmYes = $("confirm-yes");
-const resultsEl = $("results");
 const loadedEl = $("loaded");
 const preview = $("preview");
 const connEl = $("conn");
@@ -232,18 +231,16 @@ function setBusy(button, busy) {
 }
 
 // ---------- Read-aloud voice ----------
-// Pump Manager's answers are read by a natural neural voice made on the server (/api/speech), which
-// sounds like a professional person. If that fails, the phone's own voice reads it, so a reply is never
-// silent. The phone's voices are still offered; on those, the robotic novelty voices are hidden.
-const VOICE_KEY = "pa_voice";
+// Every answer is read by one natural voice, Andrew, made on the server (/api/speech). If that fails,
+// the phone's best installed voice reads it instead, so a reply is never silent.
 const ROBOTIC = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Ralph|Kathy|Grandma|Grandpa|Eddy|Flo|Reed|Rocko|Sandy|Shelley)\b/i;
-const HUMAN_NAMES = /\b(Ava|Zoe|Evan|Nathan|Allison|Susan|Samantha|Tom|Joelle|Noelle|Nicky|Aaron|Serena|Daniel|Karen|Moira|Tessa|Aria|Jenny|Guy|Davis|Jane|Jason|Nancy|Sara|Tony|Michelle|Christopher|Eric|Roger|Steffan)\b/i;
 const SILENT_CLIP = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 let voices = [];
-let tts = { enabled: false, default: "", voices: [] };
+let tts = { enabled: false, default: "" };
 const ttsAudio = new Audio();
 ttsAudio.setAttribute("playsinline", "");
 let sayTurn = 0;
+localStorage.removeItem("pa_voice");  // the old voice picker's choice
 
 function voiceScore(v) {
   if (!/^en/i.test(v.lang) || ROBOTIC.test(v.name)) return -1;
@@ -251,59 +248,23 @@ function voiceScore(v) {
   if (/premium/i.test(v.name)) score += 6;
   if (/enhanced|neural|natural/i.test(v.name)) score += 4;
   if (/^Google US English/i.test(v.name)) score += 3;
-  if (HUMAN_NAMES.test(v.name)) score += 1;
   if (/^en[-_]US/i.test(v.lang)) score += 0.5;
   if (v.localService) score += 0.25;  // works without signal
   return score;
 }
 
-/** The natural (server) voice to use, or null when the tech picked one of the phone's voices. */
+/** Andrew, when the server voice is on. */
 function naturalChoice() {
-  if (!tts.enabled || !tts.voices.length) return null;
-  const saved = localStorage.getItem(VOICE_KEY) || "";
-  if (saved && !saved.startsWith("tts:")) return null;
-  const id = saved.slice(4);
-  return tts.voices.some((v) => v.id === id) ? id : tts.default;
+  return tts.enabled && tts.default ? tts.default : null;
 }
 
+/** The fallback: the phone's best installed voice. */
 function chosenVoice() {
-  if (!voices.length) return null;
-  const saved = localStorage.getItem(VOICE_KEY);
-  const picked = saved && voices.find((v) => v.voiceURI === saved);
-  if (picked) return picked;
   return voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
 }
 
 function loadVoices() {
   voices = window.speechSynthesis ? window.speechSynthesis.getVoices().filter((v) => voiceScore(v) >= 0) : [];
-  const select = document.getElementById("voice-pick");
-  if (!select) return;
-  const natural = naturalChoice();
-  const best = chosenVoice();
-  select.replaceChildren();
-  if (tts.enabled && tts.voices.length) {
-    const group = document.createElement("optgroup");
-    group.label = "Natural voices";
-    tts.voices.forEach((v) => {
-      const opt = new Option(v.name, "tts:" + v.id);
-      if (natural === v.id) opt.selected = true;
-      group.append(opt);
-    });
-    select.append(group);
-  }
-  if (voices.length) {
-    const group = document.createElement("optgroup");
-    group.label = "This phone's voices";
-    voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name)).forEach((v) => {
-      const opt = new Option(v.name.replace(/\s*\(.*?English.*?\)/i, "") + (voiceScore(v) >= 4 ? " ★" : ""), v.voiceURI);
-      if (!natural && best && v.voiceURI === best.voiceURI) opt.selected = true;
-      group.append(opt);
-    });
-    select.append(group);
-  }
-  if (!select.options.length) select.append(new Option("Phone default", ""));
-  // Only when a phone voice is in use and it isn't a natural one: say how to get a better one.
-  document.getElementById("voice-hint").hidden = !!natural || (!!best && voiceScore(best) >= 4);
 }
 
 function stopSpeech() {
@@ -312,11 +273,13 @@ function stopSpeech() {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
 }
 
-/** The phone's own voice, in sentence-sized pieces so it pauses like a person. */
-function phoneSay(text) {
-  if (!window.speechSynthesis) return;
+/** The phone's own voice, in sentence-sized pieces so it pauses like a person. onDone runs when it ends. */
+function phoneSay(text, onDone) {
+  if (!window.speechSynthesis) { if (onDone) onDone(); return; }
+  const turn = sayTurn;
   const voice = chosenVoice();
   const parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];
+  let last = null;
   parts.forEach((part) => {
     const piece = part.trim();
     if (!piece) return;
@@ -325,13 +288,21 @@ function phoneSay(text) {
     utter.lang = voice ? voice.lang : "en-US";
     utter.rate = 1;
     utter.pitch = 1;
+    last = utter;
     window.speechSynthesis.speak(utter);
   });
+  if (!last) { if (onDone) onDone(); return; }
+  if (onDone) {
+    last.onend = () => { if (turn === sayTurn) onDone(); };
+    last.onerror = last.onend;
+  }
 }
 
-/** Read text aloud: the natural voice if it's on and answers, otherwise the phone's voice. */
-async function say(text) {
+/** Read text aloud: the natural voice if it's on and answers, otherwise the phone's voice.
+ *  onDone runs once it has finished (not if something newer interrupts it). */
+async function say(text, onDone) {
   if (!text) return;
+  stopListening();
   stopSpeech();
   const turn = sayTurn;
   const natural = naturalChoice();
@@ -345,30 +316,23 @@ async function say(text) {
       if (turn !== sayTurn) return;  // something newer is being read
       if (ttsAudio.src.startsWith("blob:")) URL.revokeObjectURL(ttsAudio.src);
       ttsAudio.src = URL.createObjectURL(blob);
+      ttsAudio.onended = () => { if (turn === sayTurn && onDone) onDone(); };
       await ttsAudio.play();
       return;
     } catch (_err) {
       if (turn !== sayTurn) return;
     }
   }
-  phoneSay(text);
+  phoneSay(text, onDone);
 }
 
 configReady.then((cfg) => {
   if (cfg && cfg.tts && cfg.tts.enabled) tts = cfg.tts;
-  loadVoices();
 });
 if (window.speechSynthesis) {
   loadVoices();
   window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
 }
-document.getElementById("voice-pick").addEventListener("change", (event) => {
-  if (event.target.value) localStorage.setItem(VOICE_KEY, event.target.value);
-  else localStorage.removeItem(VOICE_KEY);
-  loadVoices();
-  primeSpeech();
-  say("This is how Pump Manager will sound.");
-});
 document.getElementById("voice-test").addEventListener("click", () => {
   primeSpeech();
   say("Pump Manager here. Check the intake screen for debris, then reset the drive once and watch the amps.");
@@ -816,72 +780,10 @@ function stateRow(text, kind) {
   return row;
 }
 
-$("property-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const q = $("property").value.trim();
-  const searchBtn = $("search");
-  setBusy(searchBtn, true);
-  resultsEl.replaceChildren(stateRow("Searching", "loading"));
-  let data = {};
-  try {
-    const response = await fetch("/api/properties?q=" + encodeURIComponent(q), {
-      headers: { Authorization: "Bearer " + token() },
-    });
-    data = await response.json();
-  } catch (_err) {
-    data = { error: "No connection. Try again." };
-  }
-  setBusy(searchBtn, false);
-  resultsEl.replaceChildren();
-  (data.jobs || []).forEach((job) => {
-    const li = el("li");
-    li.append(pickButton(job.client_name || job.title || "Job", job.site || "", "#" + job.id,
-      () => loadProperty({ case_id: job.id, client_name: job.client_name, pump_name: job.title, address: job.site }, { pin: false })));
-    resultsEl.append(li);
-  });
-  (data.sites || []).forEach((site) => {
-    const li = el("li");
-    li.append(pickButton(site.title || site.path, "From the library", "",
-      () => loadProperty({ q: site.title || q }, { pin: false })));
-    resultsEl.append(li);
-  });
-  if (data.error) resultsEl.append(stateRow(data.error, "error"));
-  else if (!resultsEl.children.length) resultsEl.append(stateRow("Nothing found. Try part of the name."));
-});
-
-$("locate").addEventListener("click", () => {
-  if (!navigator.geolocation) {
-    loadedEl.textContent = "This browser has no location.";
-    return;
-  }
-  const locateBtn = $("locate");
-  setBusy(locateBtn, true);
-  navigator.geolocation.getCurrentPosition(async (pos) => {
-    lastFix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    try {
-      const response = await fetch("/api/locate", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
-        body: JSON.stringify({ lat: lastFix.lat, lng: lastFix.lng }),
-      });
-      const data = await response.json();
-      loadedEl.textContent = data.message || "Pick the property.";
-      resultsEl.replaceChildren();
-      [data.job].concat(data.alternatives || []).filter(Boolean).forEach((job) => {
-        const li = el("li");
-        li.append(pickButton(jobTitle(job), jobSub(job) || (job.case_id ? "" : "No open job"),
-          job.distance_m != null ? formatDistance(job.distance_m) : "",
-          job.case_id ? () => loadProperty(job, { pin: true }) : null));
-        resultsEl.append(li);
-      });
-    } catch (_err) {
-      loadedEl.textContent = "No connection. Search for the property.";
-    }
-    setBusy(locateBtn, false);
-  }, () => {
-    setBusy(locateBtn, false);
-    loadedEl.textContent = "Location permission was blocked. Search for the property.";
-  });
+// One search for the whole app: the Find the job sheet (type-ahead, never pins).
+$("find-job").addEventListener("click", () => {
+  if (photoPane.hidden) openPhotos().catch(() => {});
+  openPlaceSheet();
 });
 
 confirmYes.addEventListener("click", () => {
@@ -1138,6 +1040,7 @@ function primeSpeech() {
   if (speechPrimed) return;
   speechPrimed = true;
   try {
+    ttsAudio.onended = null;
     ttsAudio.src = SILENT_CLIP;
     const played = ttsAudio.play();
     if (played && played.catch) played.catch(() => { speechPrimed = false; });
@@ -1155,8 +1058,9 @@ function primeSpeech() {
 
 function speakManager(text) {
   const mute = $("speech-mute");
-  if (!text || (mute && mute.checked)) return;
-  say(text);
+  if (!text) return;
+  if (mute && mute.checked) { keepTalking(); return; }
+  say(text, keepTalking);
 }
 
 function threadOpen() { return !threadSheet.hidden; }
@@ -1338,6 +1242,7 @@ async function confirmJob(job, options) {
   placeSheet.hidden = true;
   setPhotoStatus("Photos go on " + jobLabel(photoCase), "ok");
   if (!(options && options.quiet)) showLoaded(jobTitle(photoCase), jobSub(photoCase));
+  if (!voiceEnabled && !(options && options.quiet)) startConversation();
   // Voice, when it is on and connected, gets the same property. Nothing waits on it.
   send({ type: "select_property", case_id: photoCase.id, q: photoCase.client_name || "", site: photoCase.address || "" });
   if (pin && lastFix) {
@@ -1364,49 +1269,6 @@ function showLoaded(title, sub, extra) {
   const detail = [sub, extra].filter(Boolean).join(" · ");
   if (detail) parts.push(el("span", "loaded-sub", detail));
   loadedEl.replaceChildren(...parts);
-}
-
-function scadaLine(report) {
-  if (!report || !report.has_live_readings) return "";
-  if (report.age_minutes == null) return "SCADA snapshot, time unknown";
-  return "SCADA snapshot " + report.age_minutes + " min old" + (report.stale ? " (stale)" : "");
-}
-
-/**
- * Load a property over HTTPS (GET /api/property) and make its job the one photos go on.
- * Works with voice off or down. `pin` is true only for a pick from this phone's own GPS fix.
- */
-async function loadProperty(pickInfo, options) {
-  const pin = !!(options && options.pin);
-  const label = pickInfo.client_name || pickInfo.pump_name || pickInfo.q || "property";
-  resultsEl.querySelectorAll(".pick").forEach((b) => b.classList.remove("on"));
-  loadedEl.replaceChildren(el("span", "spinner"), document.createTextNode("Loading " + label));
-  const caseId = pickInfo.case_id || pickInfo.id || "";
-  const url = "/api/property?" + (caseId ? "case_id=" + encodeURIComponent(caseId) : "q=" + encodeURIComponent(pickInfo.q || label));
-  let data = null;
-  try {
-    const response = await fetch(url, { headers: authHeaders(false) });
-    data = await response.json().catch(() => null);
-    if (!response.ok) throw new Error((data && data.error) || "Could not load");
-  } catch (err) {
-    if (caseId) {
-      // Offline or Pumps is slow: the job is still known, so photos can go on it.
-      await confirmJob(pickInfo, { pin: pin });
-      loadedEl.append(el("span", "loaded-sub", "Details did not load: " + (err && err.message ? err.message : "no connection")));
-    } else {
-      loadedEl.replaceChildren(icon("alert"), document.createTextNode("Could not load " + label + ". " + (navigator.onLine === false ? "No signal." : "Try again.")));
-    }
-    return;
-  }
-  const job = data.job || (caseId ? pickInfo : null);
-  if (job) {
-    await confirmJob({ ...pickInfo, ...job, case_id: job.case_id || caseId }, { pin: pin, quiet: true });
-    showLoaded(data.title || jobTitle(job), jobSub({ ...pickInfo, ...job }), scadaLine(data.scada));
-  } else {
-    showLoaded(data.title || label, "No open job here, so photos can't be filed yet", scadaLine(data.scada));
-    send({ type: "select_property", q: pickInfo.q || label, site: pickInfo.q || label });
-  }
-  if (data.error) loadedEl.append(el("span", "loaded-sub", data.error));
 }
 
 function clearJob(message) {
@@ -1544,6 +1406,10 @@ function setTab(name) {
 
 function openPlaceSheet() {
   closeThread();
+  talking = false;
+  stopListening();
+  // Voice off is one page: the sheet only closes back to the camera once a job is picked.
+  $("place-close").hidden = !voiceEnabled && !photoConfirmed;
   placeSheet.hidden = false;
   if (!photoConfirmed) refreshMatch();
   loadDirectory();
@@ -1685,36 +1551,103 @@ $("roll").addEventListener("change", async (event) => {
   }
 });
 
-$("dictate").addEventListener("click", () => {
-  const input = $("caption");
-  const button = $("dictate");
-  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Rec) {
-    input.focus();
-    setPhotoStatus("Tap the microphone on the keyboard to dictate.");
+// ---------- Hands-free talk (voice off) ----------
+// Pick the client and Andrew says "Hi, how can I help?", then the phone listens. What the tech says goes to
+// Pump Manager as a question with this visit's photos; the answer is read aloud, then it listens again.
+// Silence ends the loop; the mic button starts it again. Uses the phone's own speech recognition.
+const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition;
+let talking = false;   // hands-free loop on
+let recognizer = null;
+
+function micOn(on) {
+  $("dictate").classList.toggle("is-on", !!on);
+  $("dictate").setAttribute("aria-label", on ? "Stop listening" : "Talk");
+}
+
+function stopListening() {
+  const r = recognizer;
+  recognizer = null;
+  micOn(false);
+  if (r) { r.onend = null; try { r.abort(); } catch (_err) { /* already stopped */ } }
+}
+
+function startConversation() {
+  talking = true;
+  setPhotoStatus("Hi, how can I help?", "ok");
+  say("Hi, how can I help?", listen);
+}
+
+/** After Pump Manager's answer is read: listen again if the tech is talking hands-free. */
+function keepTalking() {
+  if (talking && !voiceEnabled) listen();
+}
+
+function listen() {
+  if (!talking || !photoConfirmed || recognizer) return;
+  if (!threadSheet.hidden && document.activeElement === $("caption")) return;
+  if (!Recognizer) {
+    talking = false;
+    setPhotoStatus("Type your question, or tap the mic on the keyboard.");
     return;
   }
-  const rec = new Rec();
-  rec.lang = "en-US";
-  rec.interimResults = false;
-  rec.onresult = (ev) => {
-    const said = ev.results[0][0].transcript;
-    input.value = (input.value ? input.value + " " : "") + said;
+  const r = new Recognizer();
+  r.lang = "en-US";
+  r.interimResults = true;
+  r.continuous = false;
+  let heard = "";
+  let refused = false;
+  r.onresult = (ev) => {
+    heard = Array.from(ev.results).map((res) => res[0].transcript).join(" ").trim();
+    $("caption").value = heard;
   };
-  rec.onerror = () => {
-    input.focus();
-    setPhotoStatus("Tap the microphone on the keyboard to dictate.");
+  r.onerror = (ev) => {
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") refused = true;
   };
-  rec.onend = () => button.classList.remove("is-on");
+  r.onend = () => {
+    recognizer = null;
+    micOn(false);
+    if (refused) {
+      talking = false;
+      setPhotoStatus("Allow the microphone, then tap the mic to talk.", "error", true);
+      return;
+    }
+    if (heard && talking) {
+      setPhotoStatus("You: " + heard);
+      const kind = threadEl.querySelector(".msg:not(.pending)") ? "followup" : "ask";
+      sendReview(kind, heard);
+      return;
+    }
+    talking = false;  // silence: wait for a tap on the mic
+    setPhotoStatus("Tap the mic to talk.");
+  };
   try {
-    rec.start();
-    button.classList.add("is-on");
+    r.start();
+    recognizer = r;
+    micOn(true);
     setPhotoStatus("Listening...");
   } catch (_err) {
-    button.classList.remove("is-on");
-    input.focus();
-    setPhotoStatus("Tap the microphone on the keyboard to dictate.");
+    talking = false;
+    micOn(false);
+    setPhotoStatus("Tap the mic to talk.");
   }
+}
+
+$("dictate").addEventListener("click", () => {
+  primeSpeech();
+  if (recognizer) {  // tap while listening: stop
+    talking = false;
+    stopListening();
+    setPhotoStatus("");
+    return;
+  }
+  if (!photoConfirmed) {
+    setPhotoStatus("Pick the client first.", "error");
+    openPlaceSheet();
+    return;
+  }
+  stopSpeech();
+  talking = true;
+  listen();
 });
 
 $("ask").addEventListener("click", () => {

@@ -370,12 +370,13 @@ def test_phone_loads_properties_over_https_and_voice_off_means_no_socket():
     assert 'msg.code === "voice_off"' in js
     # Voice off opens Photos.
     assert "if (voiceEnabled) connect();\n  else if (photoPane.hidden) openPhotos();" in js
-    # Talk-pane picks load over HTTPS, not the socket; typed picks never pin, GPS picks may.
-    talk = js[js.index('$("property-form")'):js.index('confirmYes.addEventListener')]
-    assert "loadProperty(" in talk and "/api/property" not in talk
-    assert "{ pin: false }" in talk and "loadProperty(job, { pin: true })" in talk
-    assert 'send({ type: "select_property"' not in talk
-    assert "/api/property?" in js
+    # One search for the whole app: the talk pane only opens the Find the job sheet; search picks never pin.
+    assert 'id="property-form"' not in (root / "index.html").read_text()
+    assert '$("find-job").addEventListener' in js
+    assert "confirmJob({\n        case_id: entry.case_id" in js and "}, { pin: false });" in js
+    # Voice off: picking the client greets and listens (the phone's speech recognition, no xAI).
+    assert 'if (!voiceEnabled && !(options && options.quiet)) startConversation();' in js
+    assert 'say("Hi, how can I help?", listen);' in js and "sendReview(kind, heard);" in js
     # Pump Manager replies are still read aloud with the phone's own speech.
     assert "window.speechSynthesis.speak(utter)" in js and "say(text);" in js
     html = (root / "index.html").read_text()

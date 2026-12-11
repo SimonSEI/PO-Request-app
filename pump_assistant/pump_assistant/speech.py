@@ -16,12 +16,9 @@ from typing import Awaitable, Callable
 
 log = logging.getLogger(__name__)
 
-# id -> (neural voice, label shown on the phone). Calm, clear, professional readers.
+# id -> (neural voice, label shown on the phone). One voice for every answer (the office, Dec 2026).
 VOICES: dict[str, tuple[str, str]] = {
-    "andrew": ("en-US-AndrewMultilingualNeural", "Andrew (man, warm)"),
-    "brian": ("en-US-BrianMultilingualNeural", "Brian (man, relaxed)"),
-    "ava": ("en-US-AvaMultilingualNeural", "Ava (woman, warm)"),
-    "emma": ("en-US-EmmaMultilingualNeural", "Emma (woman, bright)"),
+    "andrew": ("en-US-AndrewMultilingualNeural", "Andrew"),
 }
 DEFAULT_VOICE = "andrew"
 MAX_CHARS = 2500

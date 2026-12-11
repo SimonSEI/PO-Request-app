@@ -603,6 +603,8 @@ body > main:not(.login) th { font-size: 13px; color: var(--text-3); text-transfo
 .voice-off-only { display: none; }
 body.voice-off .voice-only { display: none !important; }
 body.voice-off .voice-off-only { display: block; }
+/* Voice off is one page: the camera with the job search on top. No tabs, nothing to close back to. */
+body.voice-off .tabbar, body.voice-off #photo-close { display: none !important; }
 .notice { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s4); }
 .loaded-line { display: flex; align-items: center; gap: var(--s2); }
 .loaded-sub { display: block; margin-top: var(--s1); }
@@ -611,6 +613,5 @@ body.voice-off .voice-off-only { display: block; }
 
 .voice-card { padding: var(--s4); }
 .voice-row { display: flex; gap: var(--s2); align-items: center; }
-.voice-select { flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--s3); border-radius: var(--r-sm);
-  border: 1px solid var(--line-strong); background: var(--fill); color: inherit; font: inherit; }
+.voice-name { flex: 1; font-weight: 600; }
 .voice-card .hint { margin: var(--s3) 0 0; }

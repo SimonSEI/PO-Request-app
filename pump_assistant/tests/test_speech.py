@@ -13,7 +13,7 @@ def _app(settings, synth):
     return application, {"Authorization": "Bearer " + token}
 
 
-def test_pump_managers_answer_is_read_by_a_natural_voice(settings):
+def test_pump_managers_answer_is_read_by_andrew(settings):
     calls = []
 
     async def synth(text, neural):
@@ -24,16 +24,18 @@ def test_pump_managers_answer_is_read_by_a_natural_voice(settings):
     with TestClient(application) as client:
         cfg = client.get("/api/config").json()["tts"]
         assert cfg["enabled"] is True and cfg["default"] == "andrew"
-        assert {v["id"] for v in cfg["voices"]} == set(VOICES)
+        assert [v["id"] for v in cfg["voices"]] == ["andrew"]  # one voice for every answer
         assert client.post("/api/speech", json={"text": "Hi"}).status_code == 401
         assert client.post("/api/speech", json={"text": "  "}, headers=auth).status_code == 400
-        r = client.post("/api/speech", json={"text": "Check the **intake** screen.", "voice": "ava"}, headers=auth)
+        r = client.post("/api/speech", json={"text": "Check the **intake** screen."}, headers=auth)
         assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and r.content == b"ID3-fake-mp3"
-        # An unknown voice name can't reach the service: it falls back to the default.
-        client.post("/api/speech", json={"text": "Second", "voice": "en-US-Robot; rm"}, headers=auth)
+        # Any other voice name, old or made up, is still read by Andrew.
+        client.post("/api/speech", json={"text": "Second", "voice": "ava"}, headers=auth)
+        client.post("/api/speech", json={"text": "Third", "voice": "en-US-Robot; rm"}, headers=auth)
         # The same words again come from the cache.
-        client.post("/api/speech", json={"text": "Check the **intake** screen.", "voice": "ava"}, headers=auth)
-    assert calls == [("Check the intake screen.", VOICES["ava"][0]), ("Second", VOICES["andrew"][0])]
+        client.post("/api/speech", json={"text": "Check the **intake** screen."}, headers=auth)
+    andrew = VOICES["andrew"][0]
+    assert calls == [("Check the intake screen.", andrew), ("Second", andrew), ("Third", andrew)]
 
 
 def test_the_phone_falls_back_to_its_own_voice_when_the_natural_one_fails(settings):
@@ -70,4 +72,4 @@ def test_clean_reads_words_not_markup():
 
 def test_phone_plays_the_natural_voice_and_falls_back():
     js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
-    assert 'fetch("/api/speech"' in js and "phoneSay(text);" in js and "SILENT_CLIP" in js
+    assert 'fetch("/api/speech"' in js and "phoneSay(text, onDone);" in js and "SILENT_CLIP" in js

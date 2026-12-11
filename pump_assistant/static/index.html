@@ -89,18 +89,10 @@
       <section class="group">
         <h2 class="group-title">Property</h2>
         <div class="card">
-          <form id="property-form" class="search-row" role="search">
-            <div class="field">
-              <svg class="ic field-ic"><use href="#i-search"/></svg>
-              <input id="property" type="search" placeholder="Search a site or client" enterkeyhint="search" autocomplete="off">
-            </div>
-            <button type="submit" id="search" class="btn btn-tinted">Search</button>
-          </form>
-          <ul id="results" class="list"></ul>
-          <p id="loaded" class="muted small"></p>
-          <button type="button" id="locate" class="btn btn-plain btn-block">
-            <svg class="ic"><use href="#i-location"/></svg>Find by location
+          <button type="button" id="find-job" class="btn btn-tinted btn-block">
+            <svg class="ic"><use href="#i-search"/></svg>Find client or property
           </button>
+          <p id="loaded" class="muted small"></p>
         </div>
       </section>
 
@@ -154,12 +146,10 @@
         <h2 class="group-title">Read-aloud voice</h2>
         <div class="card voice-card">
           <div class="voice-row">
-            <label for="voice-pick" class="sr-only">Voice</label>
-            <select id="voice-pick" class="voice-select"></select>
+            <span class="voice-name">Andrew</span>
             <button type="button" id="voice-test" class="btn btn-tinted">Test</button>
           </div>
-          <p id="voice-hint" class="hint" hidden>The <b>Natural voices</b> at the top of this list sound like a person. To use a phone voice instead, open iPhone Settings › Accessibility › Read &amp; Speak (Spoken Content) › Voices › English, download an <b>Enhanced</b> or <b>Premium</b> voice such as Ava, Zoe or Evan, then reopen this app and pick it here.</p>
-          <p class="hint">Natural voices need signal. Without it, the phone reads in its own voice.</p>
+          <p class="hint">Needs signal. Without it, the phone reads in its own voice.</p>
         </div>
       </section>
 
@@ -252,17 +242,10 @@
       <section id="place-sheet" class="sheet sheet-full" aria-labelledby="place-title" hidden>
         <div class="sheet-head">
           <button type="button" id="place-close" class="btn-text">Close</button>
-          <h2 id="place-title">Which pump?</h2>
+          <h2 id="place-title">Find the job</h2>
           <span class="sheet-head-spacer"></span>
         </div>
         <div class="sheet-body">
-          <div class="card where-card">
-            <span class="row-ic tint-blue"><svg class="ic"><use href="#i-location"/></svg></span>
-            <p id="where">Turn on location, or search for the job.</p>
-          </div>
-          <div id="place-alts" class="list"></div>
-
-          <h3 class="group-title">Search clients and properties</h3>
           <form id="photo-search-form" class="search-row" role="search">
             <div class="field">
               <svg class="ic field-ic"><use href="#i-search"/></svg>
@@ -271,8 +254,14 @@
             </div>
             <button type="submit" id="photo-search" class="btn btn-tinted">Search</button>
           </form>
-          <p id="search-note" class="hint">Picking from search sets the job. It does not save a GPS pin.</p>
+          <p id="search-note" class="hint">Pick the client and start talking. Searching never saves a GPS pin.</p>
           <ul id="photo-results" class="list"></ul>
+          <div class="card where-card">
+            <span class="row-ic tint-blue"><svg class="ic"><use href="#i-location"/></svg></span>
+            <p id="where">Turn on location, or search for the job.</p>
+          </div>
+          <div id="place-alts" class="list"></div>
+
         </div>
       </section>
 
