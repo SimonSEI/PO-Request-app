@@ -149,7 +149,7 @@ Variables:
 | `XAI_VOICE` | `eve` (optional) |
 | `WATCH_INTERVAL_S` | `3` (optional) |
 | `PHOTO_INTERVAL_S` | `5` (optional). How often photo mode grabs a still while the page is on screen |
-| `PHOTO_REVIEW_RECENT` | `8` (optional). Distinct interval stills sent with Ask / Visit done, plus every tapped photo |
+| `PHOTO_REVIEW_RECENT` | `3` (optional). Distinct interval stills sent with Ask / Visit done, plus every tapped photo. Fewer means a faster answer |
 | `PHOTO_DUP_THRESHOLD` | `18` (optional). On-phone difference below this skips an automatic still. A tap always uploads |
 | `SESSION_SECRET` | optional long random string for the login cookie |
 

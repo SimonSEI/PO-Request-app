@@ -608,3 +608,9 @@ body.voice-off .voice-off-only { display: block; }
 .loaded-sub { display: block; margin-top: var(--s1); }
 #loaded:has(.loaded-line) { flex-direction: column; align-items: flex-start; gap: var(--s1); }
 #loaded .loaded-sub { margin-top: 0; color: var(--text-2); font-weight: 400; }
+
+.voice-card { padding: var(--s4); }
+.voice-row { display: flex; gap: var(--s2); align-items: center; }
+.voice-select { flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--s3); border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong); background: var(--fill); color: inherit; font: inherit; }
+.voice-card .hint { margin: var(--s3) 0 0; }

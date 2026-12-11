@@ -231,10 +231,87 @@ function setBusy(button, busy) {
   button.disabled = !!busy;
 }
 
-function speak(text) {
+// ---------- Read-aloud voice ----------
+// The phone's own speech. Novelty and old formant voices sound robotic; the Enhanced and Premium
+// voices (free downloads on iPhone) and "Natural" desktop voices sound like a person. Use the best
+// one installed unless the tech picked one.
+const VOICE_KEY = "pa_voice";
+const ROBOTIC = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Ralph|Kathy|Grandma|Grandpa|Eddy|Flo|Reed|Rocko|Sandy|Shelley)\b/i;
+const HUMAN_NAMES = /\b(Ava|Zoe|Evan|Nathan|Allison|Susan|Samantha|Tom|Joelle|Noelle|Nicky|Aaron|Serena|Daniel|Karen|Moira|Tessa|Aria|Jenny|Guy|Davis|Jane|Jason|Nancy|Sara|Tony|Michelle|Christopher|Eric|Roger|Steffan)\b/i;
+let voices = [];
+
+function voiceScore(v) {
+  if (!/^en/i.test(v.lang) || ROBOTIC.test(v.name)) return -1;
+  let score = 0;
+  if (/premium/i.test(v.name)) score += 6;
+  if (/enhanced|neural|natural/i.test(v.name)) score += 4;
+  if (/^Google US English/i.test(v.name)) score += 3;
+  if (HUMAN_NAMES.test(v.name)) score += 1;
+  if (/^en[-_]US/i.test(v.lang)) score += 0.5;
+  if (v.localService) score += 0.25;  // works without signal
+  return score;
+}
+
+function chosenVoice() {
+  if (!voices.length) return null;
+  const saved = localStorage.getItem(VOICE_KEY);
+  const picked = saved && voices.find((v) => v.voiceURI === saved);
+  if (picked) return picked;
+  return voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+}
+
+function loadVoices() {
   if (!window.speechSynthesis) return;
+  voices = window.speechSynthesis.getVoices().filter((v) => voiceScore(v) >= 0);
+  const select = document.getElementById("voice-pick");
+  if (!select) return;
+  const best = chosenVoice();
+  select.replaceChildren();
+  voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name)).forEach((v) => {
+    const opt = document.createElement("option");
+    opt.value = v.voiceURI;
+    opt.textContent = v.name.replace(/\s*\(.*?English.*?\)/i, "") + (voiceScore(v) >= 4 ? " ★" : "");
+    if (best && v.voiceURI === best.voiceURI) opt.selected = true;
+    select.append(opt);
+  });
+  if (!voices.length) select.append(new Option("Phone default", ""));
+  // No natural voice on this phone yet: say how to get one.
+  document.getElementById("voice-hint").hidden = !!best && voiceScore(best) >= 4;
+}
+
+/** Speak in sentence-sized pieces with the chosen voice, so it pauses like a person. */
+function say(text) {
+  if (!text || !window.speechSynthesis) return;
   window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  const voice = chosenVoice();
+  const parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];
+  parts.forEach((part) => {
+    const piece = part.trim();
+    if (!piece) return;
+    const utter = new SpeechSynthesisUtterance(piece);
+    if (voice) utter.voice = voice;
+    utter.lang = voice ? voice.lang : "en-US";
+    utter.rate = 1;
+    utter.pitch = 1;
+    window.speechSynthesis.speak(utter);
+  });
+}
+
+if (window.speechSynthesis) {
+  loadVoices();
+  window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+}
+document.getElementById("voice-pick").addEventListener("change", (event) => {
+  if (event.target.value) localStorage.setItem(VOICE_KEY, event.target.value);
+  else localStorage.removeItem(VOICE_KEY);
+  say("This is how Pump Manager will sound.");
+});
+document.getElementById("voice-test").addEventListener("click", () => {
+  say("Pump Manager here. Check the intake screen for debris, then reset the drive once and watch the amps.");
+});
+
+function speak(text) {
+  say(text);
 }
 
 // ---------- Connection and status ----------
@@ -784,7 +861,7 @@ const composer = $("composer");
 const lookingEl = $("looking");
 const camBlocked = $("cam-blocked");
 const photoResults = $("photo-results");
-let photoCfg = { photo_interval_s: 5, photo_review_recent: 8, photo_dup_threshold: 18 };
+let photoCfg = { photo_interval_s: 5, photo_review_recent: 3, photo_dup_threshold: 18 };
 let photoStream = null;
 let photoTimer = null;
 let photoPoll = null;
@@ -804,6 +881,7 @@ let statusTimer = null;
 // Waiting on Pump Manager: when the question went out, and why it won't be answered if the hand-off failed.
 const REVIEW_PATIENCE_MS = 3 * 60 * 1000;
 let reviewSentAt = 0;
+let threadWaiting = false;
 let reviewProblem = "";
 
 function authHeaders(json) {
@@ -979,6 +1057,7 @@ async function sendReview(requestType, question) {
     } else {
       reviewProblem = "";
       reviewSentAt = Date.now();
+      threadWaiting = true;
       lookingEl.hidden = false;
       setPhotoStatus("Sent to Pump Manager.", "ok");
     }
@@ -1002,10 +1081,7 @@ function primeSpeech() {
 function speakManager(text) {
   const mute = $("speech-mute");
   if (!text || (mute && mute.checked) || !window.speechSynthesis) return;
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = "en-US";
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(utter);
+  say(text);
 }
 
 function threadOpen() { return !threadSheet.hidden; }
@@ -1043,6 +1119,7 @@ function stepRow(msg, step) {
 function renderThread(thread) {
   const messages = (thread && thread.messages) || [];
   const waiting = !!(thread && thread.waiting);
+  threadWaiting = waiting;
   if (!waiting) {
     reviewProblem = "";
     reviewSentAt = 0;
@@ -1121,17 +1198,21 @@ async function tickStep(messageId, n) {
   pollThread();
 }
 
+let pollBusy = false;
 async function pollThread() {
-  if (!photoCase || !photoConfirmed) return;
-  let response = null;
+  if (!photoCase || !photoConfirmed || pollBusy) return;
+  pollBusy = true;
+  const caseId = photoCase.id;
   try {
-    response = await fetch("/api/thread?case_id=" + photoCase.id, { headers: authHeaders(false) });
+    const response = await fetch("/api/thread?case_id=" + caseId, { headers: authHeaders(false) });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (photoCase && photoCase.id === caseId) renderThread(data.thread || data);
   } catch (_err) {
-    return;
+    /* no signal: the next tick tries again */
+  } finally {
+    pollBusy = false;
   }
-  if (!response.ok) return;
-  const data = await response.json();
-  renderThread(data.thread || data);
 }
 
 function jobTitle(job) {
@@ -1414,7 +1495,7 @@ async function openPhotos() {
     const cfg = await fetch("/api/config").then((r) => r.json());
     photoCfg = {
       photo_interval_s: cfg.photo_interval_s || 5,
-      photo_review_recent: cfg.photo_review_recent || 8,
+      photo_review_recent: cfg.photo_review_recent || 3,
       photo_dup_threshold: cfg.photo_dup_threshold || 18,
     };
   } catch (_err) { /* defaults stand */ }
@@ -1422,7 +1503,13 @@ async function openPhotos() {
   startPhotoTimer();
   startFix();
   if (photoPoll) clearInterval(photoPoll);
-  photoPoll = setInterval(() => { if (document.visibilityState === "visible") pollThread(); }, 4000);
+  // Every second while Pump Manager is working on an answer, so it shows the moment it lands; every 4 s otherwise.
+  let pollTick = 0;
+  photoPoll = setInterval(() => {
+    pollTick += 1;
+    if (document.visibilityState !== "visible") return;
+    if (threadWaiting || pollTick % 4 === 0) pollThread();
+  }, 1000);
   pollThread();
 }
 

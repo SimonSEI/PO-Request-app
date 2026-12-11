@@ -377,7 +377,7 @@ def test_phone_loads_properties_over_https_and_voice_off_means_no_socket():
     assert 'send({ type: "select_property"' not in talk
     assert "/api/property?" in js
     # Pump Manager replies are still read aloud with the phone's own speech.
-    assert "window.speechSynthesis.speak(utter)" in js
+    assert "window.speechSynthesis.speak(utter)" in js and "say(text);" in js
     html = (root / "index.html").read_text()
     assert 'id="voice-off-note"' in html and 'class="talk-hero voice-only"' in html
 

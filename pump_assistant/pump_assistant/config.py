@@ -46,7 +46,8 @@ class Settings:
     note_confirm_timeout_s: float = 45.0
     probe_realtime_image: bool = False
     photo_interval_s: float = 5.0
-    photo_review_recent: int = 8
+    # Automatic stills sent with each question. Fewer means Pump Manager answers sooner; tapped photos always go.
+    photo_review_recent: int = 3
     photo_dup_threshold: float = 18.0
 
     @classmethod
@@ -77,7 +78,7 @@ class Settings:
             note_confirm_timeout_s=_float("NOTE_CONFIRM_TIMEOUT_S", 45.0),
             probe_realtime_image=os.environ.get("PROBE_REALTIME_IMAGE", "").strip() in ("1", "true", "yes"),
             photo_interval_s=max(2.0, _float("PHOTO_INTERVAL_S", 5.0)),
-            photo_review_recent=max(1, min(_int("PHOTO_REVIEW_RECENT", 8), 24)),
+            photo_review_recent=max(1, min(_int("PHOTO_REVIEW_RECENT", 3), 24)),
             photo_dup_threshold=max(0.0, min(_float("PHOTO_DUP_THRESHOLD", 18.0), 80.0)),
         )
 
