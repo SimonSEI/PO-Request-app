@@ -19832,19 +19832,32 @@ def run_agent_action(a):
             **{k: v for k, v in body.items() if k not in ('success', 'error')}}, (code if not ok else 200)
 
 
+# Grok Bot's VM reads Argos (read only) and posts station snapshots with this key. It opens POST
+# /pumps/api/agent/scada/snapshots and nothing else: no jobs, photos, threads or other agent routes (Dec 2026).
+SCADA_SNAPSHOT_KEY = os.environ.get('SCADA_SNAPSHOT_KEY', '')
+
+
+def _bearer_given():
+    auth = (request.headers.get('Authorization') or '').strip()
+    return [auth[7:].strip() if auth.lower().startswith('bearer ') else auth,
+            (request.headers.get('X-Api-Key') or '').strip()]
+
+
+def _snapshot_key_ok():
+    key = (SCADA_SNAPSHOT_KEY or '').strip()
+    return bool(key) and any(g and hmac.compare_digest(g, key) for g in _bearer_given())
+
+
 def _agent_ok():
     """Pump Manager's key: PUMP_MANAGER_WEBHOOK_KEY (or the PUMP_APP_REPLY_TOKEN it already answers with), as
     "Authorization: Bearer <key>", the bare key, or X-Api-Key - spaces around it ignored (Nov 2026: 401s)."""
     keys = [k.strip() for k in (PUMP_MANAGER_WEBHOOK_KEY, PUMP_APP_REPLY_TOKEN) if (k or '').strip()]
-    auth = (request.headers.get('Authorization') or '').strip()
-    given = [auth[7:].strip() if auth.lower().startswith('bearer ') else auth,
-             (request.headers.get('X-Api-Key') or '').strip()]
-    return any(g and hmac.compare_digest(g, k) for g in given for k in keys)
+    return any(g and hmac.compare_digest(g, k) for g in _bearer_given() for k in keys)
 
 
 def _agent_view(fn):
     def view(**kw):
-        if not _agent_ok():
+        if not (_agent_ok() or (getattr(fn, '_snapshot_key', False) and _snapshot_key_ok())):
             return jsonify({'success': False, 'error': 'Unauthorized'}), 401
         try:
             out = fn(**kw)
@@ -20173,6 +20186,9 @@ def agent_scada_snapshots():
         return {'saved': saved, 'skipped_older': skipped, 'ignored_fields': ignored, 'read_only': True}
     finally:
         conn.close()
+
+
+agent_scada_snapshots._snapshot_key = True  # SCADA_SNAPSHOT_KEY (Grok Bot's VM) may post here, only here
 
 
 def jobber_property_coordinates(property_id):

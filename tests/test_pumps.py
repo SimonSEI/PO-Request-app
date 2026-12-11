@@ -9461,6 +9461,52 @@ if __name__ == '__main__':
     unittest.main(verbosity=2)
 
 
+class ArgosVmScriptTest(unittest.TestCase):
+    """argos_vm/argos_snapshots.py: Grok Bot's VM reads Argos (GET only) and posts snapshots (Dec 2026)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('argos_snapshots', os.path.join(ROOT, 'argos_vm', 'argos_snapshots.py'))
+        cls.S = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.S)
+
+    def test_argos_is_only_ever_read(self):
+        argos = self.S.Argos('k')
+        for method, path in (('POST', '/system'), ('PUT', '/system/1/live'), ('GET', '/system/1/write'),
+                             ('GET', '/system/1/alarm/ack'), ('GET', '/system/1/../user'), ('DELETE', '/system/1/alarm')):
+            with self.assertRaises(self.S.Refused, msg=f'{method} {path}'):
+                argos.get(path, method=method)
+        with self.assertRaises(self.S.Refused):
+            self.S.Argos('').get('/system')
+
+    def test_readings_become_a_snapshot_the_office_app_accepts(self):
+        system = {'id': 7, 'name': 'Snapshot Ridge PS', 'status': 'Online'}
+        live = {'items': [
+            {'name': 'Discharge Pressure', 'value': '62.4', 'unit': 'psi', 'timestamp': 1796126400000},
+            {'name': 'Pressure Setpoint', 'value': 65},
+            {'name': 'Flow', 'value': 118.2, 'unit': 'gpm'},
+            {'name': 'Motor Amps', 'value': 31},
+            {'name': 'VFD Frequency', 'value': 54.5, 'unit': 'Hz'},
+            {'name': 'Pump 1 Running', 'value': '1'},
+            {'name': 'Wet well level', 'value': 4.2, 'unit': 'ft'}]}
+        alarms = [{'name': 'Low suction', 'active': True}, {'name': 'VFD fault', 'state': 'Active'},
+                  {'name': 'High pressure', 'state': 'Cleared'}]
+        snap = self.S.to_snapshot(system, live, alarms, {'snapshot ridge ps': 'Snapshot Ridge'})
+        self.assertEqual(snap['station'], 'Snapshot Ridge')
+        self.assertEqual(snap['source'], 'argos-vm')
+        self.assertEqual(snap['captured_at'], '2026-12-01T12:00:00Z')
+        lv = snap['live']
+        self.assertEqual((lv['online'], lv['running'], lv['pressure_psi'], lv['setpoint_psi'], lv['flow_gpm'],
+                          lv['amps'], lv['hz']), (True, True, 62.4, 65, 118.2, 31, 54.5))
+        self.assertEqual((lv['alarms'], lv['faults']), (['Low suction'], ['VFD fault']))
+        self.assertIn('Wet well level: 4.2 ft', lv['notes'])
+        row, ignored = P.scada_snapshot_clean(snap)
+        self.assertEqual(ignored, [])
+        offline = self.S.to_snapshot({'id': 8, 'name': 'X', 'status': 'Offline'}, None, None, {})
+        self.assertIs(offline['live']['online'], False)
+
+
 class ScadaSnapshotTest(unittest.TestCase):
     """Read-only Argos snapshots that Pump Manager posts until there is a direct Argos key (Dec 2026)."""
 
@@ -9495,6 +9541,25 @@ class ScadaSnapshotTest(unittest.TestCase):
         self.assertEqual(self.post(snap, headers={'Authorization': 'Bearer nope'}).status_code, 401)
         self.assertEqual(self.c.get('/pumps/api/agent/scada').status_code, 401)
         self.assertEqual(self.post(snap).status_code, 200)
+
+    def test_grok_bots_snapshot_key_posts_snapshots_and_opens_nothing_else(self):
+        old = P.SCADA_SNAPSHOT_KEY
+        P.SCADA_SNAPSHOT_KEY = 'vm-snap-key'
+        try:
+            for h in ({'Authorization': 'Bearer vm-snap-key'}, {'X-Api-Key': 'vm-snap-key'}):
+                r = self.post({'station': 'Snapshot Ridge', 'source': 'argos-vm', 'live': {'online': True}}, headers=h)
+                self.assertEqual(r.status_code, 200, r.get_json())
+            bot = {'Authorization': 'Bearer vm-snap-key'}
+            for path in ('/pumps/api/agent/scada', '/pumps/api/agent/jobs', '/pumps/api/agent/todos'):
+                self.assertEqual(self.c.get(path, headers=bot).status_code, 401, path)
+            # Still read only: the key can't smuggle a command in.
+            r = self.post({'station': 'Snapshot Ridge', 'live': {'online': True, 'stop': True}}, headers=bot)
+            self.assertEqual(r.status_code, 400)
+            self.assertIn('Read-only', r.get_json()['error'])
+            P.SCADA_SNAPSHOT_KEY = ''
+            self.assertEqual(self.post({'station': 'Snapshot Ridge', 'live': {}}, headers={'Authorization': 'Bearer '}).status_code, 401)
+        finally:
+            P.SCADA_SNAPSHOT_KEY = old
 
     def test_upsert_single_and_batch_and_merge_into_the_renewal_list(self):
         r = self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T13:00:00-05:00',
