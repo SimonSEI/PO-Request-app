@@ -18,6 +18,7 @@ from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
 from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
+from pump_assistant import learning
 from pump_assistant.library_index import Library
 from pump_assistant.local_ai import (HOLDING_LINE, LocalAI, LocalAIError, answer_question, prime_question,
                                      wants_pump_manager)
@@ -285,6 +286,34 @@ def create_app(
         except ValueError:
             return None
 
+    flag_tasks: set[asyncio.Task] = set()
+    flag_throttle = learning.Throttle(600)
+
+    async def _send_flag(kind: str, case_id: int, question: str, answer: str, detail: str, device_name: str,
+                         heard: bool) -> None:
+        try:
+            if heard and case_id > 0 and not answer:  # what the tech was reacting to: the last answer they heard
+                thread = await pumps.job_thread(case_id)
+                messages = ((thread or {}).get("thread") or thread or {}).get("messages") or []
+                said = [m for m in messages if isinstance(m, dict) and m.get("role") == "manager"]
+                answer = str(said[-1].get("text") or "") if said else ""
+            await pumps.flag(kind=kind, case_id=case_id, question=question, answer=answer, detail=detail,
+                             device_name=device_name)
+        except Exception as exc:  # the report is a nice-to-have: never more than a log line
+            log.info("Weak spot %s not reported (%s)", kind, type(exc).__name__)
+
+    def flag_later(kind: str | None, *, case_id: int = 0, question: str = "", answer: str = "", detail: str = "",
+                   device_name: str = "", heard: bool = False) -> None:
+        """Report a moment that went badly, in the background (the tech never waits on it)."""
+        if not kind:
+            return
+        task = asyncio.ensure_future(_send_flag(kind, int(case_id or 0), question or "", answer or "", detail or "",
+                                                str(device_name or "")[:80], heard))
+        flag_tasks.add(task)
+        task.add_done_callback(flag_tasks.discard)
+
+    app.state.flag_later = flag_later
+
     @app.post("/api/client-log")
     async def client_log(request: Request):
         """What the phone's mic and voice did (listening, heard, errors, sent), so a question that never
@@ -294,10 +323,17 @@ def create_app(
             return JSONResponse({"error": "Unknown device"}, status_code=401)
         body = await _json_body(request)
         events = body.get("events") if isinstance(body, dict) else None
+        case_id = _case_from(body)
         for item in (events if isinstance(events, list) else [])[:40]:
             if isinstance(item, dict):
+                event = " ".join(str(item.get("e") or "").split())[:40]
+                detail = " ".join(str(item.get("d") or "").split())[:200]
                 log.info("Phone %s: +%ss %s %s", str(found.get("name") or "")[:40], str(item.get("t") or "")[:8],
-                         " ".join(str(item.get("e") or "").split())[:40], " ".join(str(item.get("d") or "").split())[:200])
+                         event, detail)
+                kind = learning.CLIENT_EVENTS.get(event)
+                if kind and flag_throttle.ok((found.get("name"), kind)):
+                    flag_later(kind, case_id=case_id, detail=(event + " " + detail).strip(),
+                               device_name=found.get("name") or "")
         return {"ok": True}
 
     primes: dict[tuple[int, int], float] = {}  # (case_id, photo id) -> when the Mac was last asked to read it
@@ -550,6 +586,10 @@ def create_app(
             question = str(body.get("question") or "")
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+        if request_type in ("ask", "followup") and case_id > 0:
+            # The tech had to say it again, or corrected the answer: worth a look in the weekly report.
+            flag_later(learning.kind_of(question), case_id=case_id, question=question, device_name=found["name"],
+                       heard=True)
         # Fast path: the office's own model answers a question in seconds. Visit done still goes to Pump
         # Manager, which files the visit. Any failure falls through to the Pump Manager webhook below.
         if local_ai.configured and request_type in ("ask", "followup") and question.strip() and case_id > 0:
@@ -562,9 +602,13 @@ def create_app(
                         case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos)
             except LocalAIError as exc:
                 log.warning("Local AI failed for job %s (%s); falling back to Pump Manager", case_id, exc)
+                flag_later("local_ai_failed", case_id=case_id, question=question, detail=str(exc)[:200],
+                           device_name=found["name"])
             except Exception as exc:  # context gathering trouble: still never leave the tech without an answer
                 log.warning("Local AI path failed for job %s (%s); falling back to Pump Manager",
                             case_id, type(exc).__name__)
+                flag_later("local_ai_failed", case_id=case_id, question=question, detail=type(exc).__name__,
+                           device_name=found["name"])
             else:
                 handoff = bool(stats.get("handoff"))
                 remember_stations(case_id, stats.get("stations") or [])
@@ -582,8 +626,15 @@ def create_app(
                     reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer,
                                                           interim=handoff)
                 except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+                    flag_later("error", case_id=case_id, question=question, answer=answer,
+                               detail="answer not saved: " + type(exc).__name__, device_name=found["name"])
                     return JSONResponse({"error": "The answer was ready but could not be saved: " + str(exc)[:200]},
                                         status_code=502)
+                if handoff:
+                    flag_later("handoff", case_id=case_id, question=question, answer=answer, device_name=found["name"])
+                if stats["elapsed_ms"] > learning.SLOW_MS:
+                    flag_later("slow", case_id=case_id, question=question, answer=answer,
+                               detail=f"{stats['elapsed_ms']} ms", device_name=found["name"])
                 log.info("Local AI %s job %s in %d ms with %d photo(s) (model %s)",
                          "handed to Pump Manager" if handoff else "answered", case_id, stats["elapsed_ms"],
                          stats["photos"], local_ai.model)

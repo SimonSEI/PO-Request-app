@@ -43,7 +43,9 @@ BRIEF_FRESH_HOURS = 12
 BRIEF_RESEND_MINUTES = 20
 BRIEF_LABEL = 'Asked Pump Manager for a pre-arrival briefing'
 BRIEF_QUESTION = (
-    'Pre-arrival briefing: a tech has picked this job and is on the way. Before they get there, look over the job: '
+    'Pre-arrival briefing: a tech has picked this job and is on the way. First read the lessons from past visits '
+    'that match this job (GET /pumps/api/agent/lessons?case_id=<job_id>): when one fits, lead with what it says to '
+    'check first. Then, before they get there, look over the job: '
     "the pumps and controls on site, their manuals, the client's Jobber history and how we handle this client, notes "
     'from past visits and past problems, and the latest SCADA readings if this site has a station. Reply with '
     'reply_to_tech using this request_id, in under 150 words, read aloud to the tech: what equipment is there, what '

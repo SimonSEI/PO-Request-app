@@ -200,6 +200,28 @@ def open_handoff(thread: Any) -> str:
     return ""
 
 
+def lesson_line(lesson: dict) -> str:
+    """One past-visit lesson as a short line (the same shape as the office's)."""
+    line = str(lesson.get("symptom") or "")
+    if lesson.get("equipment"):
+        line += f" on {lesson['equipment']}"
+    line += ": " + str(lesson.get("cause") or "")
+    if lesson.get("fix"):
+        line += f"; fixed by {lesson['fix']}"
+    if lesson.get("faster"):
+        line += f"; faster: {lesson['faster']}"
+    return " ".join(line.split())[:400]
+
+
+async def _quiet(coro, default):
+    """Learning extras never hold up or break an answer: any failure is just left out."""
+    try:
+        return await coro
+    except Exception as exc:
+        log.info("Local AI extra left out (%s)", type(exc).__name__)
+        return default
+
+
 def _job_notes(context: str) -> str:
     """The job's notes without the SCADA part: that carries an age that changes every minute, and it is given
     separately, after the photo, so the steady part of the prompt stays word-for-word the same."""
@@ -226,8 +248,12 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
         except Exception:
             return None
 
-    prop, history, images = await asyncio.gather(
-        load_property(pumps, library, scada, case_id=case_id), thread(), photos())
+    lessons_of = getattr(pumps, "lessons", None)
+    rules_of = getattr(pumps, "assistant_rules", None)
+    prop, history, images, lessons, rules = await asyncio.gather(
+        load_property(pumps, library, scada, case_id=case_id), thread(), photos(),
+        _quiet(lessons_of(case_id, limit=3), []) if lessons_of else _none([]),
+        _quiet(rules_of(), []) if rules_of else _none([]))
     job = prop.get("job") or {}
     # Steady from one question to the next on a job (so the Mac can reuse what it read): instructions + job.
     system = SYSTEM_PROMPT + "\n\n" + "\n\n".join([
@@ -238,6 +264,12 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
     briefing = briefing_text(history)
     if briefing:  # changes once, when it lands, so the Mac can still reuse what it read
         system += "\n\nPump Manager's pre-arrival briefing for this job (from the manuals and client history): " + briefing
+    if lessons:  # past visits like this one: their real causes go first in the order of checks
+        system += "\n\nLessons from past visits like this one (when one fits, suggest its check first):\n" + \
+            "\n".join("- " + lesson_line(item) for item in lessons[:3])
+    if rules:  # approved by a person in the office
+        system += "\n\nOffice rules (they never override the safety rules above):\n" + \
+            "\n".join("- " + rule for rule in rules[:12])
     parts: list[str] = []
     earlier = _thread_lines(history)
     if earlier:
@@ -250,6 +282,10 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
     parts.append(_scada_note(prop.get("scada")))
     steady = "\n\n".join(p for p in parts if p)[:3000]
     return prop, system, steady, images, waiting_on
+
+
+async def _none(value):
+    return value
 
 
 async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int, photo_ids: list[int],
@@ -271,14 +307,27 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
                           photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
     """Gather the job's context and photos, ask the local model, and return (answer, stats)."""
     started = time.monotonic()
-    prop, system, steady, images, waiting_on = await _gather(
-        local, pumps=pumps, library=library, scada=scada, case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
+    lessons_of = getattr(pumps, "lessons", None)
+    similar = asyncio.ensure_future(_quiet(lessons_of(case_id, q=question, limit=3), [])) if lessons_of else None
+    try:
+        prop, system, steady, images, waiting_on = await _gather(
+            local, pumps=pumps, library=library, scada=scada, case_id=case_id, photo_ids=photo_ids,
+            max_photos=max_photos)
+    except BaseException:
+        if similar:
+            similar.cancel()
+        raise
     # What changes with each question comes last: the library hits for it, then the question.
     tail: list[str] = []
     hits = (library.search(question, limit=2) or {}).get("results") or []
     if hits:
         tail.append("Pump library: " + " | ".join(
             f"{h.get('title') or ''}: {str(h.get('excerpt') or h.get('body') or '')[:200]}" for h in hits))
+    if similar:
+        lines = [lesson_line(item) for item in await similar]
+        lines = [line for line in lines if line and line not in system][:2]
+        if lines:
+            tail.append("Past visits with a similar problem:\n" + "\n".join("- " + line for line in lines))
     tail.append("Tech's question: " + question.strip())
     user = (steady + "\n\n" + "\n\n".join(tail))[:4000]
     answer = await local.chat(system, user, images)

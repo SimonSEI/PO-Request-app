@@ -55,6 +55,7 @@ import requests as http_requests
 from flask import (Blueprint, Response, jsonify, redirect, render_template_string, request, send_file,
                    session, url_for)
 
+import pump_learning
 import pump_photos
 import pump_reports
 from pumps_page import PUMPS_PAGE
@@ -937,6 +938,7 @@ def init_db():
                   row_id INTEGER, old TEXT)''')
     c.execute('CREATE INDEX IF NOT EXISTS pump_undo_rows_action ON pump_undo_rows (action_id)')
     pump_photos.ensure_tables(conn)
+    pump_learning.ensure_tables(conn)
     conn.commit()
     _migrate_old_sheet(conn)
     _backfill_visit_step(conn)
@@ -19611,6 +19613,20 @@ PM_AGENT_ACTIONS = {
     'confirm_pump_location': ('Save the GPS point the tech confirmed onto that pump. Updates the one pin. Not a location trail.',
                               {'case_id': 'the job', 'lat': 'latitude', 'lng': 'longitude',
                                'pump_name': 'optional', 'address': 'optional'}),
+    # Learning (Dec 2026): see pump_learning.py and PUMP_MANAGER_LEARNING.md. Not undone; nothing is deleted.
+    'save_lesson': ('What a finished visit taught, so later briefings and quick answers find the fault faster. '
+                    'The same review_id updates it.',
+                    {'case_id': 'the job', 'review_id': 'optional; the visit-done review', 'symptom': 'what the tech found',
+                     'cause': 'the real fault', 'fix': 'what fixed it', 'first_check': 'optional; what was checked first '
+                     'that turned out wrong', 'faster': 'optional; what would have found it sooner',
+                     'equipment': 'make, model, hp, control box', 'tags': 'a few words'}),
+    'flag_moment': ('A moment in the Pump Assistant that went badly (the Pump Assistant sends these).',
+                    {'kind': ' | '.join(pump_learning.FLAG_KINDS), 'case_id': 'optional', 'question': 'what the tech said',
+                     'answer': 'what they heard', 'detail': 'optional', 'device_name': 'which phone'}),
+    'suggest_fix': ('A suggested improvement for a person to approve: a rule for the fast model or a coding prompt.',
+                    {'kind': 'qwen_rule | code | other', 'title': 'short', 'problem': 'what goes wrong',
+                     'evidence': 'real examples', 'change': 'the rule (under 300 characters) or the coding prompt',
+                     'files': 'optional; where to look', 'priority': 'high | medium | low', 'size': 'small | medium | large'}),
 }
 # Never through the agent API, whatever the action turns into.
 # (OK to pay is allowed - Nov 2026: it says a bill may be paid; marking it paid is not.)
@@ -19622,7 +19638,7 @@ def agent_action(conn, a):
     if not isinstance(a, dict):
         raise ValueError('Not an action')
     t = str(a.get('type') or '')
-    if t in pump_photos.DIRECT_ACTIONS:
+    if t in pump_photos.DIRECT_ACTIONS or t in pump_learning.LEARNING_ACTIONS:
         raise ValueError(f'{t} is handled on its own and is not undone')
     if t not in PM_AGENT_ACTIONS:
         raise ValueError(f'Unknown action "{t[:40]}" - one of: {", ".join(PM_AGENT_ACTIONS)}')
@@ -19875,7 +19891,19 @@ def _agent_view(fn):
             return body
         return jsonify({'success': code < 400, **body} if 'success' not in body else body), code
     view.__name__ = f'agent_{fn.__name__}'
-    return view
+    return _weekly_check(view)
+
+
+def _weekly_check(view):
+    def checked(**kw):
+        out = view(**kw)
+        try:
+            _maybe_weekly_review()
+        except Exception as exc:  # never let the weekly review break an agent call
+            print(f'⚠ Pumps weekly review check: {type(exc).__name__}')
+        return out
+    checked.__name__ = view.__name__
+    return checked
 
 
 def _agent_todos(conn):
@@ -19981,7 +20009,146 @@ def agent_actions():
     body = agent_request_body(request.get_json(silent=True) or {})
     if str(body.get('type') or '') in pump_photos.DIRECT_ACTIONS:
         return run_photo_action(body)
+    if str(body.get('type') or '') in pump_learning.LEARNING_ACTIONS:
+        return run_learning_action(body)
     return run_agent_action(body)
+
+
+def run_learning_action(body):
+    """save_lesson (Pump Manager), flag_moment (the Pump Assistant), suggest_fix (Pump Manager). New rows only:
+    nothing is deleted, and a suggested fix does nothing until a person approves it on the office page."""
+    action = str(body.get('type') or '')
+    conn = _conn()
+    try:
+        if action == 'save_lesson':
+            lesson = pump_learning.save_lesson(conn, body)
+            _event(conn, PM_AGENT, 'note', ('Lesson: ' + pump_learning.lesson_line(lesson))[:500],
+                   case_id=lesson['case_id'])
+            conn.commit()
+            return {'action': 'save_lesson', 'case_id': lesson['case_id'], 'lesson': lesson}
+        if action == 'flag_moment':
+            flag = pump_learning.record_flag(conn, body)
+            conn.commit()
+            return {'action': 'flag_moment', 'flag': flag}
+        fix = pump_learning.save_fix(conn, body)
+        conn.commit()
+        return {'action': 'suggest_fix', 'fix': fix}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def agent_lessons():
+    """GET ?case_id=&q=&limit=: past lessons that match a job and/or a symptom, best first."""
+    cid = request.args.get('case_id', '')
+    conn = _conn()
+    try:
+        return {'lessons': pump_learning.find_lessons(conn, case_id=int(cid) if cid.isdigit() else None,
+                                                      q=request.args.get('q', '')[:300],
+                                                      limit=int(request.args.get('limit', '5') or 5)
+                                                      if request.args.get('limit', '5').isdigit() else 5)}
+    finally:
+        conn.close()
+
+
+def agent_weak_spots():
+    """GET ?days=7: what went badly in the Pump Assistant, counted, with examples."""
+    days = request.args.get('days', '7')
+    conn = _conn()
+    try:
+        return {'report': pump_learning.weak_spots(conn, int(days) if days.isdigit() else 7)}
+    finally:
+        conn.close()
+
+
+def agent_fixes():
+    """GET ?status=new|approved|done|dismissed|all: suggested fixes; coding prompts carry the standing rules."""
+    conn = _conn()
+    try:
+        return {'fixes': pump_learning.list_fixes(conn, request.args.get('status') or None)}
+    finally:
+        conn.close()
+
+
+def agent_assistant_rules():
+    """GET: the rules a person approved for the Pump Assistant's fast model."""
+    conn = _conn()
+    try:
+        return {'rules': pump_learning.assistant_rules(conn)}
+    finally:
+        conn.close()
+
+
+def agent_code_map():
+    """GET: where things live in the Pump Assistant's code, for writing coding prompts."""
+    return {'code_map': code_map_text()}
+
+
+CODE_MAP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', 'pump_code_map.md')
+
+
+def code_map_text():
+    try:
+        with open(CODE_MAP_FILE, encoding='utf-8') as fh:
+            return fh.read()[:12000]
+    except OSError:
+        return ''
+
+
+# Once a week the weak-spot report goes to Pump Manager's review webhook as request_type "weekly_review", so it
+# can suggest fixes. Checked at most every 15 minutes, while the agent API is in use; the first one goes a week
+# after this starts. PUMP_LEARNING_WEEKLY_DAYS=0 turns it off.
+LEARNING_WEEKLY_DAYS = int(os.environ.get('PUMP_LEARNING_WEEKLY_DAYS', '7') or 0) \
+    if (os.environ.get('PUMP_LEARNING_WEEKLY_DAYS', '7') or '0').isdigit() else 7
+_weekly_checked = [0.0]
+
+
+def _maybe_weekly_review():
+    if LEARNING_WEEKLY_DAYS <= 0 or time.time() - _weekly_checked[0] < 900:
+        return
+    _weekly_checked[0] = time.time()
+    if not os.environ.get('PUMP_MANAGER_REVIEW_WEBHOOK_URL', '').strip():
+        return
+    last = _state_get('learning_weekly_sent_at')
+    if not last:
+        _state_set('learning_weekly_sent_at', _now_text())  # the clock starts now; the first review in a week
+        return
+    try:
+        then = datetime.strptime(str(last), '%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        then = datetime(2000, 1, 1)
+    if datetime.now(TZ).replace(tzinfo=None) - then < timedelta(days=LEARNING_WEEKLY_DAYS):
+        return
+    _state_set('learning_weekly_sent_at', _now_text())
+    threading.Thread(target=send_weekly_review, daemon=True).start()
+
+
+def send_weekly_review(days=7):
+    """POST the week's weak spots to Pump Manager's review webhook. Returns 'sent', 'unset' or 'error'."""
+    url = os.environ.get('PUMP_MANAGER_REVIEW_WEBHOOK_URL', '').strip()
+    if not url:
+        return 'unset'
+    conn = _conn()
+    try:
+        report = pump_learning.weak_spots(conn, days)
+        rules = pump_learning.assistant_rules(conn)
+        open_fixes = [{'id': f['id'], 'title': f['title'], 'kind': f['kind']} for f in pump_learning.list_fixes(conn, 'new')]
+    finally:
+        conn.close()
+    payload = {'request_type': 'weekly_review', 'job_id': None, 'review_id': None,
+               'question': 'Weekly Pump Assistant review', 'instructions': pump_learning.WEEKLY_INSTRUCTIONS,
+               'report': report, 'active_rules': rules, 'open_fixes': open_fixes, 'code_map': code_map_text()}
+    try:
+        response = http_requests.post(url, json=payload, headers=_review_webhook_headers(), timeout=20)
+    except http_requests.RequestException as exc:
+        print(f'⚠ Pumps weekly review webhook: {type(exc).__name__}')
+        return 'error'
+    if response.status_code >= 300:
+        print(f'⚠ Pumps weekly review webhook: HTTP {response.status_code}')
+        return 'error'
+    return 'sent'
 
 
 def agent_request_body(b):
@@ -20504,6 +20671,11 @@ AGENT_ROUTES = (
     ('/todos', ('GET',), agent_todos),
     ('/actions', ('GET', 'POST'), agent_actions),
     ('/undo', ('POST',), agent_undo),
+    ('/lessons', ('GET',), agent_lessons),
+    ('/weak-spots', ('GET',), agent_weak_spots),
+    ('/fixes', ('GET',), agent_fixes),
+    ('/assistant-rules', ('GET',), agent_assistant_rules),
+    ('/code-map', ('GET',), agent_code_map),
 )
 
 
@@ -20797,6 +20969,80 @@ def page():
                                   scada_days=SCADA_DUE_SOON_DAYS, digest_to=DIGEST_TO, digest_hour=DIGEST_HOUR,
                                   flash_msg=request.args.get('msg', ''), app_version=APP_VERSION,
                                   assistant=assistant_allowed(), grok=bool(XAI_API_KEY))
+
+
+# Pump Assistant learning (Dec 2026). A signed-in person only: these are not on the bot or agent doors, so no
+# agent can approve its own suggestions.
+@bp.route('/pumps/improvements')
+def improvements_page():
+    if not pumps_allowed():
+        return redirect(url_for('login'))
+    from pump_learning_page import IMPROVEMENTS_PAGE
+    return render_template_string(IMPROVEMENTS_PAGE)
+
+
+def _learning_person():
+    if not pumps_allowed():
+        return None
+    return session.get('full_name') or session.get('username') or 'Office'
+
+
+@bp.route('/pumps/api/learning/overview')
+def learning_overview():
+    if not _learning_person():
+        return jsonify({'success': False, 'error': 'Not signed in to Pumps'}), 401
+    conn = _conn()
+    try:
+        return jsonify({'success': True, 'fixes': pump_learning.list_fixes(conn, 'all', 200),
+                        'rules': pump_learning.assistant_rules(conn), 'report': pump_learning.weak_spots(conn, 7),
+                        'lessons': pump_learning.recent_lessons(conn, 60),
+                        'weekly_sent_at': _state_get('learning_weekly_sent_at', '', conn=conn) or ''})
+    finally:
+        conn.close()
+
+
+@bp.route('/pumps/api/learning/fixes/<int:fix_id>', methods=['POST'])
+def learning_decide(fix_id):
+    who = _learning_person()
+    if not who:
+        return jsonify({'success': False, 'error': 'Not signed in to Pumps'}), 401
+    body = request.get_json(silent=True) or {}
+    conn = _conn()
+    try:
+        fix = pump_learning.decide_fix(conn, fix_id, str(body.get('status') or ''), who, str(body.get('note') or ''))
+        _event(conn, who, 'note', f"Pump Assistant fix {fix['status']}: {fix['title']}"[:500])
+        conn.commit()
+        return jsonify({'success': True, 'fix': fix})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    finally:
+        conn.close()
+
+
+@bp.route('/pumps/api/learning/lessons/<int:lesson_id>', methods=['POST'])
+def learning_lesson(lesson_id):
+    if not _learning_person():
+        return jsonify({'success': False, 'error': 'Not signed in to Pumps'}), 401
+    body = request.get_json(silent=True) or {}
+    conn = _conn()
+    try:
+        lesson = pump_learning.hide_lesson(conn, lesson_id, body.get('hidden') is not False)
+        conn.commit()
+        return jsonify({'success': True, 'lesson': lesson})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    finally:
+        conn.close()
+
+
+@bp.route('/pumps/api/learning/weekly', methods=['POST'])
+def learning_weekly_now():
+    if not _learning_person():
+        return jsonify({'success': False, 'error': 'Not signed in to Pumps'}), 401
+    webhook = send_weekly_review()
+    if webhook == 'sent':
+        _state_set('learning_weekly_sent_at', _now_text())
+    return jsonify({'success': True, 'webhook': webhook})
 
 
 @bp.route('/pumps/f/<int:doc_id>/<version>/<int:exp>/<sig>')

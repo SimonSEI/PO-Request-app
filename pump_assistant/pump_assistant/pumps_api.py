@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -69,7 +70,10 @@ ALLOWED_WRITE_ACTIONS = frozenset({
     "tick_steps",
     "confirm_pump_location",
     "reply_to_tech",  # only as source local_ollama: the office's own fast model, never as Pump Manager
+    "flag_moment",  # a moment that went badly, for the weekly weak-spot report (Dec 2026)
 })
+FLAG_KINDS = frozenset({"repeat", "correction", "handoff", "slow", "local_ai_failed", "error", "mic", "voice", "other"})
+CACHE_SECONDS = 300
 LOCAL_AI_SOURCE = "local_ollama"
 
 _JOBS = re.compile(r"^/pumps/api/agent/jobs$")
@@ -82,6 +86,8 @@ _MAINT = re.compile(r"^/pumps/api/agent/maintenance$")
 _SCADA = re.compile(r"^/pumps/api/agent/scada$")
 _PHOTO = re.compile(r"^/pumps/api/agent/photos/\d+$")
 _ACTIONS = re.compile(r"^/pumps/api/agent/actions$")
+_LESSONS = re.compile(r"^/pumps/api/agent/lessons$")
+_RULES = re.compile(r"^/pumps/api/agent/assistant-rules$")
 
 
 def _path_of(url: str) -> str:
@@ -102,6 +108,7 @@ class PumpsClient:
             timeout=httpx.Timeout(20.0, connect=10.0),
         )
         self.calls: list[tuple[str, str]] = []
+        self._cache: dict[tuple, tuple[float, Any]] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -112,7 +119,7 @@ class PumpsClient:
         if method == "GET" and (
             _JOBS.match(path) or _JOB.match(path) or _JOB_PHOTOS.match(path) or _JOB_THREAD.match(path)
             or _LOCATE.match(path) or _SITES.match(path) or _MAINT.match(path) or _SCADA.match(path)
-            or _PHOTO.match(path)
+            or _PHOTO.match(path) or _LESSONS.match(path) or _RULES.match(path)
         ):
             return
         if method == "POST" and _ACTIONS.match(path):
@@ -136,6 +143,9 @@ class PumpsClient:
                 return
             if action == "reply_to_tech":
                 self._check_reply_to_tech(body)
+                return
+            if action == "flag_moment":
+                self._check_flag_moment(body)
                 return
             raise DisallowedAction(f"{action or 'empty'} is not an allowed write")
         raise DisallowedAction(f"{method} {path} is not allowed")
@@ -254,6 +264,55 @@ class PumpsClient:
             value = body.get(key) or ""
             if not isinstance(value, str) or len(value) > limit:
                 raise DisallowedAction(f"{key} is too long")
+
+    def _check_flag_moment(self, body):
+        extra = set(body) - {"type", "kind", "case_id", "question", "answer", "detail", "device_name"}
+        if extra:
+            raise DisallowedAction("flag_moment does not take " + ", ".join(sorted(extra)))
+        if body.get("kind") not in FLAG_KINDS:
+            raise DisallowedAction("flag_moment kind is not one of the known kinds")
+        if body.get("case_id") not in (None, 0, "") and not str(body.get("case_id")).isdigit():
+            raise DisallowedAction("case_id must be a job id")
+        for key, limit in (("question", 400), ("answer", 600), ("detail", 300), ("device_name", 80)):
+            value = body.get(key, "")
+            if not isinstance(value, str) or len(value) > limit:
+                raise DisallowedAction(f"{key} is too long")
+
+    async def _cached(self, key: tuple, fetch) -> Any:
+        hit = self._cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+            return hit[1]
+        value = await fetch()
+        self._cache[key] = (time.monotonic(), value)
+        while len(self._cache) > 200:
+            self._cache.pop(next(iter(self._cache)))
+        return value
+
+    async def lessons(self, case_id: int, q: str = "", limit: int = 3) -> list[dict]:
+        """Lessons from past visits that match this job (cached a few minutes) or, with q, a symptom too."""
+        params = {"case_id": int(case_id), "limit": max(1, min(int(limit), 10))}
+        if q:
+            params["q"] = q[:300]
+            data = await self._request("GET", "/pumps/api/agent/lessons", params=params)
+        else:
+            data = await self._cached(("lessons", int(case_id), params["limit"]), lambda: self._request(
+                "GET", "/pumps/api/agent/lessons", params=params))
+        found = (data or {}).get("lessons") if isinstance(data, dict) else None
+        return [item for item in (found or []) if isinstance(item, dict)]
+
+    async def assistant_rules(self) -> list[str]:
+        """Rules a person approved for the fast model in the office (cached a few minutes)."""
+        data = await self._cached(("rules",), lambda: self._request("GET", "/pumps/api/agent/assistant-rules"))
+        rules = (data or {}).get("rules") if isinstance(data, dict) else None
+        return [" ".join(str(r.get("rule") or "").split())[:300] for r in (rules or []) if isinstance(r, dict)
+                and str(r.get("rule") or "").strip()][:12]
+
+    async def flag(self, *, kind: str, case_id: int = 0, question: str = "", answer: str = "", detail: str = "",
+                   device_name: str = "") -> Any:
+        body = {"type": "flag_moment", "kind": kind, "case_id": int(case_id or 0),
+                "question": " ".join((question or "").split())[:400], "answer": " ".join((answer or "").split())[:600],
+                "detail": " ".join((detail or "").split())[:300], "device_name": (device_name or "")[:80]}
+        return await self._request("POST", "/pumps/api/agent/actions", body=body)
 
     async def _request(self, method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> Any:
         self._check(method, path, body)

@@ -9586,6 +9586,114 @@ if __name__ == '__main__':
     unittest.main(verbosity=2)
 
 
+class LearningApiTest(unittest.TestCase):
+    """Lessons, weak spots and suggested fixes through the agent API, and the office page that approves them."""
+
+    setUp = PhotoApiTest.setUp
+    tearDown = PhotoApiTest.tearDown
+    _case = PhotoApiTest._case
+
+    def act(self, body):
+        return self.c.post('/pumps/api/agent/actions', json=body, headers=self.H)
+
+    def hooks(self):
+        sent = []
+
+        class Ok:
+            status_code = 200
+        saved = P.http_requests.post
+        P.http_requests.post = lambda url, json=None, **kw: sent.append(json) or Ok()
+        self.addCleanup(setattr, P.http_requests, 'post', saved)
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_URL'] = 'https://pm.example/review'
+        return sent
+
+    def test_a_visit_done_asks_for_a_lesson_and_later_jobs_get_it(self):
+        sent = self.hooks()
+        cid = self._case('3 hp submersible well 6')
+        done = self.act({'type': 'request_review', 'case_id': cid, 'request_type': 'visit_done',
+                         'question': 'Replaced the start capacitor, pressure back'}).get_json()
+        # The webhook body stays exactly as Pump Manager knows it; it reads lessons itself.
+        self.assertEqual(set(sent[0]), {'job_id', 'request_type', 'question', 'photo_ids', 'review_id'})
+        lesson = {'type': 'save_lesson', 'case_id': cid, 'review_id': done['review']['id'],
+                  'symptom': 'No pressure, motor hums', 'cause': 'Failed start capacitor', 'fix': 'New capacitor',
+                  'first_check': 'Suspected broken drop pipe', 'faster': 'Test the capacitor first',
+                  'equipment': '3 hp submersible', 'tags': ['capacitor']}
+        saved = self.act(lesson).get_json()
+        self.assertTrue(saved['success'], saved)
+        self.assertEqual(self.act({**lesson, 'cause': 'Failed start capacitor (run side)'}).get_json()['lesson']['id'],
+                         saved['lesson']['id'])
+        self.assertEqual(self.act({'type': 'save_lesson', 'case_id': cid, 'symptom': 'x'}).status_code, 400)
+        # A later job for the same client: the briefing request says to read the lessons first, and they match.
+        other = self._case('Well 9 submersible')
+        self.act({'type': 'request_review', 'case_id': other, 'request_type': 'brief'})
+        self.assertIn('/pumps/api/agent/lessons?case_id=', sent[-1]['question'])
+        found = self.c.get(f'/pumps/api/agent/lessons?case_id={other}&q=no pressure', headers=self.H).get_json()
+        self.assertIn('same client', found['lessons'][0]['why'])
+        self.assertEqual(self.c.get('/pumps/api/agent/lessons').status_code, 401)
+
+    def test_flags_and_the_weak_spot_report(self):
+        cid = self._case()
+        r = self.act({'type': 'flag_moment', 'kind': 'repeat', 'case_id': cid, 'question': 'I just said it was locked out',
+                      'answer': 'Confirm the box is locked out.', 'device_name': 'Tech iPhone'}).get_json()
+        self.assertTrue(r['success'] and not r['flag']['already'])
+        self.assertTrue(self.act({'type': 'flag_moment', 'kind': 'repeat', 'case_id': cid,
+                                  'question': 'I just said it was locked out'}).get_json()['flag']['already'])
+        self.assertEqual(self.act({'type': 'flag_moment', 'kind': 'start_pump'}).status_code, 400)
+        report = self.c.get('/pumps/api/agent/weak-spots', headers=self.H).get_json()['report']
+        self.assertGreaterEqual(report['counts']['repeat'], 1)
+
+    def test_only_a_person_on_the_office_page_approves_a_fix(self):
+        fix = self.act({'type': 'suggest_fix', 'kind': 'qwen_rule', 'title': 'No repeated lockout reminder',
+                        'problem': 'Repeats checks', 'change': 'Once the tech confirms lockout, never remind them again.'}
+                       ).get_json()['fix']
+        self.assertEqual(fix['status'], 'new')
+        self.assertEqual(self.c.get('/pumps/api/agent/assistant-rules', headers=self.H).get_json()['rules'], [])
+        # The agent key can't reach the approval route, and an agent action can't approve either.
+        agent = A.app.test_client()
+        self.assertEqual(agent.post(f'/pumps/api/learning/fixes/{fix["id"]}', json={'status': 'approved'},
+                                    headers=self.H).status_code, 401)
+        self.assertEqual(self.act({'type': 'decide_fix', 'id': fix['id'], 'status': 'approved'}).status_code, 400)
+        ok = self.c.post(f'/pumps/api/learning/fixes/{fix["id"]}', json={'status': 'approved'}).get_json()
+        self.assertEqual((ok['fix']['status'], ok['fix']['decided_by']), ('approved', 'Office Tester'))
+        rules = self.c.get('/pumps/api/agent/assistant-rules', headers=self.H).get_json()['rules']
+        self.assertIn('No repeated lockout reminder', [r['title'] for r in rules])
+        code = self.act({'type': 'suggest_fix', 'kind': 'code', 'title': 'Faster mic restart',
+                         'change': 'Restart the recognizer after 300 ms.'}).get_json()['fix']
+        self.assertIn('SCADA stays strictly read only', code['prompt'])
+        page = self.c.get('/pumps/improvements')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'Suggested fixes', page.data)
+        overview = self.c.get('/pumps/api/learning/overview').get_json()
+        self.assertTrue(any(f['title'] == 'Faster mic restart' for f in overview['fixes']))
+        self.assertIn('report', overview)
+
+    def test_the_weekly_review_goes_to_pump_manager(self):
+        sent = self.hooks()
+        self.assertEqual(self.c.post('/pumps/api/learning/weekly', json={}).get_json()['webhook'], 'sent')
+        weekly = sent[-1]
+        self.assertEqual(weekly['request_type'], 'weekly_review')
+        self.assertIn('suggest_fix', weekly['instructions'])
+        self.assertIn('counts', weekly['report'])
+        self.assertIn('local_ai.py', weekly['code_map'])
+        # The automatic check: the clock starts the first time, then a week later it sends.
+        P._state_set('learning_weekly_sent_at', None)
+        P._weekly_checked[0] = 0
+        P._maybe_weekly_review()
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(P._state_get('learning_weekly_sent_at'))
+        long_ago = (P._now() - P.timedelta(days=8)).strftime('%Y-%m-%d %H:%M:%S')
+        P._state_set('learning_weekly_sent_at', long_ago)
+        P._weekly_checked[0] = 0
+        started = []
+        saved = P.threading.Thread
+        P.threading.Thread = lambda target=None, daemon=None: type('T', (), {'start': lambda self: started.append(target)})()
+        self.addCleanup(setattr, P.threading, 'Thread', saved)
+        P._maybe_weekly_review()
+        self.assertEqual(started, [P.send_weekly_review])
+        P._maybe_weekly_review()  # checked again within 15 minutes: nothing
+        self.assertEqual(len(started), 1)
+
+
 class ArgosVmScriptTest(unittest.TestCase):
     """argos_vm/argos_snapshots.py: Grok Bot's VM reads Argos (GET only) and posts snapshots (Dec 2026)."""
 

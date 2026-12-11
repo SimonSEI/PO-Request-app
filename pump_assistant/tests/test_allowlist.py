@@ -50,8 +50,10 @@ def test_every_disallowed_write_is_blocked_before_http():
     assert "add_note" not in UPSTREAM_WRITE_ACTIONS
     assert ALLOWED_WRITE_ACTIONS == frozenset({
         "add_note", "upload_photo", "request_review", "tick_steps", "confirm_pump_location", "reply_to_tech",
+        "flag_moment",
     })
-    for blocked in ("set_photo_flags", "delete_photo", "delete"):
+    # Lessons and suggested fixes are Pump Manager's; approving a fix is a person's, in the office.
+    for blocked in ("set_photo_flags", "delete_photo", "delete", "save_lesson", "suggest_fix", "decide_fix"):
         assert blocked not in ALLOWED_WRITE_ACTIONS
     for name in ("ok_to_pay", "untrack", "attach_doc", "scada_renewal", "set_step", "link_quote", "link_invoice"):
         assert name in UPSTREAM_WRITE_ACTIONS
@@ -167,3 +169,23 @@ def test_a_holding_reply_is_only_ever_interim_true_and_only_as_the_local_model()
     for bad in ({**ok, "interim": False}, {**ok, "interim": "yes"}, {**ok, "source": ""}):
         with _pytest.raises(DisallowedAction):
             client._check_reply_to_tech(bad)
+
+
+def test_flag_moment_takes_only_known_kinds_and_fields():
+    import pytest as _pytest
+    from pump_assistant.pumps_api import DisallowedAction, PumpsClient
+    client = PumpsClient("https://pumps.test", "k")
+    ok = {"type": "flag_moment", "kind": "repeat", "case_id": 41, "question": "I just said it", "answer": "",
+          "detail": "", "device_name": "Tech"}
+    client._check("POST", "/pumps/api/agent/actions", ok)
+    for bad in ({**ok, "kind": "start_pump"}, {**ok, "status": "approved"}, {**ok, "question": "x" * 401}):
+        with _pytest.raises(DisallowedAction):
+            client._check("POST", "/pumps/api/agent/actions", bad)
+    for action in ("save_lesson", "suggest_fix"):
+        with _pytest.raises(DisallowedAction):
+            client._check("POST", "/pumps/api/agent/actions", {"type": action, "case_id": 41})
+    client._check("GET", "/pumps/api/agent/lessons", None)
+    client._check("GET", "/pumps/api/agent/assistant-rules", None)
+    for path in ("/pumps/api/agent/fixes", "/pumps/api/agent/weak-spots", "/pumps/api/learning/overview"):
+        with _pytest.raises(DisallowedAction):
+            client._check("GET", path, None)

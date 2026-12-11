@@ -415,6 +415,7 @@ details.fold[open] > summary h4::before { content: '▾ '; }
     {% if assistant %}<button class="btn" id="pmBtn" title="Ask Pump Manager, our assistant - answers take a minute or two" onclick="pmToggle()">💬 Ask Pump Manager</button>{% endif %}
     <span class="who" data-i="{{ (full_name or '?')[:1]|upper }}">{{ full_name }}</span>
     <button class="btn" onclick="showUndo()" title="Undo a recent change (Ctrl+Z / ⌘Z undoes your last one)">↶ Undo</button>
+    <a class="btn" href="/pumps/improvements" title="What the Pump Assistant learned, where it struggled, and fixes to approve">✦ Improvements</a>
     <a class="btn" href="{{ url_for('dashboard') }}">← Dashboard</a>
   </div>
 </nav>

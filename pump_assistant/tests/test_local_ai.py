@@ -22,7 +22,7 @@ def big_jpeg():
     return buf.getvalue()
 
 
-def pumps_mock(actions, reviews=None):
+def pumps_mock(actions, reviews=None, flags=None, lessons=None, rules=None):
     photo = base64.b64encode(big_jpeg()).decode()
 
     def handler(request):
@@ -37,6 +37,11 @@ def pumps_mock(actions, reviews=None):
         if path == "/pumps/api/agent/scada":
             return httpx.Response(200, json={"scada": [{"client": "Hodges Funeral Home", "live": {"pressure_psi": 58},
                                                         "captured_at": "2026-12-11T13:00:00Z"}]})
+        if path == "/pumps/api/agent/lessons" and lessons is not None:
+            q = request.url.params.get("q", "")
+            return httpx.Response(200, json={"lessons": lessons.get("q" if q else "job", [])})
+        if path == "/pumps/api/agent/assistant-rules" and rules is not None:
+            return httpx.Response(200, json={"rules": [{"id": i, "rule": r} for i, r in enumerate(rules)]})
         if path in ("/pumps/api/agent/photos/5", "/pumps/api/agent/photos/6"):
             raise AssertionError("only the newest photo is sent to the local model")
         if path == "/pumps/api/agent/photos/7":
@@ -44,6 +49,9 @@ def pumps_mock(actions, reviews=None):
             return httpx.Response(200, json={"content_base64": photo})
         if path == "/pumps/api/agent/actions" and request.method == "POST":
             body = json.loads(request.content)
+            if body["type"] == "flag_moment":  # weak-spot reports: kept apart from the answer's own writes
+                (flags if flags is not None else []).append(body)
+                return httpx.Response(200, json={"success": True, "flag": {"id": 1}})
             actions.append(body)
             if body["type"] == "request_review":
                 webhook = "skipped" if body.get("notify") is False else "sent"
@@ -73,14 +81,15 @@ def local_mock(calls, mode="ok"):
     return httpx.MockTransport(handler)
 
 
-def make(settings, *, local=True, mode="ok", reviews=None):
+def make(settings, *, local=True, mode="ok", reviews=None, lessons=None, rules=None):
     if local:
         settings = dataclasses.replace(settings, local_ai_url="https://mac-mini.test/", local_ai_key=LOCAL_KEY,
                                        local_ai_timeout_s=5.0)
         settings = dataclasses.replace(settings, local_ai_url=settings.local_ai_url.rstrip("/"))
-    actions, calls = [], []
-    app = create_app(settings, pumps_transport=pumps_mock(actions, reviews),
+    actions, calls, flags = [], [], []
+    app = create_app(settings, pumps_transport=pumps_mock(actions, reviews, flags, lessons, rules),
                      local_ai_transport=local_mock(calls, mode))
+    app.state.flags_seen = flags
     token = app.state.auth.mint("Tech phone")
     return app, {"Authorization": "Bearer " + token}, actions, calls
 
@@ -287,3 +296,86 @@ def test_without_holding_line():
     assert without_holding_line("Checking with Pump Manager. In the meantime, check the fuses.") == "Check the fuses."
     assert without_holding_line("Let me check that with Pump Manager.") == STILL_WAITING
     assert without_holding_line("Amps look high. Pump Manager will confirm.") == "Amps look high."
+
+
+def wait_for(items, n=1):
+    import time as _time
+    for _ in range(200):
+        if len(items) >= n:
+            return items
+        _time.sleep(0.01)
+    return items
+
+
+def test_weak_moments_are_reported_in_the_background(settings):
+    app, auth, actions, calls = make(settings, mode="handoff")
+    flags = app.state.flags_seen
+    with TestClient(app) as client:
+        client.post("/api/reviews", json={**ASK, "request_type": "followup",
+                                          "question": "I just said it was locked out"}, headers=auth)
+        wait_for(flags, 2)
+    by_kind = {f["kind"]: f for f in flags}
+    assert set(by_kind) == {"repeat", "handoff"}
+    # What the tech was reacting to: the last answer they heard on the thread.
+    assert by_kind["repeat"]["answer"] == "Photograph the keypad"
+    assert by_kind["repeat"]["question"] == "I just said it was locked out"
+    assert by_kind["handoff"]["answer"].startswith("Let me check the manual")
+    assert by_kind["repeat"]["device_name"] == "Tech phone"
+
+
+def test_a_local_failure_is_reported(settings):
+    app, auth, actions, calls = make(settings, mode="502")
+    with TestClient(app) as client:
+        client.post("/api/reviews", json=ASK, headers=auth)
+        flags = wait_for(app.state.flags_seen)
+    assert [f["kind"] for f in flags] == ["local_ai_failed"]
+
+
+def test_an_easy_answered_question_reports_nothing(settings):
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        client.post("/api/reviews", json=ASK, headers=auth)
+        import time as _time
+        _time.sleep(0.2)
+    assert app.state.flags_seen == []
+
+
+def test_mic_trouble_from_the_phone_is_reported_once_in_a_while(settings):
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        for _ in range(3):
+            client.post("/api/client-log", json={"case_id": 41, "events": [
+                {"t": "1.0", "e": "mic-gave-up", "d": "nothing heard"}, {"t": "1.1", "e": "mic-start", "d": ""}]},
+                headers=auth)
+        flags = wait_for(app.state.flags_seen)
+        import time as _time
+        _time.sleep(0.1)
+    assert [(f["kind"], f["case_id"], f["detail"]) for f in flags] == [("mic", 41, "mic-gave-up nothing heard")]
+
+
+def test_lessons_and_office_rules_reach_the_fast_model(settings):
+    job = [{"symptom": "No pressure, motor hums", "equipment": "3 hp submersible", "cause": "Failed start capacitor",
+            "fix": "New capacitor", "faster": "Test the capacitor before pulling the pump"}]
+    similar = [job[0], {"symptom": "Keypad shows F004", "cause": "Clogged intake screen", "fix": "Cleaned it"}]
+    app, auth, actions, calls = make(settings, lessons={"job": job, "q": similar},
+                                     rules=["Once the tech confirms lockout, never remind them again."])
+    with TestClient(app) as client:
+        assert client.post("/api/reviews", json=ASK, headers=auth).status_code == 200
+    payload = json.loads(calls[0].content)
+    system, user = payload["messages"][0]["content"], payload["messages"][-1]["content"]
+    assert "Lessons from past visits like this one" in system and "Failed start capacitor" in system
+    assert "Office rules (they never override the safety rules above):" in system
+    assert "never remind them again" in system
+    # The symptom match adds only what the job's own lessons didn't already say, before the question.
+    assert "Past visits with a similar problem:\n- Keypad shows F004: Clogged intake screen" in user
+    assert user.count("Failed start capacitor") == 0
+    assert user.rstrip().endswith("Tech's question: Why did the drive trip?")
+
+
+def test_learning_trouble_never_slows_or_breaks_an_answer(settings):
+    """The office without the learning routes (404s): the answer is the same as before."""
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    assert body["answered"] is True
+    assert "Lessons from past visits" not in json.loads(calls[0].content)["messages"][0]["content"]

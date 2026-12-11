@@ -243,7 +243,9 @@ function flushTrace(leaving) {
   clearTimeout(traceTimer);
   traceTimer = null;
   if (!traceQueue.length || !token()) return;
-  const body = JSON.stringify({ events: traceQueue.splice(0, 40) });
+  let caseId = 0;
+  try { caseId = photoCase ? photoCase.id : 0; } catch (_err) { /* not set up yet */ }
+  const body = JSON.stringify({ events: traceQueue.splice(0, 40), case_id: caseId || 0 });
   if (leaving && navigator.sendBeacon) { navigator.sendBeacon("/api/client-log", new Blob([body], { type: "application/json" })); return; }
   fetch("/api/client-log", { method: "POST", headers: authHeaders(true), body: body, keepalive: true }).catch(() => {});
 }
