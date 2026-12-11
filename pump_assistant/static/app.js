@@ -1786,7 +1786,8 @@ let recognizer = null;
 
 let micWanted = localStorage.getItem("pa_mic") !== "0";  // on unless the tech turned it off
 let asking = false;
-let quickEnds = 0;      // listening that ended at once, in a row
+let quickEnds = 0;
+let stuckCount = 0;     // listens in a row that heard nothing for 10 s      // listening that ended at once, in a row
 let micStopped = false; // the phone kept refusing to listen: say so plainly  // a question is on its way: don't listen (desk noise would become a second question)
 
 function micOn(on) {
@@ -1830,7 +1831,9 @@ function startConversation() {
 
 /** After Pump Manager's answer is read: listen again if the tech is talking hands-free. */
 function keepTalking() {
-  if (talking && !voiceEnabled) listen();
+  // A short pause first: iPhone needs a moment to switch from playing the answer to recording, or it can
+  // start "listening" and hear nothing at all (seen in the trace: no words, no end, for over a minute).
+  if (talking && !voiceEnabled) setTimeout(listen, 600);
 }
 
 function listen() {
@@ -1847,17 +1850,53 @@ function listen() {
   r.continuous = false;
   let heard = "";
   let refused = false;
+  let lastSound = Date.now();
+  let finished = false;
   r.onresult = (ev) => {
     if (document.activeElement === $("caption")) return;  // the tech is typing: never overwrite it
-    if (!heard) { primeAnswer(); trace("mic-hearing"); }  // they started talking: get the Mac reading now
+    if (!heard) { primeAnswer(); trace("mic-hearing"); stuckCount = 0; }  // they started talking: get the Mac reading now
     heard = Array.from(ev.results).map((res) => res[0].transcript).join(" ").trim();
     $("caption").value = micText = heard;
+    lastSound = Date.now();
   };
+  // Watchdog: iPhone sometimes never ends a listen. Heard words then 2 s of quiet: that's the question, send it.
+  // Nothing at all for 10 s: the mic is stuck; start it again.
+  const watchdog = setInterval(() => {
+    if (recognizer !== r || finished) { clearInterval(watchdog); return; }
+    const quiet = Date.now() - lastSound;
+    if (heard && quiet > 2000) {
+      trace("mic-watchdog", "no end after speech; sending");
+      clearInterval(watchdog);
+      try { r.stop(); } catch (_err) { /* already stopping */ }
+      setTimeout(() => { if (!finished) r.onend(); }, 800);  // stop() didn't bring onend: finish it ourselves
+    } else if (!heard && quiet > 12000) {
+      stuckCount += 1;
+      trace("mic-watchdog", "stuck: nothing heard for 12 s (" + stuckCount + ")");
+      clearInterval(watchdog);
+      finished = true;
+      r.onend = null;
+      try { r.abort(); } catch (_err) { /* already stopped */ }
+      recognizer = null;
+      if (stuckCount >= 5) {  // ~1 minute of a mic that hears nothing: say so instead of pretending to listen
+        talking = false;
+        micStopped = true;
+        stuckCount = 0;
+        setPhotoStatus("The mic isn't hearing you. Tap the mic to try again, or type.", "error", true);
+        micOn(false);
+        return;
+      }
+      micOn(false);
+      setTimeout(listen, 400);
+    }
+  }, 500);
   r.onerror = (ev) => {
     trace("mic-error", ev.error + (ev.message ? " " + ev.message : ""));
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed") refused = true;
   };
   r.onend = () => {
+    if (finished) return;
+    finished = true;
+    clearInterval(watchdog);
     trace("mic-end", heard ? "heard: " + heard : "nothing heard");
     recognizer = null;
     micOn(false);
