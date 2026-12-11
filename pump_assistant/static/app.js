@@ -1227,8 +1227,10 @@ function renderThread(thread) {
     const role = msg.role === "manager" ? "manager" : "tech";
     const box = el("div", "msg " + role + (msg.pending ? " pending" : ""));
     box.append(el("b", "who", msg.role === "manager"
-      ? (msg.source === "local_ollama" ? "Pump Manager · fast answer" : "Pump Manager")
+      ? (msg.request_type === "briefing" ? "Pump Manager · pre-arrival briefing"
+        : msg.source === "local_ollama" ? "Pump Manager · fast answer" : "Pump Manager")
       : (msg.device_name || "You")));
+    if (msg.request_type === "briefing") box.classList.add("briefing");
     box.append(el("div", "bubble", msg.text || ""));
     const steps = msg.steps || [];
     if (steps.length) {
@@ -1248,8 +1250,11 @@ function renderThread(thread) {
       box.append(list);
     }
     threadEl.append(box);
-    if (msg.role === "manager" && !firstPaint && !spokenIds.has(msg.id)) {
+    // A briefing that came in before the page was open is still read once, the first time the job is opened.
+    const newBriefing = msg.request_type === "briefing" && !briefingHeard(msg.id);
+    if (msg.role === "manager" && (newBriefing || (!firstPaint && !spokenIds.has(msg.id)))) {
       spokenIds.add(msg.id);
+      if (msg.request_type === "briefing") markBriefingHeard(msg.id);
       const spoken = steps.map((step) => "Step " + step.n + ". " + step.text).join(" ");
       speakManager((msg.text || "") + (spoken ? " " + spoken : ""));
     } else if (msg.role === "manager") {
@@ -1278,6 +1283,35 @@ function renderThread(thread) {
 }
 
 let threadShape = "";
+
+/** Briefings this phone has read out (message ids), so each is read once even across reloads. */
+function briefingsHeard() {
+  try { return JSON.parse(localStorage.getItem("pa_briefings_heard") || "[]"); } catch (_err) { return []; }
+}
+function briefingHeard(id) { return briefingsHeard().includes(id); }
+function markBriefingHeard(id) {
+  try { localStorage.setItem("pa_briefings_heard", JSON.stringify(briefingsHeard().concat([id]).slice(-50))); } catch (_err) { /* private mode */ }
+}
+
+/** The tech picked a job: ask Pump Manager to look it over (manuals, client history, SCADA) before they get there. */
+async function askForBriefing(caseId) {
+  try {
+    const response = await fetch("/api/briefing", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ case_id: caseId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    trace("briefing", data.briefing || response.status);
+    if (!photoCase || photoCase.id !== caseId) return;
+    if (data.briefing === "requested") {
+      setPhotoStatus("Pump Manager is preparing a briefing for this job. It will be read out when it's ready.", "ok");
+    }
+  } catch (_err) {
+    trace("briefing", "no connection");
+  }
+}
+
 /** Scroll the thread to its newest message (after layout, so a just-opened sheet has its height). */
 function showLatest() {
   const body = threadEl.parentElement;
@@ -1428,6 +1462,7 @@ async function confirmJob(job, options) {
     }).catch(() => {});
   }
   pollThread();
+  askForBriefing(photoCase.id);
 }
 
 function showLoaded(title, sub, extra) {

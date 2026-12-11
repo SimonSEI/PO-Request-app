@@ -36,6 +36,7 @@ class Settings:
     local_ai_photos: int = 1
     local_ai_image_edge: int = 1024
     local_ai_prime: bool = True
+    pre_arrival_briefing: bool = True
     tts_voice: str = "andrew"
     local_tts_url: str = ""
     local_tts_key: str = ""
@@ -80,6 +81,8 @@ class Settings:
             local_ai_timeout_s=max(1.0, _float("LOCAL_AI_TIMEOUT_S", 30.0)),
             local_ai_photos=max(0, min(_int("LOCAL_AI_PHOTOS", 1), 4)),
             local_ai_prime=os.environ.get("LOCAL_AI_PRIME", "true").strip().lower() not in ("0", "false", "no", "off"),
+            pre_arrival_briefing=os.environ.get("PRE_ARRIVAL_BRIEFING", "true").strip().lower()
+            not in ("0", "false", "no", "off"),
             local_ai_image_edge=max(384, min(_int("LOCAL_AI_IMAGE_EDGE", 1024), 1600)),
             tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
             tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",

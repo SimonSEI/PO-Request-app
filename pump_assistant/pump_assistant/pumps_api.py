@@ -188,8 +188,8 @@ class PumpsClient:
             raise DisallowedAction("request_review does not take " + ", ".join(sorted(extra)))
         self._case_id(body, "request_review")
         kind = body.get("request_type")
-        if kind not in ("ask", "visit_done", "followup"):
-            raise DisallowedAction("request_type is ask, visit_done, or followup")
+        if kind not in ("ask", "visit_done", "followup", "brief"):
+            raise DisallowedAction("request_type is ask, visit_done, followup, or brief")
         question = body.get("question") or ""
         if not isinstance(question, str) or len(question) > 2000:
             raise DisallowedAction("question must be at most 2000 characters")

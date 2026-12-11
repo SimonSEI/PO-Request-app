@@ -333,6 +333,42 @@ def create_app(
         task.add_done_callback(prime_tasks.discard)
         return {"primed": "started"}
 
+    briefs: dict[int, float] = {}  # case_id -> when this server last asked the Office for its briefing
+
+    @app.post("/api/briefing")
+    async def ask_for_briefing(request: Request):
+        """The tech picked a job (usually on the way there): ask Pump Manager for a pre-arrival briefing, so it
+        looks over the manuals, Jobber history, past problems and SCADA before anyone is waiting on it. The
+        Office keeps one per job per 12 hours, so a reload or a second tech doesn't ask twice."""
+        found = device_from(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        case_id = _case_from(await _json_body(request))
+        if case_id <= 0:
+            return JSONResponse({"error": "Give case_id"}, status_code=400)
+        if not settings.pre_arrival_briefing:
+            return {"briefing": "off"}
+        now = time.monotonic()
+        if now - briefs.get(case_id, -1e9) < 600:
+            return {"briefing": "already"}
+        briefs[case_id] = now
+        while len(briefs) > 500:
+            briefs.pop(next(iter(briefs)))
+        try:
+            saved = await pumps.request_review(case_id=case_id, request_type="brief", question="", photo_ids=[],
+                                               device_name=found["name"])
+        except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            briefs.pop(case_id, None)  # try again next time the job is picked
+            log.warning("Briefing for job %s not asked (%s)", case_id, type(exc).__name__)
+            return JSONResponse({"error": "Pump Manager couldn't be asked for a briefing just now"}, status_code=502)
+        review = (saved or {}).get("review") or {}
+        webhook = (saved or {}).get("webhook")
+        log.info("Briefing for job %s: %s (webhook %s)", case_id,
+                 "already asked" if review.get("existing") else "asked", webhook)
+        return {"briefing": "answered" if review.get("status") == "answered" else
+                ("already" if review.get("existing") else "requested"),
+                "review_id": review.get("id"), "webhook": webhook}
+
     @app.post("/api/scada/watch")
     async def scada_watch_route(request: Request):
         """Heartbeat while the tech is on a job: keep its SCADA station fresh on the Mac mini (read only).

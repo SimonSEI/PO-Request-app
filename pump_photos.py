@@ -19,7 +19,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo('America/New_York')
@@ -36,7 +36,19 @@ TECH_RADIUS_M = 200
 ADDRESS_RADIUS_M = 400
 ALTERNATIVE_RADIUS_M = 800
 SOURCES = ('interval', 'tap', 'upload')
-REQUEST_TYPES = ('ask', 'visit_done', 'followup')
+REQUEST_TYPES = ('ask', 'visit_done', 'followup', 'brief')
+# A pre-arrival briefing: asked for when a tech picks a job, so Pump Manager can look the job over before anyone is
+# waiting on it. One per job per BRIEF_FRESH_HOURS; a second tech (or a reload) gets the same one.
+BRIEF_FRESH_HOURS = 12
+BRIEF_RESEND_MINUTES = 20
+BRIEF_LABEL = 'Asked Pump Manager for a pre-arrival briefing'
+BRIEF_QUESTION = (
+    'Pre-arrival briefing: a tech has picked this job and is on the way. Before they get there, look over the job: '
+    "the pumps and controls on site, their manuals, the client's Jobber history and how we handle this client, notes "
+    'from past visits and past problems, and the latest SCADA readings if this site has a station. Reply with '
+    'reply_to_tech using this request_id, in under 150 words, read aloud to the tech: what equipment is there, what '
+    'went wrong before, what SCADA shows now, the likely causes to check first, and any parts or tools to bring. '
+    'Say plainly when something is unknown.')
 DIRECT_ACTIONS = (
     'upload_photo', 'set_photo_flags', 'reply_to_tech', 'request_review',
     'tick_steps', 'confirm_pump_location',
@@ -531,7 +543,9 @@ def create_review(conn, *, case_id, request_type, question, photo_ids, device_na
         raise ValueError(f'No job {case_id}')
     request_type = (request_type or '').strip().lower()
     if request_type not in REQUEST_TYPES:
-        raise ValueError('request_type is ask, visit_done, or followup')
+        raise ValueError('request_type is ask, visit_done, followup, or brief')
+    if request_type == 'brief':
+        return _create_brief(conn, case_id, device_name)
     question = (question or '').strip()[:2000]
     if request_type == 'ask' and not question:
         raise ValueError('Write the question for Pump Manager')
@@ -555,6 +569,58 @@ def create_review(conn, *, case_id, request_type, question, photo_ids, device_na
     conn.execute('UPDATE pump_tech_messages SET review_id=? WHERE id=?', (review_id, message_id))
     review = conn.execute('SELECT * FROM pump_photo_reviews WHERE id=?', (review_id,)).fetchone()
     return _review_public(review)
+
+
+def _age_minutes(created_at):
+    try:
+        then = datetime.strptime(str(created_at), '%Y-%m-%d %H:%M:%S').replace(tzinfo=TZ)
+    except ValueError:
+        return None
+    return (datetime.now(TZ) - then).total_seconds() / 60
+
+
+def _create_brief(conn, case_id, device_name):
+    """The job's pre-arrival briefing request. A fresh one (under BRIEF_FRESH_HOURS old) is reused, marked
+    existing=True; resend=True when it is still unanswered after BRIEF_RESEND_MINUTES, so Pump Manager is nudged
+    again rather than a second briefing being made."""
+    since = (datetime.now(TZ) - timedelta(hours=BRIEF_FRESH_HOURS)).strftime('%Y-%m-%d %H:%M:%S')
+    row = conn.execute(
+        "SELECT * FROM pump_photo_reviews WHERE case_id=? AND request_type='brief' AND created_at>=? "
+        'ORDER BY id DESC LIMIT 1', (case_id, since)).fetchone()
+    if row:
+        age = _age_minutes(row['created_at'])
+        resend = row['status'] == 'pending' and (age is None or age >= BRIEF_RESEND_MINUTES)
+        return {**_review_public(row), 'existing': True, 'resend': resend}
+    device_name = (device_name or '').strip()[:80]
+    created = now_text()
+    cur = conn.execute(
+        '''INSERT INTO pump_tech_messages (case_id, role, text, request_type, photo_ids, device_name, pending, created_at)
+           VALUES (?,?,?,?,?,?,1,?)''',
+        (case_id, 'tech', BRIEF_LABEL, 'brief', '[]', device_name, created))
+    message_id = cur.lastrowid
+    cur = conn.execute(
+        '''INSERT INTO pump_photo_reviews (case_id, request_type, question, photo_ids, device_name, message_id, status, created_at)
+           VALUES (?,?,?,?,?,?, 'pending', ?)''',
+        (case_id, 'brief', BRIEF_QUESTION, '[]', device_name, message_id, created))
+    review_id = cur.lastrowid
+    conn.execute('UPDATE pump_tech_messages SET review_id=? WHERE id=?', (review_id, message_id))
+    review = conn.execute('SELECT * FROM pump_photo_reviews WHERE id=?', (review_id,)).fetchone()
+    return {**_review_public(review), 'existing': False, 'resend': False}
+
+
+def briefing_of(reviews):
+    """The newest pre-arrival briefing among a job's reviews (newest first), or None."""
+    for review in reviews:
+        if review['request_type'] == 'brief':
+            return {
+                'review_id': review['id'],
+                'status': review['status'],
+                'requested_at': review['created_at'],
+                'text': review['reply_text'],
+                'message_id': review['reply_message_id'],
+                'replied_at': review['replied_at'],
+            }
+    return None
 
 
 def list_reviews(conn, *, status=None, case_id=None, limit=100):
@@ -584,13 +650,15 @@ def thread(conn, case_id):
     messages = [_message_public(r) for r in conn.execute(
         'SELECT * FROM pump_tech_messages WHERE case_id=? ORDER BY id', (case_id,))]
     reviews = list_reviews(conn, case_id=case_id, limit=200)
-    waiting = any(r['status'] == 'pending' for r in reviews)
+    # A briefing being prepared isn't the tech waiting on an answer: no "looking" spinner for it.
+    waiting = any(r['status'] == 'pending' and r['request_type'] != 'brief' for r in reviews)
     return {
         'case_id': case_id,
         'job_id': case_id,
         'title': case['title'] or '',
         'client_name': case['client_name'] or '',
         'waiting': waiting,
+        'briefing': briefing_of(reviews),
         'messages': messages,
         'reviews': reviews,
     }
@@ -627,14 +695,18 @@ def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None, source=''
         if not review:
             raise ValueError(f'No review {rid} on job {case_id}')
     else:
+        # No request_id: the tech's newest open question, else an open briefing.
         review = conn.execute(
-            "SELECT * FROM pump_photo_reviews WHERE case_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+            "SELECT * FROM pump_photo_reviews WHERE case_id=? AND status='pending' "
+            "ORDER BY request_type='brief', id DESC LIMIT 1",
             (case_id,)).fetchone()
     created = now_text()
     cur = conn.execute(
         '''INSERT INTO pump_tech_messages (case_id, role, text, request_type, steps_json, review_id, pending, source, created_at)
            VALUES (?,?,?,?,?,?,0,?,?)''',
-        (case_id, 'manager', text, 'interim' if interim else 'reply', json.dumps(parsed),
+        (case_id, 'manager', text,
+         'interim' if interim else ('briefing' if review and review['request_type'] == 'brief' else 'reply'),
+         json.dumps(parsed),
          review['id'] if review else None, source, created))
     message_id = cur.lastrowid
     if review and not interim:

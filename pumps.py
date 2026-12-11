@@ -19597,7 +19597,7 @@ PM_AGENT_ACTIONS = {
                         {'photo_id': 'the photo', 'relevant': 'true | false', 'hidden': 'true | false',
                          'for_invoice': 'true | false', 'reviewed': 'true | false', 'note': 'optional short note'}),
     'request_review': ('A tech question, visit-done, or follow-up for Pump Manager, with a short list of photo ids.',
-                       {'case_id': 'the job', 'request_type': 'ask | visit_done | followup', 'question': 'what the tech said',
+                       {'case_id': 'the job', 'request_type': 'ask | visit_done | followup | brief (pre-arrival briefing: one per job per 12 h; the question is filled in)', 'question': 'what the tech said',
                         'photo_ids': 'optional ids (last distinct frames plus tapped photos)', 'device_name': 'which phone',
                         'notify': 'optional; false skips the Pump Manager webhook (the Pump Assistant is answering it)'}),
     'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job.",
@@ -20269,6 +20269,7 @@ def run_photo_action(body):
     if not isinstance(body, dict):
         raise ValueError('Not an action')
     action = str(body.get('type') or '')
+    already = False
     conn = _conn()
     try:
         if action == 'upload_photo':
@@ -20307,12 +20308,19 @@ def run_photo_action(body):
                 question=str(body.get('question') or ''), photo_ids=body.get('photo_ids') or [],
                 device_name=str(body.get('device_name') or ''))
             who = review.get('device_name') or 'Field tech'
-            label = {'ask': 'Asked Pump Manager', 'visit_done': 'Visit done', 'followup': 'Told Pump Manager'}.get(
-                review['request_type'], 'Asked Pump Manager')
-            _event(conn, who, 'note', f"{label}: {review['question']}"[:500], case_id=int(cid))
+            if review['request_type'] == 'brief':
+                if not review.get('existing'):
+                    _event(conn, who, 'note', pump_photos.BRIEF_LABEL, case_id=int(cid))
+            else:
+                label = {'ask': 'Asked Pump Manager', 'visit_done': 'Visit done', 'followup': 'Told Pump Manager'}.get(
+                    review['request_type'], 'Asked Pump Manager')
+                _event(conn, who, 'note', f"{label}: {review['question']}"[:500], case_id=int(cid))
             conn.commit()
             # notify=false: the Pump Assistant's own fast model is answering it, so Pump Manager isn't called.
             notify = body.get('notify', True) is not False
+            if review.get('existing') and not review.get('resend'):
+                notify = False  # this job's briefing was already asked for: Pump Manager has it
+                already = True
         elif action == 'reply_to_tech':
             cid = body.get('case_id')
             if not str(cid).isdigit():
@@ -20353,7 +20361,7 @@ def run_photo_action(body):
         raise
     finally:
         conn.close()
-    webhook = _notify_review(review) if notify else 'skipped'
+    webhook = _notify_review(review) if notify else ('already' if already else 'skipped')
     return {'action': 'request_review', 'case_id': review['case_id'], 'review': review, 'webhook': webhook}
 
 

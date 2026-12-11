@@ -543,6 +543,7 @@ body.is-offline { --safe-t: calc(env(safe-area-inset-top, 0px) + 40px); }
 .msg.tech .bubble { background: var(--accent-fill); color: var(--on-accent); border-bottom-right-radius: 6px; }
 .msg.manager { align-self: stretch; max-width: 100%; }
 .msg.manager .bubble { background: var(--card); color: var(--text); border-bottom-left-radius: 6px; box-shadow: var(--shadow); }
+.msg.briefing .bubble { box-shadow: inset 3px 0 0 var(--accent), var(--shadow); }
 .msg.pending .bubble { opacity: 0.7; }
 .steps { margin-top: var(--s2); background: var(--card); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
 .steps-head { display: flex; justify-content: space-between; align-items: center; padding: var(--s3) var(--s4) var(--s1); font-size: 13px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--text-3); }

@@ -39,6 +39,8 @@ SYSTEM_PROMPT = (
     "parts, warranty, scheduling, or real diagnosis of a fault you can't settle from the photo. To hand off, "
     "start your reply with HANDOFF: then one short spoken line saying you're checking with Pump Manager, plus one "
     "quick safe thing to check meanwhile if there is one.\n"
+    "If Pump Manager's pre-arrival briefing below already answers the question, answer from it yourself instead "
+    "of handing off.\n"
     "SCADA values are cached snapshots; if one matters, say how old it is. "
     "If wiring or a drive is involved, remind them to lock out first. Never suggest starting, stopping, resetting "
     "or changing settings through SCADA; it is read only."
@@ -161,12 +163,24 @@ def _scada_note(report: dict | None) -> str:
 def _thread_lines(thread: Any, limit: int = 4) -> str:
     messages = ((thread or {}).get("thread") or thread or {}).get("messages") if isinstance(thread, dict) else None
     lines = []
-    for msg in (messages or [])[-limit:]:
+    # The briefing is given on its own (in the system prompt), so it isn't repeated here.
+    messages = [m for m in (messages or []) if m.get("request_type") not in ("brief", "briefing")]
+    for msg in messages[-limit:]:
         who = "Pump Manager" if msg.get("role") == "manager" else "Tech"
         text = " ".join(str(msg.get("text") or "").split())[:240]
         if text:
             lines.append(f"{who}: {text}")
     return "\n".join(lines)
+
+
+def briefing_text(thread: Any) -> str:
+    """Pump Manager's answered pre-arrival briefing on the job's thread, or ""."""
+    if not isinstance(thread, dict):
+        return ""
+    briefing = (thread.get("thread") or thread).get("briefing")
+    if not isinstance(briefing, dict) or briefing.get("status") != "answered":
+        return ""
+    return " ".join(str(briefing.get("text") or "").split())[:1500]
 
 
 def _job_notes(context: str) -> str:
@@ -204,6 +218,9 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
         f"{job.get('address') or ''}, status {job.get('status') or 'unknown'}.",
         "Job notes: " + _job_notes(prop.get("context")),
     ])
+    briefing = briefing_text(history)
+    if briefing:  # changes once, when it lands, so the Mac can still reuse what it read
+        system += "\n\nPump Manager's pre-arrival briefing for this job (from the manuals and client history): " + briefing
     parts: list[str] = []
     earlier = _thread_lines(history)
     if earlier:

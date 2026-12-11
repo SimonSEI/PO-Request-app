@@ -9402,6 +9402,72 @@ class PhotoApiTest(unittest.TestCase):
         self.assertEqual((answered['status'], answered['reply_text']), ('answered', 'Seal kit 12-345, see manual p. 40.'))
         self.assertEqual([m['source'] for m in thread['messages'] if m['role'] == 'manager'], ['local_ollama', ''])
 
+    def test_pre_arrival_briefing_is_asked_once_and_answered_into_the_thread(self):
+        """Picking a job asks Pump Manager for a briefing: one per job per 12 h, no "looking" spinner, and Pump
+        Manager's reply becomes the thread's briefing (Dec 2026)."""
+        cid = self._case()
+        act = lambda body: self.c.post('/pumps/api/agent/actions', json=body, headers=self.H)
+        hooks = []
+        import os
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_URL'] = 'https://pm.example/review'
+        self.addCleanup(os.environ.pop, 'PUMP_MANAGER_REVIEW_WEBHOOK_URL', None)
+        real_post = P.http_requests.post
+
+        class Ok:
+            status_code = 200
+
+        def fake_post(url, json=None, **kw):
+            hooks.append(json)
+            return Ok()
+        P.http_requests.post = fake_post
+        self.addCleanup(setattr, P.http_requests, 'post', real_post)
+        brief = {'type': 'request_review', 'case_id': cid, 'request_type': 'brief', 'device_name': 'Tech iPhone'}
+        first = act(brief).get_json()
+        self.assertEqual(first['webhook'], 'sent')
+        self.assertEqual(hooks[0]['request_type'], 'brief')
+        self.assertIn('Pre-arrival briefing', hooks[0]['question'])
+        rid = first['review']['id']
+        again = act(brief).get_json()  # a reload, or a second tech on the same job
+        self.assertEqual((again['webhook'], again['review']['id']), ('already', rid))
+        self.assertEqual(len(hooks), 1)
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        self.assertFalse(thread['waiting'])
+        self.assertEqual((thread['briefing']['review_id'], thread['briefing']['status']), (rid, 'pending'))
+        # A question asked meanwhile is answered first by a reply without request_id; the briefing stays open.
+        ask = act({'type': 'request_review', 'case_id': cid, 'request_type': 'ask', 'question': 'Breaker?',
+                   'notify': False}).get_json()
+        act({'type': 'reply_to_tech', 'case_id': cid, 'text': 'Check the main breaker.'})
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        statuses = {r['id']: r['status'] for r in thread['reviews']}
+        self.assertEqual((statuses[ask['review']['id']], statuses[rid]), ('answered', 'pending'))
+        reply = act({'type': 'reply_to_tech', 'case_id': cid, 'request_id': rid,
+                     'text': 'Two 15 hp Goulds, VFD tripped twice last summer. Bring a spare contactor.'}).get_json()
+        self.assertEqual(reply['message']['request_type'], 'briefing')
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        self.assertEqual(thread['briefing']['status'], 'answered')
+        self.assertIn('spare contactor', thread['briefing']['text'])
+        self.assertEqual(thread['briefing']['message_id'], reply['message']['id'])
+        self.assertEqual(act(brief).get_json()['webhook'], 'already')
+
+    def test_an_unanswered_briefing_is_sent_again_after_a_while(self):
+        import pump_photos as PP
+        cid = self._case()
+        conn = P._conn()
+        try:
+            first = PP.create_review(conn, case_id=cid, request_type='brief', question='', photo_ids=[])
+            self.assertFalse(first['existing'])
+            self.assertFalse(PP.create_review(conn, case_id=cid, request_type='brief', question='', photo_ids=[])['resend'])
+            old = (PP.datetime.now(PP.TZ) - PP.timedelta(minutes=30)).strftime('%Y-%m-%d %H:%M:%S')
+            conn.execute('UPDATE pump_photo_reviews SET created_at=? WHERE id=?', (old, first['id']))
+            again = PP.create_review(conn, case_id=cid, request_type='brief', question='', photo_ids=[])
+            self.assertEqual((again['id'], again['existing'], again['resend']), (first['id'], True, True))
+            stale = (PP.datetime.now(PP.TZ) - PP.timedelta(hours=13)).strftime('%Y-%m-%d %H:%M:%S')
+            conn.execute('UPDATE pump_photo_reviews SET created_at=? WHERE id=?', (stale, first['id']))
+            fresh = PP.create_review(conn, case_id=cid, request_type='brief', question='', photo_ids=[])
+            self.assertNotEqual(fresh['id'], first['id'])
+        finally:
+            conn.close()
+
     def test_agent_photos_flags_thread_and_location(self):
         import base64
         import pumps_page
