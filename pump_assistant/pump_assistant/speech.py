@@ -33,9 +33,29 @@ class SpeechError(RuntimeError):
     pass
 
 
+_NUM = r"(?:#|no\.?\s*|number\s+|id\s+)?\d+"
+_PHOTO_IN_BRACKETS = re.compile(r"\s*\((?:see\s+)?(?:photo|picture|image|still)s?\s*" + _NUM + r"[^)]*\)", re.I)
+_PHOTOS_NUMBERED = re.compile(r"\b(photo|picture|image|still)s\s*" + _NUM + r"(?:\s*(?:to|through|-|–|and|,|&)\s*" + _NUM + r")+",
+                              re.I)
+_PHOTO_NUMBERED = re.compile(r"\b(photo|picture|image|still)\s*" + _NUM + r"\b", re.I)
+_COUNTED = re.compile(r"\b(these|those|the|all|all of the)\s+\d+\s+(photos|pictures|images|stills)\b", re.I)
+
+
+def unnumber_photos(text: str) -> str:
+    """Photo numbers are database ids, meaningless to the tech: "photo 272 came through black" is read as
+    "one photo came through black", "Photos 282 to 285 show" as "The latest photos show"."""
+    text = _PHOTO_IN_BRACKETS.sub("", text)
+    text = _PHOTOS_NUMBERED.sub(lambda m: "the latest " + m.group(1).lower() + "s", text)
+    text = _PHOTO_NUMBERED.sub(lambda m: "one " + m.group(1).lower(), text)
+    text = _COUNTED.sub(lambda m: m.group(1) + " " + m.group(2), text)
+    # A sentence that now starts with "the latest photos" / "one photo": capital letter again.
+    return re.sub(r"(^|[.!?]\s+)(the latest|one) ", lambda m: m.group(1) + m.group(2)[0].upper() + m.group(2)[1:] + " ", text)
+
+
 def clean(text: str) -> str:
-    """Plain words to read: no markdown marks, links read as 'link', spaces tidied."""
+    """Plain words to read: no markdown marks, links read as 'link', no photo numbers, spaces tidied."""
     text = re.sub(r"https?://\S+", "link", str(text or ""))
+    text = unnumber_photos(text)
     text = re.sub(r"[*_`#>|~]+", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text[:MAX_CHARS]

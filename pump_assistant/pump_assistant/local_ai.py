@@ -44,6 +44,7 @@ SYSTEM_PROMPT = (
     "yourself, and if the tech only tells you something (a reading, a check done), acknowledge it in a few words "
     "and give the next step.\n"
     "Never repeat a check the tech says is done or a step you already gave; move on to the next one.\n"
+    "Never say photo numbers or ids; say \"this photo\" or \"the last photo\".\n"
     "SCADA values are cached snapshots; if one matters, say how old it is. "
     "If wiring or a drive is involved, remind them to lock out first. Never suggest starting, stopping, resetting "
     "or changing settings through SCADA; it is read only."

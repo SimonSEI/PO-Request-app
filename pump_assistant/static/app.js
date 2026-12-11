@@ -309,10 +309,23 @@ function audioMode(type) {
   } catch (_err) { /* not supported */ }
 }
 
+/** Photo numbers are database ids, meaningless out loud (the server's voice drops them the same way). */
+function unnumberPhotos(text) {
+  const num = "(?:#|no\\.?\\s*|number\\s+|id\\s+)?\\d+";
+  return String(text)
+    .replace(new RegExp("\\s*\\((?:see\\s+)?(?:photo|picture|image|still)s?\\s*" + num + "[^)]*\\)", "gi"), "")
+    .replace(new RegExp("\\b(photo|picture|image|still)s\\s*" + num + "(?:\\s*(?:to|through|-|–|and|,|&)\\s*" + num + ")+", "gi"),
+      (_m, w) => "the latest " + w.toLowerCase() + "s")
+    .replace(new RegExp("\\b(photo|picture|image|still)\\s*" + num + "\\b", "gi"), (_m, w) => "one " + w.toLowerCase())
+    .replace(/\b(these|those|the|all)\s+\d+\s+(photos|pictures|images|stills)\b/gi, "$1 $2")
+    .replace(/(^|[.!?]\s+)(the latest|one) /g, (_m, a, b) => a + b[0].toUpperCase() + b.slice(1) + " ");
+}
+
 /** The phone's own voice, in sentence-sized pieces so it pauses like a person. onDone runs when it ends. */
 function phoneSay(text, onDone) {
   if (!window.speechSynthesis) { if (onDone) onDone(); return; }
   audioMode("playback");
+  text = unnumberPhotos(text);
   const turn = sayTurn;
   const voice = chosenVoice();
   const parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];

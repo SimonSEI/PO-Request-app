@@ -173,3 +173,12 @@ def test_the_macs_wav_voice_is_sent_as_wav():
     from pump_assistant.speech import media_type
     assert media_type(b"RIFF\x00\x00\x00\x00WAVEfmt ") == "audio/wav"
     assert media_type(b"ID3\x04\x00\x00\x00\x00\x00\x00") == "audio/mpeg"
+
+
+def test_photo_numbers_are_never_read_out():
+    from pump_assistant.speech import clean
+    assert clean("I don't see burn marks in these 8 photos, and photo 272 came through black.") == \
+        "I don't see burn marks in these photos, and one photo came through black."
+    assert clean("Thanks. Photos 282 to 285 show the trash can.") == "Thanks. The latest photos show the trash can."
+    assert clean("The gauge reads 58 psi (photo #276).") == "The gauge reads 58 psi."
+    assert clean("Step 2. Take one photo of the nameplate at 3 feet.") == "Step 2. Take one photo of the nameplate at 3 feet."
