@@ -106,6 +106,63 @@ def response_create(instructions: str | None = None) -> dict:
     return {"type": "response.create"}
 
 
+class VoiceRefused(ConnectionError):
+    """xAI turned the voice connection down. fatal: retrying soon will not help (no credit, bad key)."""
+
+    def __init__(self, message: str, *, fatal: bool = False, status: int | None = None):
+        super().__init__(message)
+        self.fatal = fatal
+        self.status = status
+
+
+def explain_refusal(status: int | None, body: str) -> VoiceRefused:
+    """Turn xAI's answer to a failed voice handshake into words for the tech."""
+    low = (body or "").lower()
+    if status == 402 or any(w in low for w in ("credit", "spending limit", "billing", "payment", "quota")):
+        return VoiceRefused(
+            "Voice is out of credit. The xAI account needs credit added before the assistant can talk.",
+            fatal=True, status=status,
+        )
+    if status in (401, 403) or "api key" in low or "unauthorized" in low or "permission" in low:
+        return VoiceRefused(
+            "xAI rejected the voice key. Check XAI_API_KEY on the Pump Assistant service.",
+            fatal=True, status=status,
+        )
+    if status == 429:
+        return VoiceRefused("Voice is busy (rate limited). Trying again shortly.", status=status)
+    if status == 404 or "model" in low:
+        return VoiceRefused("xAI does not offer that voice model. Check XAI_REALTIME_MODEL.", fatal=True, status=status)
+    if status is None:
+        return VoiceRefused("Voice could not reach xAI. Trying again.")
+    return VoiceRefused(f"Voice did not connect (xAI answered {status}). Trying again.", status=status)
+
+
+async def probe_refusal(url: str, api_key: str, transport=None) -> VoiceRefused:
+    """Repeat the handshake as a plain HTTPS request to read xAI's status and error text.
+
+    The websockets library cannot parse xAI's chunked error replies ("transfer codings aren't
+    supported"), so without this the real reason (no credit, bad key) is lost.
+    """
+    import httpx
+
+    https = "https://" + url.split("://", 1)[1] if "://" in url else url
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Connection": "Upgrade",
+        "Upgrade": "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8, transport=transport) as client:
+            response = await client.get(https, headers=headers)
+    except Exception:
+        return explain_refusal(None, "")
+    if response.status_code == 101:
+        return VoiceRefused("Voice handshake failed, but xAI accepts the key now. Trying again.")
+    return explain_refusal(response.status_code, response.text[:500])
+
+
 class XAIConnection:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -122,12 +179,16 @@ class XAIConnection:
             conversation_id,
             base=self.settings.xai_base_url,
         )
-        self.ws = await websockets.connect(
-            url,
-            additional_headers={"Authorization": f"Bearer {self.settings.xai_api_key}"},
-            max_size=4_000_000,
-            open_timeout=10,
-        )
+        try:
+            self.ws = await websockets.connect(
+                url,
+                additional_headers={"Authorization": f"Bearer {self.settings.xai_api_key}"},
+                max_size=4_000_000,
+                open_timeout=10,
+            )
+        except Exception as exc:
+            refusal = await probe_refusal(url, self.settings.xai_api_key)
+            raise refusal from exc
         deadline = asyncio.get_running_loop().time() + 10
         while True:
             remaining = deadline - asyncio.get_running_loop().time()

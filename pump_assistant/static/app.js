@@ -243,9 +243,24 @@ function setStatus(text, kind) {
 }
 
 function setConn(state) {
-  const labels = { wait: "Connecting", ok: "Online", lost: "Reconnecting", offline: "Offline" };
+  const labels = { wait: "Connecting", ok: "Online", lost: "Reconnecting", offline: "Offline", down: "Voice down" };
   connText.textContent = labels[state] || state;
   connEl.className = "pill " + (state === "ok" ? "pill-ok" : state === "wait" ? "pill-wait" : "pill-bad");
+}
+
+let voiceDown = "";
+
+function showVoiceDown(reason) {
+  const first = voiceDown !== reason;
+  voiceDown = reason;
+  lostEl.hidden = true;
+  setConn("down");
+  setStatus(reason, "error");
+  if (first) {
+    addCaption("\n" + reason);
+    speak(reason);
+  }
+  if (loadedEl.querySelector(".spinner")) loadedEl.replaceChildren(icon("alert"), document.createTextNode("Can't load: " + reason));
 }
 
 function showLost() {
@@ -359,6 +374,12 @@ function connect() {
   ws.onclose = () => {
     ws = null;
     if (intentionalClose) return;
+    if (voiceDown) {
+      // xAI refused for a reason a quick retry won't fix (no credit, bad key): say it once, retry slowly.
+      setConn("down");
+      setTimeout(connect, 60000);
+      return;
+    }
     showLost();
     setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 5000);
@@ -406,6 +427,7 @@ function handle(msg) {
     return;
   }
   if (msg.type === "ready") {
+    voiceDown = "";
     hideLost();
     conversationId = msg.conversation_id || "";
     sessionStorage.setItem("pa_conversation", conversationId);
@@ -464,6 +486,10 @@ function handle(msg) {
   }
   if (msg.type === "property_loaded") {
     loadedEl.replaceChildren(icon("check"), document.createTextNode("Loaded " + msg.title));
+    return;
+  }
+  if (msg.type === "error" && msg.code === "voice" && msg.fatal) {
+    showVoiceDown(msg.error || "Voice is not available.");
     return;
   }
   if (msg.type === "error") {
@@ -636,7 +662,13 @@ $("property-form").addEventListener("submit", async (event) => {
   resultsEl.replaceChildren();
   const pick = (button) => {
     resultsEl.querySelectorAll(".pick").forEach((b) => b.classList.remove("on"));
-    loadedEl.replaceChildren(el("span", "spinner"), document.createTextNode("Loading " + button.querySelector(".pick-title").textContent));
+    const title = button.querySelector(".pick-title").textContent;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      loadedEl.replaceChildren(icon("alert"), document.createTextNode(
+        "Can't load " + title + ": " + (voiceDown || "the assistant isn't connected yet. Try again in a moment.")));
+      return;
+    }
+    loadedEl.replaceChildren(el("span", "spinner"), document.createTextNode("Loading " + title));
   };
   (data.jobs || []).forEach((job) => {
     const li = el("li");

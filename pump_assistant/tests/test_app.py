@@ -119,3 +119,46 @@ def test_directory_reports_upstream_error(tmp_path, settings):
         body = client.get("/api/directory", headers={"Authorization": "Bearer " + token}).json()
     assert body["pumps"] == []
     assert body["error"] == "Pumps rejected the key"
+
+
+def test_voice_refusal_reason_reaches_the_phone(tmp_path, settings):
+    from pump_assistant.realtime import VoiceRefused
+
+    class Refused(FakeXAI):
+        async def connect(self, conversation_id=None):
+            raise VoiceRefused("Voice is out of credit. The xAI account needs credit added.", fatal=True, status=402)
+
+    application = create_app(settings, realtime_factory=lambda _resume=None: Refused())
+    token = application.state.auth.mint("iPhone")
+    with TestClient(application) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "hello", "token": token})
+            msg = ws.receive_json()
+    assert msg == {"type": "error", "code": "voice", "fatal": True,
+                   "error": "Voice is out of credit. The xAI account needs credit added."}
+
+
+def test_probe_reads_xais_real_reason():
+    import asyncio
+
+    from pump_assistant.realtime import explain_refusal, probe_refusal
+
+    def answer(status, body):
+        seen = {}
+
+        def handler(request):
+            seen["url"] = str(request.url)
+            seen["auth"] = request.headers.get("authorization")
+            return httpx.Response(status, text=body)
+        return seen, httpx.MockTransport(handler)
+
+    seen, transport = answer(402, '{"error":"Your team has run out of credits."}')
+    refusal = asyncio.run(probe_refusal("wss://api.x.ai/v1/realtime?model=m", "k1", transport=transport))
+    assert refusal.fatal and "out of credit" in str(refusal)
+    assert seen["url"].startswith("https://api.x.ai/v1/realtime") and seen["auth"] == "Bearer k1"
+    seen, transport = answer(400, '{"error":"Incorrect API key provided."}')
+    refusal = asyncio.run(probe_refusal("wss://api.x.ai/v1/realtime", "k1", transport=transport))
+    assert refusal.fatal and "XAI_API_KEY" in str(refusal) and "k1" not in str(refusal)
+    assert not explain_refusal(429, "").fatal
+    assert not explain_refusal(503, "").fatal and "503" in str(explain_refusal(503, ""))
+    assert not explain_refusal(None, "").fatal

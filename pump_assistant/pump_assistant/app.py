@@ -19,7 +19,7 @@ from pump_assistant.latency import LatencyLog
 from pump_assistant.library_index import Library
 from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
-from pump_assistant.realtime import REALTIME_IMAGE_FINDING, XAIConnection
+from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
 from pump_assistant.vision import build_vision
@@ -423,9 +423,13 @@ def create_app(
         try:
             try:
                 await session.start()
+            except VoiceRefused as exc:
+                log.error("voice connect refused (status %s): %s", exc.status, exc)
+                await ws.send_json({"type": "error", "error": str(exc), "code": "voice", "fatal": exc.fatal})
+                return
             except Exception:
                 log.exception("voice connect failed")
-                await ws.send_json({"type": "error", "error": "Voice did not connect.", "code": "voice"})
+                await ws.send_json({"type": "error", "error": "Voice did not connect. Trying again.", "code": "voice"})
                 return
             await session.replay_keys(raw.get("replay_commits") or [])
             reader = asyncio.create_task(_xai_reader(session))
