@@ -241,6 +241,8 @@ SMTP_PORT = 587
 EMAIL_ADDRESS = os.environ.get('SMTP_EMAIL_ADDRESS', '')
 EMAIL_PASSWORD = os.environ.get('SMTP_EMAIL_PASSWORD', '')
 WEBSITE_URL = os.environ.get('WEBSITE_URL', 'http://localhost:5000')
+# The address techs are told to open, and that password setup links point to.
+OFFICE_APP_URL = (os.environ.get('OFFICE_APP_URL') or 'https://web-production-01609.up.railway.app').rstrip('/')
 
 # Email Configuration for PO Invoice Receiving (Gmail/Outlook IMAP)
 PO_EMAIL_ADDRESS = os.environ.get('PO_EMAIL_ADDRESS', '')
@@ -2360,6 +2362,48 @@ app.jinja_env.globals.update(format_po_number=format_po_number)
 app.jinja_env.globals.update(format_po_display=format_po_display)
 
 
+def login_when(value):
+    """'2026-12-11 15:04:00' -> 'Dec 11, 2026 at 3:04 PM'; empty -> 'Never logged in'."""
+    if not value:
+        return 'Never logged in'
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d'):
+        try:
+            d = datetime.strptime(str(value)[:19], fmt)
+            return d.strftime('%b %d, %Y') + ('' if fmt == '%Y-%m-%d' else d.strftime(' at %I:%M %p').replace(' 0', ' '))
+        except ValueError:
+            continue
+    return str(value)
+
+
+def tech_account_block(tech, tech_type=''):
+    """Account details + login buttons for one tech card on the Manage Techs pages.
+    tech is (id, username, full_name, email, created_date, last_login, role)."""
+    e = Markup.escape
+    tech_id, username, full_name, email_addr = tech[0], tech[1] or '', tech[2] or '', tech[3] or ''
+    last_login, role = tech[5], (tech[6] if len(tech) > 6 else None) or 'technician'
+    role_text = role.replace('_', ' ').title() + (f' · {tech_type.title()}' if tech_type else '')
+    acct = json.dumps({'id': tech_id, 'username': username, 'name': full_name or username, 'email': email_addr})
+    btn = 'type="button" class="acct-btn"'
+    rows = [
+        f'<div class="acct-row"><span class="acct-k">Username</span><span class="acct-v"><code class="acct-code">{e(username)}</code>'
+        f' <button {btn} title="Change username" onclick="event.stopPropagation(); renameUser({tech_id}, this.dataset.username)" '
+        f'data-username="{e(username)}">✏️ Change</button></span></div>',
+        f'<div class="acct-row"><span class="acct-k">Email</span><span class="acct-v">'
+        + (f'{e(email_addr)}' if email_addr else '<span class="acct-muted">None on file</span>') + '</span></div>',
+        f'<div class="acct-row"><span class="acct-k">Role</span><span class="acct-v">{e(role_text)}</span></div>',
+        f'<div class="acct-row"><span class="acct-k">Last login</span><span class="acct-v'
+        + ('' if last_login else ' acct-never') + f'">{e(login_when(last_login))}</span></div>',
+    ]
+    actions = (f'<div class="acct-actions"><button {btn} onclick="event.stopPropagation(); resetTechPassword({tech_id})">🔑 Reset password</button>'
+               + (f'<button {btn} onclick="event.stopPropagation(); sendSetupLink({tech_id}, this)">✉️ Email setup link</button>' if email_addr else '')
+               + '</div>')
+    return Markup(f'<div class="acct-box" onclick="event.stopPropagation()" data-acct-id="{tech_id}" data-acct="{e(acct)}">' + ''.join(rows) + actions + '</div>')
+
+
+app.jinja_env.filters['login_when'] = login_when
+app.jinja_env.globals.update(tech_account_block=tech_account_block)
+
+
 def normalize_text_for_matching(text):
     """
     Normalize text for fuzzy matching:
@@ -2933,7 +2977,7 @@ def forgot_password():
 
             # Token expires in 1 hour
             created_at = datetime.now()
-            expires_at = created_at.replace(hour=created_at.hour + 1)
+            expires_at = created_at + timedelta(hours=1)
 
             c.execute("""INSERT INTO password_reset_tokens
                         (user_id, token, created_at, expires_at)
@@ -3358,7 +3402,7 @@ def reset_tech_password():
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
         c = conn.cursor()
-        c.execute("SELECT username, full_name FROM users WHERE id = ? AND role = 'technician'", (data.get('tech_id'),))
+        c.execute("SELECT username, full_name, email FROM users WHERE id = ? AND role = 'technician'", (data.get('tech_id'),))
         tech = c.fetchone()
         if not tech:
             return jsonify({'success': False, 'error': 'Technician not found'})
@@ -3367,7 +3411,100 @@ def reset_tech_password():
     finally:
         conn.close()
     log_activity(session['username'], 'RESET_TECH_PASSWORD', 'user', data.get('tech_id'), f'Password reset for {tech[0]}')
-    return jsonify({'success': True, 'message': f'Password for {tech[1] or tech[0]} updated'})
+    return jsonify({'success': True, 'message': f'Password for {tech[1] or tech[0]} updated',
+                    'username': tech[0], 'full_name': tech[1] or tech[0], 'email': tech[2] or ''})
+
+
+SETUP_LINK_HOURS = 24
+
+
+def send_app_email(to, subject, body_html):
+    """Send one email: from the PO@ mailbox through Microsoft 365 when it is connected,
+    otherwise through SMTP if that is configured. Returns (ok, error)."""
+    if MS_GRAPH_ENABLED and PO_EMAIL_ADDRESS:
+        try:
+            r = http_requests.post(f"https://graph.microsoft.com/v1.0/users/{PO_EMAIL_ADDRESS}/sendMail", timeout=60,
+                                   headers={'Authorization': f'Bearer {_get_graph_access_token()}',
+                                            'Content-Type': 'application/json'},
+                                   json={'message': {'subject': subject,
+                                                     'body': {'contentType': 'HTML', 'content': body_html},
+                                                     'toRecipients': [{'emailAddress': {'address': to}}]},
+                                         'saveToSentItems': True})
+            if r.status_code < 400:
+                return True, ''
+            return False, f'Microsoft 365 said HTTP {r.status_code}'
+        except Exception as e:
+            return False, f'Could not reach Microsoft 365: {e}'
+    if EMAIL_ADDRESS and EMAIL_PASSWORD:
+        try:
+            msg = MIMEMultipart('alternative')
+            msg['Subject'], msg['From'], msg['To'] = subject, EMAIL_ADDRESS, to
+            msg.attach(MIMEText(body_html, 'html'))
+            with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
+                server.starttls()
+                server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+                server.send_message(msg)
+            return True, ''
+        except Exception as e:
+            return False, f'Email error: {e}'
+    return False, 'Email is not set up for the Office App (connect Microsoft 365 or SMTP)'
+
+
+def setup_link_email_html(full_name, username, link):
+    e = lambda v: str(Markup.escape(v or ''))
+    first = (full_name or username or '').split(' ')[0]
+    return f"""<html><body style="font-family:Arial,sans-serif;padding:20px;color:#0F172A">
+<div style="max-width:600px;margin:0 auto;background:#F8FAFC;padding:28px;border-radius:10px">
+  <h2 style="color:#1A5FA6;margin-top:0">Set your Office App password</h2>
+  <p>Hi {e(first)},</p>
+  <p>Your login for the Office App is ready. Tap the button below to choose your own password.</p>
+  <p><strong>Username:</strong> <code style="background:#fff;padding:2px 8px;border-radius:4px">{e(username)}</code></p>
+  <div style="text-align:center;margin:28px 0">
+    <a href="{e(link)}" style="background:#1A5FA6;color:#fff;padding:14px 28px;text-decoration:none;border-radius:6px;font-weight:bold;display:inline-block">Set my password</a>
+  </div>
+  <p style="color:#64748B;font-size:13px">Or copy this link:<br><span style="word-break:break-all">{e(link)}</span></p>
+  <p style="font-size:14px"><strong>Add the app to your home screen</strong><br>
+  iPhone (Safari): open {e(OFFICE_APP_URL)}, tap Share, then <em>Add to Home Screen</em>.<br>
+  Android (Chrome): open {e(OFFICE_APP_URL)}, tap the &#8942; menu, then <em>Add to Home screen</em> (or <em>Install app</em>).</p>
+  <p style="color:#94A3B8;font-size:12px;margin-top:24px">This link works once and expires in {SETUP_LINK_HOURS} hours.
+  If it expires, ask the office to send a new one.</p>
+</div></body></html>"""
+
+
+@app.route('/send_tech_setup_link', methods=['POST'])
+def send_tech_setup_link():
+    """Email a technician a one-time link to choose their own password (valid 24 hours)."""
+    if 'username' not in session or session['role'] != 'office':
+        return jsonify({'success': False, 'error': 'Access denied'}), 401
+    data = request.get_json(silent=True) or {}
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        c = conn.cursor()
+        c.execute("SELECT id, username, full_name, email FROM users WHERE id = ? AND role = 'technician'",
+                  (data.get('tech_id'),))
+        tech = c.fetchone()
+        if not tech:
+            return jsonify({'success': False, 'error': 'Technician not found'})
+        user_id, username, full_name, email_addr = tech
+        email_addr = (email_addr or '').strip()
+        if not email_addr:
+            return jsonify({'success': False, 'error': 'This technician has no email on file'})
+        token = secrets.token_urlsafe(32)
+        now = datetime.now()
+        # Older, unused links for this person stop working once a new one is sent.
+        c.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (user_id,))
+        c.execute("INSERT INTO password_reset_tokens (user_id, token, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                  (user_id, token, now.strftime('%Y-%m-%d %H:%M:%S'),
+                   (now + timedelta(hours=SETUP_LINK_HOURS)).strftime('%Y-%m-%d %H:%M:%S')))
+        conn.commit()
+    finally:
+        conn.close()
+    link = f"{OFFICE_APP_URL}/reset_password/{token}"
+    ok, err = send_app_email(email_addr, 'Set your Office App password', setup_link_email_html(full_name, username, link))
+    if not ok:
+        return jsonify({'success': False, 'error': err})
+    log_activity(session['username'], 'SEND_SETUP_LINK', 'user', user_id, f'Password setup link emailed to {username}')
+    return jsonify({'success': True, 'message': f'Setup link emailed to {email_addr} (valid {SETUP_LINK_HOURS} hours)'})
 
 
 @app.route('/edit_office_admin_password', methods=['POST'])
@@ -4862,13 +4999,13 @@ def manage_techs():
         c = conn.cursor()
 
         # Get all service technicians - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, NULL
+        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
                      FROM users WHERE role='technician' AND tech_type='service'
                      ORDER BY full_name ASC""")
         service_techs = c.fetchall()
 
         # Get all install technicians - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, NULL
+        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
                      FROM users WHERE role='technician' AND tech_type='install'
                      ORDER BY full_name ASC""")
         install_techs = c.fetchall()
@@ -4907,7 +5044,7 @@ def manage_service_techs():
         c = conn.cursor()
 
         # Get all service technicians (users with tech_type='service') - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, NULL
+        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
                      FROM users WHERE role='technician' AND tech_type='service'
                      ORDER BY full_name ASC""")
         service_techs = c.fetchall()
@@ -4939,7 +5076,7 @@ def manage_install_techs():
         c = conn.cursor()
 
         # Get all install technicians (users with tech_type='install') - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, NULL
+        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
                      FROM users WHERE role='technician' AND tech_type='install'
                      ORDER BY full_name ASC""")
         install_techs = c.fetchall()
@@ -4979,6 +5116,9 @@ def add_tech():
         if tech_type not in ['service', 'install']:
             return jsonify({'success': False, 'error': 'Tech type must be "service" or "install"'})
 
+        if len(password) < 6:
+            return jsonify({'success': False, 'error': 'Password must be at least 6 characters'})
+
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
 
@@ -4992,10 +5132,12 @@ def add_tech():
         c.execute("""INSERT INTO users (username, password, role, email, full_name, created_date, tech_type)
                      VALUES (?, ?, 'technician', ?, ?, ?, ?)""",
                   (username, generate_password_hash(password), email if email else None, full_name, now, tech_type))
+        tech_id = c.lastrowid
         conn.commit()
         conn.close()
 
-        return jsonify({'success': True, 'message': f'{"Service" if tech_type == "service" else "Install"} tech "{full_name}" created successfully'})
+        return jsonify({'success': True, 'message': f'{"Service" if tech_type == "service" else "Install"} tech "{full_name}" created successfully',
+                        'tech_id': tech_id, 'username': username, 'full_name': full_name, 'email': email or ''})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
 
@@ -7103,6 +7245,12 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
         </div>
     </div>
 
+    <div class="tech-search">
+        <span style="font-size:18px">🔍</span>
+        <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
+        <span class="tech-search-count" id="tech-search-count"></span>
+    </div>
+
     <div class="columns-container">
         {# SERVICE TECHNICIANS COLUMN #}
         <div class="column service-column">
@@ -7119,7 +7267,8 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                 </div>
                 <div class="form-group">
                     <label>Password</label>
-                    <input type="password" id="service-password" placeholder="Password">
+                    <input type="password" id="service-password" placeholder="Password (6+ characters)" autocomplete="new-password">
+                    <button type="button" class="pw-gen" onclick="genPasswordInto('service-password')">🎲 Generate readable password</button>
                 </div>
                 <div class="form-group">
                     <label>Email (Optional)</label>
@@ -7131,17 +7280,13 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
             <div>
                 {% if service_techs %}
                     {% for tech in service_techs %}
-                        <div class="tech-account" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
+                        <div class="tech-account" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
                             <h4>{{ tech[2] }}</h4>
                             <div class="tech-info">
                                 <span>📊 {{ tech_pos[tech[0]]|length }} PO(s)</span>
                                 <span style="color: #999;">Added: {{ tech[4][:10] }}</span>
                             </div>
-                            <div class="tech-creds">
-                                <p><strong>User:</strong> <span class="code">{{ tech[1] }}</span> <button type="button" onclick="event.stopPropagation(); renameUser({{ tech[0] }}, this.dataset.username)" data-username="{{ tech[1] }}" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">✏️ Change</button></p>
-                                <p><strong>Pass:</strong> <button type="button" onclick="event.stopPropagation(); resetTechPassword({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">🔑 Reset password</button></p>
-                                {% if tech[3] %}<p><strong>Email:</strong> {{ tech[3] }}</p>{% endif %}
-                            </div>
+                            {{ tech_account_block(tech, 'service') }}
                             <div class="tech-buttons">
                                 <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">📋 View POs</button>
                                 <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">🗑️ Delete</button>
@@ -7169,7 +7314,8 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                 </div>
                 <div class="form-group">
                     <label>Password</label>
-                    <input type="password" id="install-password" placeholder="Password">
+                    <input type="password" id="install-password" placeholder="Password (6+ characters)" autocomplete="new-password">
+                    <button type="button" class="pw-gen" onclick="genPasswordInto('install-password')">🎲 Generate readable password</button>
                 </div>
                 <div class="form-group">
                     <label>Email (Optional)</label>
@@ -7181,17 +7327,13 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
             <div>
                 {% if install_techs %}
                     {% for tech in install_techs %}
-                        <div class="tech-account" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
+                        <div class="tech-account" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
                             <h4>{{ tech[2] }}</h4>
                             <div class="tech-info">
                                 <span>📊 {{ tech_pos[tech[0]]|length }} PO(s)</span>
                                 <span style="color: #999;">Added: {{ tech[4][:10] }}</span>
                             </div>
-                            <div class="tech-creds">
-                                <p><strong>User:</strong> <span class="code">{{ tech[1] }}</span> <button type="button" onclick="event.stopPropagation(); renameUser({{ tech[0] }}, this.dataset.username)" data-username="{{ tech[1] }}" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">✏️ Change</button></p>
-                                <p><strong>Pass:</strong> <button type="button" onclick="event.stopPropagation(); resetTechPassword({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">🔑 Reset password</button></p>
-                                {% if tech[3] %}<p><strong>Email:</strong> {{ tech[3] }}</p>{% endif %}
-                            </div>
+                            {{ tech_account_block(tech, 'install') }}
                             <div class="tech-buttons">
                                 <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">📋 View POs</button>
                                 <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">🗑️ Delete</button>
@@ -7254,8 +7396,8 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
             .then(r => r.json())
             .then(data => {
                 if (data.success) {
-                    alert(data.message);
-                    location.reload();
+                    nameInput.value = usernameInput.value = passwordInput.value = emailInput.value = '';
+                    techCreated(data, password);
                 } else {
                     alert('Error: ' + data.error);
                 }
@@ -7343,17 +7485,6 @@ function renameUser(id, current) {
         .then(function(r){ return r.json(); })
         .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
         .catch(function(){ alert('Could not change the username - please try again'); });
-}
-function resetTechPassword(id, name) {
-    var pw = prompt('New password for ' + name + ' (at least 6 characters).\\nTell them the new password yourself - it will not be shown again.');
-    if (pw === null) return;
-    if (pw.trim().length < 6) { alert('Password must be at least 6 characters'); return; }
-    var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-    fetch('/reset_tech_password', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                   body: JSON.stringify({tech_id: id, password: pw.trim()})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){ alert(j.success ? j.message : ('Could not reset: ' + j.error)); })
-        .catch(function(){ alert('Could not reset the password - please try again'); });
 }
 </script>
 </body>
@@ -7608,6 +7739,12 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
         </div>
     </div>
 
+    <div class="tech-search">
+        <span style="font-size:18px">🔍</span>
+        <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
+        <span class="tech-search-count" id="tech-search-count"></span>
+    </div>
+
     <div class="card">
         <h2 style="color: #007bff; margin-bottom: 15px;">Add New Service Technician</h2>
         <div class="add-form">
@@ -7621,7 +7758,8 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
             </div>
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-password">Password</label>
-                <input type="password" id="new-tech-password" placeholder="Password" style="min-width: 150px;">
+                <input type="password" id="new-tech-password" placeholder="6+ characters" style="min-width: 150px;" autocomplete="new-password">
+                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">🎲 Generate</button>
             </div>
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-email">Email (Optional)</label>
@@ -7637,11 +7775,11 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
 
         {% if techs %}
             {% for tech in techs %}
-                <div class="tech-card" id="tech-card-{{ tech[0] }}">
+                <div class="tech-card" id="tech-card-{{ tech[0] }}" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}">
                     <div class="tech-header" onclick="toggleTech({{ tech[0] }})">
                         <div>
                             <h3>{{ tech[2] }}</h3>
-                            <div class="tech-stats">{{ tech_pos[tech[0]]|length }} PO(s) &nbsp;|&nbsp; Username: {{ tech[1] }} &nbsp;|&nbsp; Added: {{ tech[4][:10] }}</div>
+                            <div class="tech-stats">{{ tech_pos[tech[0]]|length }} PO(s) &nbsp;|&nbsp; Added: {{ (tech[4] or '')[:10] }}</div>
                         </div>
                         <div style="display: flex; gap: 8px; align-items: center;">
                             <span id="icon-{{ tech[0] }}">▼</span>
@@ -7649,12 +7787,8 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
                                     class="btn btn-danger" style="padding: 6px 14px; font-size: 13px;">Delete</button>
                         </div>
                     </div>
+                    <div style="padding: 0 15px 12px;">{{ tech_account_block(tech, 'service') }}</div>
                     <div class="tech-body" id="body-{{ tech[0] }}">
-                        <div style="background: #f0f7ff; padding: 12px; border-radius: 5px; margin-bottom: 15px; border-left: 4px solid #007bff;">
-                            <p style="color: #666; margin-bottom: 8px;"><strong>Username:</strong> <code style="background: white; padding: 2px 6px; border-radius: 3px;">{{ tech[1] }}</code> <button type="button" onclick="event.stopPropagation(); renameUser({{ tech[0] }}, this.dataset.username)" data-username="{{ tech[1] }}" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">✏️ Change</button></p>
-                            <p style="color: #666; margin-bottom: 8px;"><strong>Password:</strong> <button type="button" onclick="event.stopPropagation(); resetTechPassword({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">🔑 Reset password</button></p>
-                            <p style="color: #666; margin-bottom: 0;"><strong>Email:</strong> {{ tech[3] if tech[3] else "N/A" }}</p>
-                        </div>
                         {% if tech_pos[tech[0]] %}
                             <table>
                                 <thead>
@@ -7733,8 +7867,8 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
         .then(r => r.json())
         .then(data => {
             if (data.success) {
-                alert(data.message);
-                location.reload();
+                ['new-tech-name', 'new-tech-username', 'new-tech-password', 'new-tech-email'].forEach(function(i){ document.getElementById(i).value = ''; });
+                techCreated(data, password);
             } else {
                 alert('Error: ' + data.error);
             }
@@ -7768,17 +7902,6 @@ function renameUser(id, current) {
         .then(function(r){ return r.json(); })
         .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
         .catch(function(){ alert('Could not change the username - please try again'); });
-}
-function resetTechPassword(id, name) {
-    var pw = prompt('New password for ' + name + ' (at least 6 characters).\\nTell them the new password yourself - it will not be shown again.');
-    if (pw === null) return;
-    if (pw.trim().length < 6) { alert('Password must be at least 6 characters'); return; }
-    var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-    fetch('/reset_tech_password', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                   body: JSON.stringify({tech_id: id, password: pw.trim()})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){ alert(j.success ? j.message : ('Could not reset: ' + j.error)); })
-        .catch(function(){ alert('Could not reset the password - please try again'); });
 }
 </script>
 </body>
@@ -7905,6 +8028,12 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
         </div>
     </div>
 
+    <div class="tech-search">
+        <span style="font-size:18px">🔍</span>
+        <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
+        <span class="tech-search-count" id="tech-search-count"></span>
+    </div>
+
     <div class="card">
         <h2 style="color: #28a745; margin-bottom: 15px;">Add New Install Technician</h2>
         <div class="add-form">
@@ -7918,7 +8047,8 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
             </div>
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-password">Password</label>
-                <input type="password" id="new-tech-password" placeholder="Password" style="min-width: 150px;">
+                <input type="password" id="new-tech-password" placeholder="6+ characters" style="min-width: 150px;" autocomplete="new-password">
+                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">🎲 Generate</button>
             </div>
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-email">Email (Optional)</label>
@@ -7934,11 +8064,11 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
 
         {% if techs %}
             {% for tech in techs %}
-                <div class="tech-card" id="tech-card-{{ tech[0] }}">
+                <div class="tech-card" id="tech-card-{{ tech[0] }}" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}">
                     <div class="tech-header" onclick="toggleTech({{ tech[0] }})">
                         <div>
                             <h3>{{ tech[2] }}</h3>
-                            <div class="tech-stats">{{ tech_pos[tech[0]]|length }} PO(s) &nbsp;|&nbsp; Username: {{ tech[1] }} &nbsp;|&nbsp; Added: {{ tech[4][:10] }}</div>
+                            <div class="tech-stats">{{ tech_pos[tech[0]]|length }} PO(s) &nbsp;|&nbsp; Added: {{ (tech[4] or '')[:10] }}</div>
                         </div>
                         <div style="display: flex; gap: 8px; align-items: center;">
                             <span id="icon-{{ tech[0] }}">▼</span>
@@ -7946,12 +8076,8 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
                                     class="btn btn-danger" style="padding: 6px 14px; font-size: 13px;">Delete</button>
                         </div>
                     </div>
+                    <div style="padding: 0 15px 12px;">{{ tech_account_block(tech, 'install') }}</div>
                     <div class="tech-body" id="body-{{ tech[0] }}">
-                        <div style="background: #f0fff4; padding: 12px; border-radius: 5px; margin-bottom: 15px; border-left: 4px solid #28a745;">
-                            <p style="color: #666; margin-bottom: 8px;"><strong>Username:</strong> <code style="background: white; padding: 2px 6px; border-radius: 3px;">{{ tech[1] }}</code> <button type="button" onclick="event.stopPropagation(); renameUser({{ tech[0] }}, this.dataset.username)" data-username="{{ tech[1] }}" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">✏️ Change</button></p>
-                            <p style="color: #666; margin-bottom: 8px;"><strong>Password:</strong> <button type="button" onclick="event.stopPropagation(); resetTechPassword({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')" style="padding:2px 10px;font-size:12px;border:1px solid #CBD5E1;border-radius:5px;background:#fff;cursor:pointer;">🔑 Reset password</button></p>
-                            <p style="color: #666; margin-bottom: 0;"><strong>Email:</strong> {{ tech[3] if tech[3] else "N/A" }}</p>
-                        </div>
                         {% if tech_pos[tech[0]] %}
                             <table>
                                 <thead>
@@ -8030,8 +8156,8 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
         .then(r => r.json())
         .then(data => {
             if (data.success) {
-                alert(data.message);
-                location.reload();
+                ['new-tech-name', 'new-tech-username', 'new-tech-password', 'new-tech-email'].forEach(function(i){ document.getElementById(i).value = ''; });
+                techCreated(data, password);
             } else {
                 alert('Error: ' + data.error);
             }
@@ -8066,21 +8192,240 @@ function renameUser(id, current) {
         .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
         .catch(function(){ alert('Could not change the username - please try again'); });
 }
-function resetTechPassword(id, name) {
-    var pw = prompt('New password for ' + name + ' (at least 6 characters).\\nTell them the new password yourself - it will not be shown again.');
-    if (pw === null) return;
-    if (pw.trim().length < 6) { alert('Password must be at least 6 characters'); return; }
-    var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-    fetch('/reset_tech_password', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                   body: JSON.stringify({tech_id: id, password: pw.trim()})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){ alert(j.success ? j.message : ('Could not reset: ' + j.error)); })
-        .catch(function(){ alert('Could not reset the password - please try again'); });
-}
 </script>
 </body>
 </html>
 '''
+
+# Shared by the three Manage Techs pages: account details styles, the welcome /
+# reset-login modal, the readable password generator and the search filter.
+TECH_ACCOUNT_KIT = r'''<style>
+    .acct-box { background: #fff; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px; margin-top: 8px; font-size: 13px; font-family: 'Inter', Arial, sans-serif; cursor: default; }
+    .acct-row { display: flex; gap: 10px; align-items: center; padding: 3px 0; flex-wrap: wrap; }
+    .acct-k { color: #64748B; font-weight: 600; min-width: 78px; }
+    .acct-v { color: #0F172A; word-break: break-all; }
+    .acct-code { background: #F1F5F9; padding: 2px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+    .acct-muted { color: #94A3B8; font-style: italic; }
+    .acct-never { color: #B45309; font-weight: 600; }
+    .acct-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .acct-btn { padding: 4px 10px; font-size: 12px; border: 1px solid #CBD5E1; border-radius: 6px; background: #fff; cursor: pointer; font-family: inherit; }
+    .acct-btn:hover { background: #EFF6FF; border-color: #2563EB; }
+    .acct-btn:disabled { opacity: .6; cursor: wait; }
+    .tech-search { display: flex; gap: 10px; align-items: center; background: #fff; padding: 12px 16px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
+    .tech-search input { flex: 1; padding: 10px 12px; border: 2px solid #E2E8F0; border-radius: 8px; font-size: 15px; font-family: inherit; }
+    .tech-search input:focus { outline: none; border-color: #2563EB; }
+    .tech-search-count { color: #64748B; font-size: 13px; white-space: nowrap; }
+    .pw-gen { padding: 6px 10px; font-size: 12px; border: 1px solid #CBD5E1; border-radius: 6px; background: #fff; cursor: pointer; align-self: flex-start; }
+    #acct-modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 2000; overflow-y: auto; padding: 20px; font-family: 'Inter', Arial, sans-serif; }
+    #acct-modal.open { display: block; }
+    #acct-modal .am-card { background: #fff; max-width: 620px; margin: 30px auto; border-radius: 12px; padding: 24px; box-shadow: 0 12px 32px rgba(0,0,0,.2); }
+    #acct-modal h2 { font-size: 20px; color: #0F172A; margin-bottom: 4px; }
+    #acct-modal .am-sub { color: #64748B; font-size: 14px; margin-bottom: 16px; }
+    #acct-modal .am-field { margin-bottom: 12px; }
+    #acct-modal .am-field label { display: block; font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
+    #acct-modal .am-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    #acct-modal .am-big { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; background: #F1F5F9; padding: 6px 12px; border-radius: 6px; }
+    #acct-modal input[type=text] { flex: 1; min-width: 180px; padding: 8px 10px; font-size: 18px; font-family: ui-monospace, Menlo, Consolas, monospace; border: 2px solid #CBD5E1; border-radius: 6px; }
+    #acct-modal textarea { width: 100%; height: 230px; padding: 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
+    #acct-modal .am-btn { padding: 9px 16px; border-radius: 6px; border: none; font-weight: 700; font-size: 14px; cursor: pointer; font-family: inherit; }
+    #acct-modal .am-primary { background: #2563EB; color: #fff; }
+    #acct-modal .am-green { background: #16A34A; color: #fff; }
+    #acct-modal .am-plain { background: #E2E8F0; color: #0F172A; }
+    #acct-modal .am-btn:disabled { opacity: .55; cursor: not-allowed; }
+    #acct-modal .am-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    #acct-modal .am-status { margin-top: 10px; font-size: 14px; min-height: 20px; }
+    #acct-modal .am-ok { color: #15803D; }
+    #acct-modal .am-err { color: #B91C1C; }
+    #acct-modal .am-note { font-size: 12px; color: #64748B; margin-top: 6px; }
+</style>
+
+<div id="acct-modal" onclick="if (event.target === this) closeAcctModal()">
+  <div class="am-card">
+    <h2 id="am-title">Login details</h2>
+    <div class="am-sub" id="am-sub"></div>
+    <div class="am-field">
+      <label>Username</label>
+      <div class="am-line"><span class="am-big" id="am-username"></span></div>
+    </div>
+    <div class="am-field" id="am-pw-edit">
+      <label for="am-password">New password</label>
+      <div class="am-line">
+        <input type="text" id="am-password" autocomplete="off" spellcheck="false">
+        <button type="button" class="am-btn am-plain" onclick="document.getElementById('am-password').value = makeTempPassword()">🎲 Generate</button>
+        <button type="button" class="am-btn am-primary" id="am-save" onclick="saveAcctPassword()">Save password</button>
+      </div>
+      <div class="am-note">Saved securely (hashed). It can't be looked up later, so copy the welcome message now.</div>
+    </div>
+    <div class="am-field" id="am-pw-show" style="display:none">
+      <label>Password</label>
+      <div class="am-line"><span class="am-big" id="am-password-shown"></span></div>
+    </div>
+    <div class="am-field" id="am-msg-wrap" style="display:none">
+      <label for="am-message">Welcome message</label>
+      <textarea id="am-message" readonly></textarea>
+    </div>
+    <div class="am-buttons">
+      <button type="button" class="am-btn am-green" id="am-copy" onclick="copyWelcome()" style="display:none">📋 Copy Welcome Email</button>
+      <button type="button" class="am-btn am-primary" id="am-link" onclick="sendSetupLink(acctCurrent.id, this)" style="display:none">✉️ Send Password Setup Link</button>
+      <button type="button" class="am-btn am-plain" onclick="closeAcctModal()">Done</button>
+    </div>
+    <div class="am-note" id="am-link-note" style="display:none"></div>
+    <div class="am-status" id="am-status"></div>
+  </div>
+</div>
+
+<script>
+var ACCT_APP_URL = '__APP_URL__';
+var acctCurrent = null;
+var acctReloadOnClose = false;
+
+function acctCsrf() {
+    return (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
+}
+function acctInfo(id) {
+    var el = document.querySelector('[data-acct-id="' + id + '"]');
+    return el ? JSON.parse(el.getAttribute('data-acct')) : null;
+}
+function makeTempPassword() {
+    var words = ['Blue','Pump','Lake','Sun','Pine','Rock','Wave','Bird','Tree','Gold','Fish','Leaf','Moon','Star','Palm','Reef',
+                 'Bear','Wolf','Hawk','Rain','Snow','Sand','Corn','Mint','Plum','Lime','Kite','Boat','Dock','Bell','Lamp','Road'];
+    var r = new Uint32Array(3);
+    (window.crypto || window.msCrypto).getRandomValues(r);
+    return words[r[0] % words.length] + '-' + words[r[1] % words.length] + '-' + (100 + r[2] % 900);
+}
+function genPasswordInto(inputId) {
+    var el = document.getElementById(inputId);
+    el.type = 'text';
+    el.value = makeTempPassword();
+}
+function welcomeText(a, password) {
+    var first = (a.name || a.username || '').split(' ')[0];
+    return 'Subject: Your Office App login\n\n' +
+        'Hi ' + first + ',\n\n' +
+        'Your Office App account is ready. Here are your login details:\n\n' +
+        'App link: ' + ACCT_APP_URL + '\n' +
+        'Username: ' + a.username + '\n' +
+        'Password: ' + password + '\n\n' +
+        'Add the app to your home screen so it opens like a regular app:\n\n' +
+        'iPhone (Safari):\n' +
+        '  1. Open ' + ACCT_APP_URL + ' in Safari.\n' +
+        '  2. Tap the Share button (square with an arrow).\n' +
+        '  3. Tap "Add to Home Screen", then "Add".\n\n' +
+        'Android (Chrome):\n' +
+        '  1. Open ' + ACCT_APP_URL + ' in Chrome.\n' +
+        '  2. Tap the menu (three dots, top right).\n' +
+        '  3. Tap "Add to Home screen" (or "Install app"), then "Add".\n\n' +
+        'Sign in with the username and password above. If you have any trouble, just let the office know.\n\n' +
+        'Thanks!';
+}
+function acctStatus(text, ok) {
+    var el = document.getElementById('am-status');
+    el.textContent = text || '';
+    el.className = 'am-status ' + (ok ? 'am-ok' : 'am-err');
+}
+function showWelcome(password) {
+    document.getElementById('am-pw-edit').style.display = 'none';
+    document.getElementById('am-pw-show').style.display = '';
+    document.getElementById('am-password-shown').textContent = password;
+    document.getElementById('am-message').value = welcomeText(acctCurrent, password);
+    document.getElementById('am-msg-wrap').style.display = '';
+    document.getElementById('am-copy').style.display = '';
+}
+function openAcctModal(a, mode, password) {
+    acctCurrent = a;
+    document.getElementById('am-username').textContent = a.username;
+    document.getElementById('am-status').textContent = '';
+    document.getElementById('am-msg-wrap').style.display = 'none';
+    document.getElementById('am-copy').style.display = 'none';
+    document.getElementById('am-link').style.display = a.email ? '' : 'none';
+    var note = document.getElementById('am-link-note');
+    note.style.display = a.email ? '' : 'none';
+    note.textContent = a.email ? ('Or email ' + a.email + ' a one-time link to choose their own password (valid 24 hours).') : '';
+    if (mode === 'new') {
+        document.getElementById('am-title').textContent = '✅ ' + a.name + ' is set up';
+        document.getElementById('am-sub').textContent = 'Send them their login now - the password is not shown again after you close this.';
+        showWelcome(password);
+    } else {
+        document.getElementById('am-title').textContent = '🔑 Reset login for ' + a.name;
+        document.getElementById('am-sub').textContent = 'Pick a new password and save it, then copy the welcome message to send them.';
+        document.getElementById('am-pw-edit').style.display = '';
+        document.getElementById('am-pw-show').style.display = 'none';
+        document.getElementById('am-password').value = makeTempPassword();
+        document.getElementById('am-save').disabled = false;
+    }
+    document.getElementById('acct-modal').classList.add('open');
+}
+function closeAcctModal() {
+    document.getElementById('acct-modal').classList.remove('open');
+    if (acctReloadOnClose) location.reload();
+}
+function resetTechPassword(id) {
+    var a = acctInfo(id);
+    if (a) openAcctModal(a, 'reset');
+}
+function saveAcctPassword() {
+    var pw = document.getElementById('am-password').value.trim();
+    if (pw.length < 6) { acctStatus('Password must be at least 6 characters', false); return; }
+    var btn = document.getElementById('am-save');
+    btn.disabled = true;
+    fetch('/reset_tech_password', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': acctCsrf()},
+                                   body: JSON.stringify({tech_id: acctCurrent.id, password: pw})})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+            if (j.success) { acctStatus('✓ ' + j.message + '. Now copy the welcome message.', true); showWelcome(pw); }
+            else { btn.disabled = false; acctStatus('Could not reset: ' + j.error, false); }
+        })
+        .catch(function(){ btn.disabled = false; acctStatus('Could not reset the password - please try again', false); });
+}
+function copyWelcome() {
+    var ta = document.getElementById('am-message');
+    var done = function(){ acctStatus('✓ Welcome message copied - paste it into a text or email.', true); };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(ta.value).then(done, function(){ ta.select(); document.execCommand('copy'); done(); });
+    } else {
+        ta.removeAttribute('readonly'); ta.select(); document.execCommand('copy'); ta.setAttribute('readonly', ''); done();
+    }
+}
+function sendSetupLink(id, btn) {
+    var a = acctInfo(id) || acctCurrent;
+    if (!a || !a.email) { alert('This tech has no email on file.'); return; }
+    if (!confirm('Email ' + a.email + ' a link to set their own password? The link works once and expires in 24 hours.')) return;
+    if (btn) btn.disabled = true;
+    fetch('/send_tech_setup_link', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': acctCsrf()},
+                                    body: JSON.stringify({tech_id: a.id})})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+            if (btn) btn.disabled = false;
+            var open = document.getElementById('acct-modal').classList.contains('open');
+            if (open) acctStatus(j.success ? '✓ ' + j.message : ('Could not send: ' + j.error), j.success);
+            else alert(j.success ? j.message : ('Could not send: ' + j.error));
+        })
+        .catch(function(){ if (btn) btn.disabled = false; alert('Could not send the link - please try again'); });
+}
+// Called by the Add Tech forms once the account exists.
+function techCreated(data, password) {
+    acctReloadOnClose = true;
+    openAcctModal({id: data.tech_id, username: data.username, name: data.full_name, email: data.email || ''}, 'new', password);
+}
+function filterTechs(q) {
+    q = (q || '').trim().toLowerCase();
+    var cards = document.querySelectorAll('[data-search]');
+    var shown = 0;
+    cards.forEach(function(c){
+        var hit = !q || c.getAttribute('data-search').indexOf(q) !== -1;
+        c.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+    });
+    var count = document.getElementById('tech-search-count');
+    if (count) count.textContent = q ? (shown + ' of ' + cards.length + ' shown') : (cards.length + ' techs');
+}
+document.addEventListener('DOMContentLoaded', function(){ filterTechs(''); });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('acct-modal').classList.contains('open')) closeAcctModal(); });
+</script>
+'''.replace('__APP_URL__', OFFICE_APP_URL)
+MANAGE_TECHS_UNIFIED_TEMPLATE = MANAGE_TECHS_UNIFIED_TEMPLATE.replace('</body>', TECH_ACCOUNT_KIT + '</body>')
+MANAGE_SERVICE_TECHS_TEMPLATE = MANAGE_SERVICE_TECHS_TEMPLATE.replace('</body>', TECH_ACCOUNT_KIT + '</body>')
+MANAGE_INSTALL_TECHS_TEMPLATE = MANAGE_INSTALL_TECHS_TEMPLATE.replace('</body>', TECH_ACCOUNT_KIT + '</body>')
 
 JOB_MANAGEMENT_TEMPLATE = '''
 <!DOCTYPE html>
