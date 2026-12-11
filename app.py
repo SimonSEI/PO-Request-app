@@ -84,6 +84,10 @@ limiter = Limiter(
     storage_uri="memory://",
 )
 
+# The app icon (company logo) for browser tabs and phone home screens.
+import app_icon
+app_icon.init_app(app)
+
 @app.after_request
 def set_security_headers(response):
     response.headers['X-Content-Type-Options'] = 'nosniff'

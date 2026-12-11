@@ -47,6 +47,10 @@ app.config['WTF_CSRF_TIME_LIMIT'] = 43200  # 12 hour token lifetime
 app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken', 'X-CSRF-Token']
 csrf = CSRFProtect(app)
 
+# The app icon (company logo) for browser tabs and phone home screens.
+import app_icon
+app_icon.init_app(app, name='Stahlman-England Pumps', short_name='S-E Pumps')
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get('DATA_DIR', BASE_DIR)
 DB_PATH = os.path.join(DATA_DIR, 'pumps.db')
