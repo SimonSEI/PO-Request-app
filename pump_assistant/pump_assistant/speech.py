@@ -107,6 +107,11 @@ class Speech:
         self._cache_size = cache_size
 
     def voices(self) -> list[dict]:
+        """The voice the tech hears, by name: the Mac mini's when it is set up (am_michael -> Michael)."""
+        if self.local:
+            name = self.local.voice.split("_", 1)[-1].split("-")[-1].replace("MultilingualNeural", "")
+            name = name.replace("Neural", "").strip().title() or "Andrew"
+            return [{"id": DEFAULT_VOICE, "name": name}]
         return [{"id": k, "name": label} for k, (_v, label) in VOICES.items()]
 
     async def mp3(self, text: str, voice: str | None = None) -> bytes:

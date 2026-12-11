@@ -337,6 +337,8 @@ async function say(text, onDone) {
 
 configReady.then((cfg) => {
   if (cfg && cfg.tts && cfg.tts.enabled) tts = cfg.tts;
+  const named = cfg && cfg.tts && cfg.tts.voices && cfg.tts.voices[0];
+  if (named && named.name) document.querySelectorAll(".voice-name").forEach((node) => { node.textContent = named.name; });
 });
 if (window.speechSynthesis) {
   loadVoices();

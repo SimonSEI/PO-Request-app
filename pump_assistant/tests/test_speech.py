@@ -119,6 +119,7 @@ def test_andrew_comes_from_the_mac_mini_when_it_is_set_up(settings, caplog):
     token = application.state.auth.mint("Tech phone")
     with TestClient(application) as client:
         assert client.get("/health").json().get("local_voice_configured") is True
+        assert client.get("/api/config").json()["tts"]["voices"][0]["name"] == "Andrew"
         client.get("/api/me", headers={"Authorization": "Bearer " + token})
         r = client.get("/api/speech/stream", params={"text": "Check the intake.", "voice": "andrew"})
         assert r.status_code == 200 and r.content == b"ID3-mac-mp3"
