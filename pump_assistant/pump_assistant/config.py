@@ -40,6 +40,8 @@ class Settings:
     local_tts_key: str = ""
     local_tts_voice: str = "en-US-AndrewMultilingualNeural"
     local_tts_format: str = "mp3"
+    local_scada_url: str = ""
+    local_scada_key: str = ""
     local_tts_speed: float = 1.0
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
@@ -84,6 +86,8 @@ class Settings:
             local_tts_key=(os.environ.get("LOCAL_TTS_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
             local_tts_voice=os.environ.get("LOCAL_TTS_VOICE", "").strip() or "en-US-AndrewMultilingualNeural",
             # wav skips MP3 compression (the hiss heard on Michael); iPhone plays both.
+            local_scada_url=os.environ.get("LOCAL_SCADA_URL", "").strip().rstrip("/"),
+            local_scada_key=(os.environ.get("LOCAL_SCADA_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
             local_tts_format=os.environ.get("LOCAL_TTS_FORMAT", "").strip().lower() or "mp3",
             local_tts_speed=max(0.7, min(_float("LOCAL_TTS_SPEED", 1.0), 1.4)),
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),

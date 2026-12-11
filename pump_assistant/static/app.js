@@ -1272,6 +1272,50 @@ function jobLabel(job) {
  * Set the job photos go on. `pin` is true only for a pick made from the phone's own GPS match
  * while on site: that saves the pump's location. A pick from typed search never saves a pin.
  */
+// ---------- Keep the job's SCADA station fresh while the tech is on it (read only) ----------
+// The server asks our Mac mini to refresh the station's Argos snapshot about every 15 s for 5 minutes, and only
+// for jobs that have a SCADA station. A heartbeat every 2 minutes keeps it going; leaving the job stops it.
+let scadaCase = 0;
+let scadaTimer = null;
+let scadaWatching = false;
+
+async function watchScada(caseId) {
+  if (!caseId) return;
+  try {
+    const response = await fetch("/api/scada/watch", {
+      method: "POST", headers: authHeaders(true), body: JSON.stringify({ case_id: caseId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (caseId !== scadaCase) return;
+    scadaWatching = !!(response.ok && data.watching && data.watching.length);
+    if (!scadaWatching && scadaTimer) { clearInterval(scadaTimer); scadaTimer = null; }  // no station: stop asking
+  } catch (_err) { /* offline: the next heartbeat tries again */ }
+}
+
+function unwatchScada(caseId, leaving) {
+  if (!caseId) return;
+  const body = JSON.stringify({ case_id: caseId });
+  if (leaving && navigator.sendBeacon) {
+    navigator.sendBeacon("/api/scada/unwatch", new Blob([body], { type: "application/json" }));
+    return;
+  }
+  fetch("/api/scada/unwatch", { method: "POST", headers: authHeaders(true), body: body, keepalive: true }).catch(() => {});
+}
+
+function startScadaWatch(caseId) {
+  if (scadaCase && scadaCase !== caseId && scadaWatching) unwatchScada(scadaCase, false);
+  if (scadaTimer) clearInterval(scadaTimer);
+  scadaCase = caseId;
+  scadaWatching = false;
+  scadaTimer = setInterval(() => { if (!document.hidden) watchScada(scadaCase); }, 120000);
+  watchScada(caseId);
+}
+
+window.addEventListener("pagehide", () => { if (scadaWatching) unwatchScada(scadaCase, true); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && scadaWatching) watchScada(scadaCase);  // back on the job: refresh at once
+});
+
 async function confirmJob(job, options) {
   const pin = !!(options && options.pin);
   photoCase = {
@@ -1281,6 +1325,7 @@ async function confirmJob(job, options) {
     address: job.address || job.site || "",
   };
   photoConfirmed = true;
+  startScadaWatch(photoCase.id);
   heardThread = false;
   reviewSentAt = 0;
   reviewProblem = "";

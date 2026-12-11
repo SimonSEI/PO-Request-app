@@ -169,3 +169,21 @@ def test_vision_provider_ollama_uses_api_chat_without_thinking(settings):
     payload = json.loads(calls[0].content)
     assert str(calls[0].url) == "https://mac-mini.test/api/chat" and payload["think"] is False
     assert "What does the gauge read?" in payload["messages"][1]["content"] and len(payload["messages"][1]["images"]) == 1
+
+
+def test_asking_on_a_scada_job_keeps_its_station_fresh(settings):
+    import time
+    watched = []
+    settings = dataclasses.replace(settings, local_ai_url="https://mac-mini.test", local_ai_key=LOCAL_KEY,
+                                   local_scada_url="https://mac-mini.test", local_scada_key=LOCAL_KEY)
+    app = create_app(settings, pumps_transport=pumps_mock([]), local_ai_transport=local_mock([]),
+                     local_scada_transport=httpx.MockTransport(lambda r: watched.append(r) or httpx.Response(200)))
+    auth = {"Authorization": "Bearer " + app.state.auth.mint("Tech phone")}
+    with TestClient(app) as client:
+        assert client.post("/api/reviews", json=ASK, headers=auth).json()["answered"] is True
+        end = time.monotonic() + 2
+        while not watched and time.monotonic() < end:
+            time.sleep(0.02)
+    (sent,) = watched
+    assert str(sent.url) == "https://mac-mini.test/scada/watch"
+    assert json.loads(sent.content) == {"station": "Hodges Funeral Home", "ttl_seconds": 300}

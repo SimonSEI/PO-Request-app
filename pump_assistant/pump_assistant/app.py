@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -23,7 +24,7 @@ from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
 from pump_assistant.property import load_property
-from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
+from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, StationWatcher, build_scada, stations_for
 from pump_assistant.session import VoiceSession
 from pump_assistant.speech import LocalVoice, Speech, SpeechError, clean as clean_speech, media_type
 from pump_assistant.vision import build_vision
@@ -55,6 +56,7 @@ def create_app(
     realtime_factory=None,
     speech_synth=None,
     local_tts_transport=None,
+    local_scada_transport=None,
     local_ai_transport=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
@@ -68,6 +70,7 @@ def create_app(
         await app.state.local_ai.aclose()
         if app.state.speech.local:
             await app.state.speech.local.aclose()
+        await app.state.scada_watch.aclose()
         closer = getattr(app.state.vision, "aclose", None)
         if closer:
             await closer()
@@ -99,6 +102,26 @@ def create_app(
                               transport=local_tts_transport) if settings.local_tts_url else None)
     app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth,
                                        local=local_voice)
+    app.state.scada_watch = scada_watch = StationWatcher(settings.local_scada_url, settings.local_scada_key,
+                                                         transport=local_scada_transport)
+    job_stations: dict[int, tuple[float, list[str]]] = {}  # case_id -> (when, SCADA stations it matched)
+    app.state.job_stations = job_stations
+
+    def remember_stations(case_id: int, stations: list[str]) -> None:
+        job_stations[int(case_id)] = (time.monotonic(), stations)
+        while len(job_stations) > 500:
+            job_stations.pop(next(iter(job_stations)))
+
+    async def stations_of(case_id: int) -> list[str]:
+        """The SCADA stations a job matched (usually none), from the last 10 minutes or looked up once."""
+        seen = job_stations.get(int(case_id))
+        if seen and time.monotonic() - seen[0] < 600:
+            return seen[1]
+        loaded = await load_property(pumps, app.state.library, app.state.scada, case_id=int(case_id))
+        stations = stations_for(loaded.get("scada"))
+        remember_stations(case_id, stations)
+        return stations
+
     app.state.probe = dict(REALTIME_IMAGE_FINDING)
     app.state.realtime_factory = realtime_factory or (lambda _resume=None: XAIConnection(settings))
 
@@ -129,6 +152,7 @@ def create_app(
             "local_ai_configured": local_ai.configured,
             "local_ai_model": local_ai.model if local_ai.configured else "",
             "local_voice_configured": bool(app.state.speech.local),
+            "local_scada_configured": bool(settings.local_scada_url and settings.local_scada_key),
             "scada_provider": app.state.scada.name,
             "scada_read_only": True,
             "library": app.state.library.status,
@@ -242,7 +266,53 @@ def create_app(
         if not case_id and not q.strip():
             return JSONResponse({"error": "Give case_id or q"}, status_code=400)
         loaded = await load_property(pumps, app.state.library, app.state.scada, case_id=case_id, query=q)
+        if loaded.get("case_id"):
+            stations = stations_for(loaded.get("scada"))
+            remember_stations(loaded["case_id"], stations)
+            scada_watch.fire("watch", stations, ttl_seconds=300)  # only jobs with a SCADA station
         return {key: loaded[key] for key in ("title", "case_id", "job", "equipment", "scada", "error")}
+
+    def _case_from(body) -> int:
+        try:
+            return int((body or {}).get("case_id") or 0) if isinstance(body, dict) else 0
+        except (TypeError, ValueError):
+            return 0
+
+    async def _json_body(request: Request):
+        try:  # sendBeacon posts a Blob, so don't insist on the content type
+            return json.loads((await request.body()) or b"{}")
+        except ValueError:
+            return None
+
+    @app.post("/api/scada/watch")
+    async def scada_watch_route(request: Request):
+        """Heartbeat while the tech is on a job: keep its SCADA station fresh on the Mac mini (read only).
+        Jobs with no SCADA station send nothing to the Mac."""
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        case_id = _case_from(await _json_body(request))
+        if case_id <= 0:
+            return JSONResponse({"error": "Give case_id"}, status_code=400)
+        if not scada_watch.configured:
+            return {"watching": [], "configured": False}
+        try:
+            stations = await stations_of(case_id)
+        except Exception as exc:  # the Office is slow or down: the watcher just isn't asked this time
+            log.warning("SCADA watch: could not look up job %s (%s)", case_id, type(exc).__name__)
+            stations = []
+        scada_watch.fire("watch", stations, ttl_seconds=300)
+        return {"watching": stations, "configured": True}
+
+    @app.post("/api/scada/unwatch")
+    async def scada_unwatch_route(request: Request):
+        """The tech left the job (picked another, or closed the page): stop keeping its station fresh."""
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        case_id = _case_from(await _json_body(request))
+        seen = job_stations.get(case_id)
+        stations = seen[1] if seen else []
+        scada_watch.fire("unwatch", stations)
+        return {"unwatched": stations}
 
     @app.get("/api/directory")
     async def directory(request: Request):
@@ -409,6 +479,8 @@ def create_app(
                             case_id, type(exc).__name__)
             else:
                 speech.prepare(answer)  # Michael starts on the answer while it is being saved
+                remember_stations(case_id, stats.get("stations") or [])
+                scada_watch.fire("watch", stats.get("stations") or [], ttl_seconds=300)
                 try:
                     saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=question,
                                                        photo_ids=ids, device_name=found["name"], notify=False)

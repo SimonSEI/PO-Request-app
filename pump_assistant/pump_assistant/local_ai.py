@@ -197,4 +197,6 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     parts.append("Tech's question: " + question.strip())
     user = "\n\n".join(p for p in parts if p)[:4000]
     answer = await local.chat(SYSTEM_PROMPT + "\n\n" + job_facts, user, images)
-    return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images)}
+    from pump_assistant.scada import stations_for
+    return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images),
+                    "stations": stations_for(prop.get("scada"))}

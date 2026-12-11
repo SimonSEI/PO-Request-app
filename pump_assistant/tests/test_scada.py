@@ -233,3 +233,122 @@ def test_the_assistant_cannot_post_snapshots_or_commands():
     pumps = PumpsClient("https://pumps.test", "k", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
     with pytest.raises(DisallowedAction):
         asyncio.run(pumps._request("POST", "/pumps/api/agent/scada/snapshots", body={"station": "x", "live": {}}))
+
+
+# ── Active-job watching on the Mac mini ──────────────────────────────────────
+import dataclasses  # noqa: E402
+import json  # noqa: E402
+import time  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from pump_assistant.app import create_app  # noqa: E402
+from pump_assistant.scada import StationWatcher, stations_for  # noqa: E402
+
+WATCH_KEY = "mac-watch-secret-456"
+
+
+def _office():
+    def handler(request):
+        path = request.url.path
+        if path == "/pumps/api/agent/jobs/50":
+            return httpx.Response(200, json={"job": {"id": 50, "client_name": "Autumn Woods", "site": "1 Oak Ln"}})
+        if path == "/pumps/api/agent/jobs/41":
+            return httpx.Response(200, json={"job": {"id": 41, "client_name": "Hodges Funeral Home", "site": "100 Main"}})
+        if path == "/pumps/api/agent/scada":
+            return httpx.Response(200, json=RENEWAL)
+        return httpx.Response(404, json={"success": False})
+    return httpx.MockTransport(handler)
+
+
+def _mac(calls, mode="ok"):
+    def handler(request):
+        calls.append(request)
+        if mode == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        if mode == "500":
+            return httpx.Response(500, json={"error": "watcher crashed"})
+        return httpx.Response(200, json={"ok": True})
+    return httpx.MockTransport(handler)
+
+
+def _watch_app(settings, calls, mode="ok", configured=True):
+    if configured:
+        settings = dataclasses.replace(settings, local_scada_url="https://mac.test/", local_scada_key=WATCH_KEY)
+    application = create_app(settings, pumps_transport=_office(), local_scada_transport=_mac(calls, mode))
+    token = application.state.auth.mint("Tech phone")
+    return application, {"Authorization": "Bearer " + token}
+
+
+def _settle(calls, want, seconds=2.0):
+    """The watch is fire-and-forget: give the app's event loop a moment to send it."""
+    end = time.monotonic() + seconds
+    while len(calls) < want and time.monotonic() < end:
+        time.sleep(0.02)
+    time.sleep(0.05)
+
+
+def test_opening_a_scada_job_asks_the_mac_to_watch_its_station(settings):
+    calls = []
+    application, auth = _watch_app(settings, calls)
+    with TestClient(application) as client:
+        assert client.get("/health").json()["local_scada_configured"] is True
+        r = client.post("/api/scada/watch", json={"case_id": 50}, headers=auth)
+        assert r.status_code == 200 and r.json() == {"watching": ["Autumn Woods"], "configured": True}
+        _settle(calls, 1)
+        # Loading the job's property context also starts (refreshes) the watch.
+        assert client.get("/api/property", params={"case_id": 50}, headers=auth).status_code == 200
+        _settle(calls, 2)
+        assert client.post("/api/scada/unwatch", json={"case_id": 50}, headers=auth).json() == {"unwatched": ["Autumn Woods"]}
+        _settle(calls, 3)
+    assert [str(c.url) for c in calls] == ["https://mac.test/scada/watch"] * 2 + ["https://mac.test/scada/unwatch"]
+    assert all(c.method == "POST" and c.headers["authorization"] == "Bearer " + WATCH_KEY for c in calls)
+    assert json.loads(calls[0].content) == {"station": "Autumn Woods", "ttl_seconds": 300}
+    assert json.loads(calls[2].content) == {"station": "Autumn Woods"}
+
+
+def test_a_job_with_no_scada_station_never_reaches_the_mac(settings):
+    calls = []
+    application, auth = _watch_app(settings, calls)
+    with TestClient(application) as client:
+        assert client.post("/api/scada/watch", json={"case_id": 41}, headers=auth).json()["watching"] == []
+        assert client.get("/api/property", params={"case_id": 41}, headers=auth).status_code == 200
+        assert client.post("/api/scada/unwatch", json={"case_id": 41}, headers=auth).json() == {"unwatched": []}
+        _settle(calls, 1, seconds=0.3)
+    assert calls == []
+
+
+@pytest.mark.parametrize("mode", ["timeout", "500"])
+def test_a_slow_or_broken_watcher_never_fails_the_job(settings, mode, caplog):
+    calls = []
+    application, auth = _watch_app(settings, calls, mode=mode)
+    with TestClient(application) as client:
+        r = client.post("/api/scada/watch", json={"case_id": 50}, headers=auth)
+        assert r.status_code == 200 and r.json()["watching"] == ["Autumn Woods"]
+        prop = client.get("/api/property", params={"case_id": 50}, headers=auth)
+        assert prop.status_code == 200 and prop.json()["job"]["client_name"] == "Autumn Woods"
+        _settle(calls, 2)
+    assert len(calls) == 2
+    assert "SCADA watcher /scada/watch for Autumn Woods" in caplog.text
+    assert WATCH_KEY not in caplog.text
+
+
+def test_without_a_watcher_nothing_is_looked_up_or_sent(settings):
+    calls = []
+    application, auth = _watch_app(settings, calls, configured=False)
+    with TestClient(application) as client:
+        assert client.get("/health").json()["local_scada_configured"] is False
+        assert client.post("/api/scada/watch", json={"case_id": 50}, headers=auth).json() == {"watching": [], "configured": False}
+        assert client.post("/api/scada/watch", json={"case_id": 50}).status_code == 401
+    assert calls == []
+
+
+def test_the_watcher_only_ever_gets_watch_and_unwatch_notices():
+    watcher = StationWatcher("https://mac.test", WATCH_KEY, transport=_mac([]))
+    for path, body in [("/scada/start", {"station": "Autumn Woods"}), ("/scada/watch", {"station": "x", "setpoint": 60}),
+                       ("/system/1/write", {"station": "x"})]:
+        with pytest.raises(ScadaWriteBlocked):
+            asyncio.run(watcher._post(path, body))
+    assert stations_for({"matched": [{"client": "Autumn Woods"}, {"client": "Autumn Woods"}, {"site": "Well 2"}]}) == [
+        "Autumn Woods", "Well 2"]
+    assert stations_for(None) == [] and stations_for({"matched": []}) == []

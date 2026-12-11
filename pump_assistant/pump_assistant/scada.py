@@ -14,12 +14,18 @@ every write, start, stop, setpoint, and command.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 from urllib.parse import parse_qsl, urlsplit
 
+import httpx
+
 from pump_assistant.pumps_api import PumpsClient
+
+log = logging.getLogger(__name__)
 
 
 class ScadaWriteBlocked(Exception):
@@ -359,3 +365,79 @@ def build_scada(
     raise ValueError(
         f"Unknown SCADA_PROVIDER {provider_name!r}. This version has 'pumps' and the 'netbiter' stub."
     )
+
+
+# ── Active-job watching on our Mac mini (read only) ─────────────────────────
+# While a tech is on a job that has a SCADA station, the Mac mini's watcher keeps that station's Argos snapshot
+# fresh (about every 15 s) and posts it to the Office App, where answers already read it. Pump Assistant only
+# ever tells the watcher which station to watch or stop watching. Nothing here can command a pump.
+WATCH_PATHS = ("/scada/watch", "/scada/unwatch")
+
+
+def stations_for(report: dict | None, limit: int = 3) -> list[str]:
+    """The Office's names for the SCADA stations a job matched, or [] when it has none (most jobs)."""
+    if not isinstance(report, dict):
+        return []
+    names: list[str] = []
+    for row in report.get("matched") or []:
+        name = " ".join(str((row or {}).get("client") or (row or {}).get("site") or "").split())[:120]
+        if name and name not in names:
+            names.append(name)
+    return names[:limit]
+
+
+class StationWatcher:
+    """Tells the Mac mini's SCADA watcher to keep a station fresh. Never raises, never waits long: 3 s at most,
+    and failures are logged (without the key) so job loading and answers carry on with the cached snapshot."""
+
+    def __init__(self, url: str, key: str, *, timeout_s: float = 3.0, transport: httpx.AsyncBaseTransport | None = None):
+        self.url = (url or "").strip().rstrip("/")
+        self._key = (key or "").strip()
+        self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=timeout_s))
+        self._tasks: set[asyncio.Task] = set()
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url and self._key)
+
+    async def aclose(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+        await self._client.aclose()
+
+    async def watch_station(self, station: str, ttl_seconds: int = 300) -> bool:
+        ttl = max(30, min(int(ttl_seconds or 300), 900))
+        return await self._post("/scada/watch", {"station": station, "ttl_seconds": ttl})
+
+    async def unwatch_station(self, station: str) -> bool:
+        return await self._post("/scada/unwatch", {"station": station})
+
+    def fire(self, method: str, stations: list[str], **kwargs) -> None:
+        """Run watch_station/unwatch_station for each station in the background (fire and forget)."""
+        if not self.configured or not stations:
+            return
+        call = {"watch": self.watch_station, "unwatch": self.unwatch_station}[method]
+        for station in stations:
+            task = asyncio.ensure_future(call(station, **kwargs))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _post(self, path: str, body: dict) -> bool:
+        if path not in WATCH_PATHS or set(body) - {"station", "ttl_seconds"}:
+            raise ScadaWriteBlocked("Only station watch/unwatch notices go to the SCADA watcher")
+        station = " ".join(str(body.get("station") or "").split())[:120]
+        if not self.configured or not station:
+            return False
+        try:
+            response = await self._client.post(self.url + path, json={**body, "station": station},
+                                               headers={"Authorization": f"Bearer {self._key}"})
+        except Exception as exc:  # timeout, Mac asleep, Caddy down: the cached snapshot still answers
+            log.warning("SCADA watcher %s for %s failed (%s); using the Office snapshot", path, station,
+                        type(exc).__name__)
+            return False
+        if response.status_code >= 300:
+            log.warning("SCADA watcher %s for %s answered %d; using the Office snapshot", path, station,
+                        response.status_code)
+            return False
+        log.info("SCADA watcher %s %s", path.rsplit("/", 1)[-1], station)
+        return True

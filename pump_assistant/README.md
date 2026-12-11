@@ -146,6 +146,8 @@ Variables:
 | `LOCAL_TTS_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY` (one key proxy guards both). Never logged |
 | `LOCAL_TTS_VOICE` | Voice name sent to it (default `en-US-AndrewMultilingualNeural`) |
 | `LOCAL_TTS_FORMAT` | `mp3` (default) or `wav`. WAV skips MP3 compression, so it sounds cleaner (a short answer is still under half a megabyte) |
+| `LOCAL_SCADA_URL` | Optional. Our Mac mini's SCADA watcher. While a tech is on a job that matches a SCADA station, Pump Assistant sends `POST /scada/watch {"station", "ttl_seconds": 300}` (again every 2 minutes from the phone) and `POST /scada/unwatch {"station"}` when they leave. The watcher keeps that station's Argos snapshot fresh (about every 15 s) by posting to the Office App, where answers already read it. Only these two notices are ever sent; jobs with no station send nothing; failures are logged and ignored (3 s timeout) |
+| `LOCAL_SCADA_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY`. Never logged |
 | `LOCAL_TTS_SPEED` | Reading speed, 0.7 to 1.4 (default 1.0) |
 | `LOCAL_AI_IMAGE_EDGE` | Long side of the photo sent to the local model, in pixels (default 1024: sharp enough to tell a heater from a speaker) |
 | `XAI_VOICE_ENABLED` | `false` (default). `true` turns on the paid xAI voice call and the Talk tab |
