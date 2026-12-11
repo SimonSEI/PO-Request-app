@@ -801,6 +801,10 @@ let seenIds = new Set();
 let heardThread = false;
 let matchToken = 0;
 let statusTimer = null;
+// Waiting on Pump Manager: when the question went out, and why it won't be answered if the hand-off failed.
+const REVIEW_PATIENCE_MS = 3 * 60 * 1000;
+let reviewSentAt = 0;
+let reviewProblem = "";
 
 function authHeaders(json) {
   const headers = { Authorization: "Bearer " + token() };
@@ -966,8 +970,18 @@ async function sendReview(requestType, question) {
       return;
     }
     $("caption").value = "";
-    lookingEl.hidden = false;
-    setPhotoStatus("Sent to Pump Manager.", "ok");
+    if (data.webhook === "error") {
+      // The question is on the job, but Pump Manager was not told. Don't pretend it is looking.
+      reviewProblem = "Pump Manager wasn't notified. Your question is saved on the job, but no answer is coming yet.";
+      reviewSentAt = 0;
+      lookingEl.hidden = true;
+      setPhotoStatus(reviewProblem, "error", true);
+    } else {
+      reviewProblem = "";
+      reviewSentAt = Date.now();
+      lookingEl.hidden = false;
+      setPhotoStatus("Sent to Pump Manager.", "ok");
+    }
     pollThread();
   } finally {
     setBusy(askBtn, false);
@@ -1029,7 +1043,15 @@ function stepRow(msg, step) {
 function renderThread(thread) {
   const messages = (thread && thread.messages) || [];
   const waiting = !!(thread && thread.waiting);
-  lookingEl.hidden = !waiting;
+  if (!waiting) {
+    reviewProblem = "";
+    reviewSentAt = 0;
+  } else if (!reviewSentAt && !reviewProblem) {
+    reviewSentAt = Date.now();  // a wait from before this page loaded: give it the same patience
+  }
+  // Stop "looking" when the hand-off failed or nothing came back in a few minutes.
+  const stalled = waiting && (!!reviewProblem || Date.now() - reviewSentAt > REVIEW_PATIENCE_MS);
+  lookingEl.hidden = !waiting || stalled;
   const body = threadEl.parentElement;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
   threadEl.replaceChildren();
@@ -1070,7 +1092,12 @@ function renderThread(thread) {
     const box = el("div", "msg manager pending");
     box.append(el("b", "who", "Pump Manager"));
     const bubble = el("div", "bubble");
-    bubble.append(el("span", "spinner"), document.createTextNode(" Pump Manager is looking..."));
+    if (stalled) {
+      bubble.append(icon("alert"), document.createTextNode(" " + (reviewProblem
+        || "No answer yet. Your question is saved on the job, and Pump Manager will see it there.")));
+    } else {
+      bubble.append(el("span", "spinner"), document.createTextNode(" Pump Manager is looking..."));
+    }
     box.append(bubble);
     threadEl.append(box);
   }
@@ -1140,6 +1167,8 @@ async function confirmJob(job, options) {
   };
   photoConfirmed = true;
   heardThread = false;
+  reviewSentAt = 0;
+  reviewProblem = "";
   spokenIds = new Set();
   seenIds = new Set();
   intervalIds = [];

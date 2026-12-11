@@ -380,3 +380,13 @@ def test_phone_loads_properties_over_https_and_voice_off_means_no_socket():
     assert "window.speechSynthesis.speak(utter)" in js
     html = (root / "index.html").read_text()
     assert 'id="voice-off-note"' in html and 'class="talk-hero voice-only"' in html
+
+
+def test_waiting_on_pump_manager_never_spins_forever():
+    js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
+    # A failed hand-off (the Office App says webhook: "error") is shown, not "looking".
+    assert 'if (data.webhook === "error") {' in js
+    assert "Pump Manager wasn't notified." in js
+    # Any wait stops spinning after a few minutes with no answer.
+    assert "const REVIEW_PATIENCE_MS = 3 * 60 * 1000;" in js
+    assert "lookingEl.hidden = !waiting || stalled;" in js

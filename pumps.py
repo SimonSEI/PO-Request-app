@@ -20195,6 +20195,16 @@ def _photo_lookup():
     return jobber_property_coordinates, geocode
 
 
+def _review_webhook_headers():
+    """The review hook's own secret, PUMP_MANAGER_REVIEW_WEBHOOK_SECRET, as a Bearer token (and X-Webhook-Secret).
+    PUMP_MANAGER_WEBHOOK_KEY is the key Pump Manager uses to call us; sent here it got 401s (Dec 11 2026). Falls back to
+    the old headers only when no review secret is set."""
+    secret = os.environ.get('PUMP_MANAGER_REVIEW_WEBHOOK_SECRET', '').strip()
+    if not secret:
+        return _webhook_headers()
+    return {'Content-Type': 'application/json', 'Authorization': f'Bearer {secret}', 'X-Webhook-Secret': secret}
+
+
 def _notify_review(review):
     """POST a small JSON body when PUMP_MANAGER_REVIEW_WEBHOOK_URL is set. No-op when it is not."""
     url = os.environ.get('PUMP_MANAGER_REVIEW_WEBHOOK_URL', '').strip()
@@ -20208,7 +20218,7 @@ def _notify_review(review):
         'review_id': review['id'],
     }
     try:
-        response = http_requests.post(url, json=payload, headers=_webhook_headers(), timeout=10)
+        response = http_requests.post(url, json=payload, headers=_review_webhook_headers(), timeout=10)
     except http_requests.RequestException as exc:
         print(f'⚠ Pumps review webhook: {type(exc).__name__}')
         return 'error'

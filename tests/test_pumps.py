@@ -9573,3 +9573,54 @@ class ScadaSnapshotTest(unittest.TestCase):
         got = self.scada()['Snapshot Ridge']['captured_at']
         self.assertRegex(got, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertGreater(got, '2026-12-01T12:00:00Z')
+
+
+class ReviewWebhookAuthTest(unittest.TestCase):
+    """Dec 11 2026: Pump Manager answered the review hook with 401 because it was sent PUMP_MANAGER_WEBHOOK_KEY (the key
+    Pump Manager uses to call us). The hook now sends its own PUMP_MANAGER_REVIEW_WEBHOOK_SECRET."""
+
+    def setUp(self):
+        self._env = {k: os.environ.get(k) for k in ('PUMP_MANAGER_REVIEW_WEBHOOK_URL', 'PUMP_MANAGER_REVIEW_WEBHOOK_SECRET')}
+        self._post, self._key = P.http_requests.post, P.PUMP_MANAGER_WEBHOOK_KEY
+        P.PUMP_MANAGER_WEBHOOK_KEY = 'inbound-key'
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_URL'] = 'https://hooks.example.test/review'
+        self.calls = []
+
+    def tearDown(self):
+        P.http_requests.post, P.PUMP_MANAGER_WEBHOOK_KEY = self._post, self._key
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def answer(self, status):
+        class _Resp:
+            status_code = status
+
+        def fake_post(url, json=None, headers=None, timeout=None):
+            self.calls.append(headers)
+            return _Resp()
+        P.http_requests.post = fake_post
+
+    def review(self):
+        return {'id': 1, 'case_id': 7, 'request_type': 'ask', 'question': 'q', 'photo_ids': []}
+
+    def test_sends_the_review_secret_not_the_inbound_key(self):
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_SECRET'] = 'review-secret'
+        self.answer(200)
+        self.assertEqual(P._notify_review(self.review()), 'sent')
+        self.assertEqual(self.calls[0]['Authorization'], 'Bearer review-secret')
+        self.assertEqual(self.calls[0]['X-Webhook-Secret'], 'review-secret')
+        self.assertNotIn('inbound-key', json.dumps(self.calls[0]))
+
+    def test_a_refusal_is_reported_back_as_error(self):
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_SECRET'] = 'review-secret'
+        self.answer(401)
+        self.assertEqual(P._notify_review(self.review()), 'error')
+
+    def test_without_a_review_secret_the_old_headers_stand(self):
+        os.environ.pop('PUMP_MANAGER_REVIEW_WEBHOOK_SECRET', None)
+        self.answer(200)
+        P._notify_review(self.review())
+        self.assertEqual(self.calls[0], P._webhook_headers())
