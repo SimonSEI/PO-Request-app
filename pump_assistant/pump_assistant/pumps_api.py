@@ -6,6 +6,7 @@ attach documents, and more. Those are rejected here, before any HTTP call.
 
 from __future__ import annotations
 
+import base64
 import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -67,7 +68,9 @@ ALLOWED_WRITE_ACTIONS = frozenset({
     "request_review",
     "tick_steps",
     "confirm_pump_location",
+    "reply_to_tech",  # only as source local_ollama: the office's own fast model, never as Pump Manager
 })
+LOCAL_AI_SOURCE = "local_ollama"
 
 _JOBS = re.compile(r"^/pumps/api/agent/jobs$")
 _JOB = re.compile(r"^/pumps/api/agent/jobs/\d+$")
@@ -77,6 +80,7 @@ _LOCATE = re.compile(r"^/pumps/api/agent/locate$")
 _SITES = re.compile(r"^/pumps/api/agent/sites$")
 _MAINT = re.compile(r"^/pumps/api/agent/maintenance$")
 _SCADA = re.compile(r"^/pumps/api/agent/scada$")
+_PHOTO = re.compile(r"^/pumps/api/agent/photos/\d+$")
 _ACTIONS = re.compile(r"^/pumps/api/agent/actions$")
 
 
@@ -108,6 +112,7 @@ class PumpsClient:
         if method == "GET" and (
             _JOBS.match(path) or _JOB.match(path) or _JOB_PHOTOS.match(path) or _JOB_THREAD.match(path)
             or _LOCATE.match(path) or _SITES.match(path) or _MAINT.match(path) or _SCADA.match(path)
+            or _PHOTO.match(path)
         ):
             return
         if method == "POST" and _ACTIONS.match(path):
@@ -128,6 +133,9 @@ class PumpsClient:
                 return
             if action == "confirm_pump_location":
                 self._check_confirm_location(body)
+                return
+            if action == "reply_to_tech":
+                self._check_reply_to_tech(body)
                 return
             raise DisallowedAction(f"{action or 'empty'} is not an allowed write")
         raise DisallowedAction(f"{method} {path} is not allowed")
@@ -175,7 +183,7 @@ class PumpsClient:
                 raise DisallowedAction(f"{key} is out of range")
 
     def _check_request_review(self, body):
-        extra = set(body) - {"type", "case_id", "request_type", "question", "photo_ids", "device_name"}
+        extra = set(body) - {"type", "case_id", "request_type", "question", "photo_ids", "device_name", "notify"}
         if extra:
             raise DisallowedAction("request_review does not take " + ", ".join(sorted(extra)))
         self._case_id(body, "request_review")
@@ -196,6 +204,23 @@ class PumpsClient:
         device = body.get("device_name") or ""
         if not isinstance(device, str) or len(device) > 80:
             raise DisallowedAction("device_name is too long")
+        if "notify" in body and body["notify"] is not False:
+            raise DisallowedAction("notify is only ever false (the local model is answering)")
+
+    def _check_reply_to_tech(self, body):
+        """The local model's answer on the job thread. Always tagged local_ollama; never as Pump Manager."""
+        extra = set(body) - {"type", "case_id", "text", "request_id", "source"}
+        if extra:
+            raise DisallowedAction("reply_to_tech does not take " + ", ".join(sorted(extra)))
+        self._case_id(body, "reply_to_tech")
+        if body.get("source") != LOCAL_AI_SOURCE:
+            raise DisallowedAction("reply_to_tech is only for the local model's answers")
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+            raise DisallowedAction("text is the answer, at most 4000 characters")
+        rid = body.get("request_id")
+        if isinstance(rid, bool) or not isinstance(rid, int) or rid <= 0:
+            raise DisallowedAction("reply_to_tech needs the review id it answers")
 
     def _check_tick_steps(self, body):
         extra = set(body) - {"type", "case_id", "message_id", "done"}
@@ -298,7 +323,7 @@ class PumpsClient:
         return await self._request("GET", f"/pumps/api/agent/jobs/{int(case_id)}/thread")
 
     async def request_review(self, *, case_id: int, request_type: str, question: str, photo_ids: list[int],
-                             device_name: str = "") -> Any:
+                             device_name: str = "", notify: bool = True) -> Any:
         body = {
             "type": "request_review",
             "case_id": int(case_id),
@@ -307,7 +332,22 @@ class PumpsClient:
             "photo_ids": [int(i) for i in photo_ids],
             "device_name": device_name or "",
         }
+        if not notify:
+            body["notify"] = False  # the local model answers it, so the Pump Manager webhook isn't fired
         return await self._request("POST", "/pumps/api/agent/actions", body=body)
+
+    async def reply_as_local_ai(self, *, case_id: int, review_id: int, text: str) -> Any:
+        body = {"type": "reply_to_tech", "case_id": int(case_id), "request_id": int(review_id),
+                "text": (text or "").strip()[:4000], "source": LOCAL_AI_SOURCE}
+        return await self._request("POST", "/pumps/api/agent/actions", body=body)
+
+    async def photo_jpeg(self, photo_id: int) -> bytes:
+        """One photo's JPEG bytes (read only)."""
+        data = await self._request("GET", f"/pumps/api/agent/photos/{int(photo_id)}", params={"format": "json"})
+        raw = (data or {}).get("content_base64") if isinstance(data, dict) else None
+        if not raw:
+            raise PumpsError("photo has no content")
+        return base64.b64decode(raw)
 
     async def tick_steps(self, *, case_id: int, message_id: int, done: list[int]) -> Any:
         body = {"type": "tick_steps", "case_id": int(case_id), "message_id": int(message_id), "done": [int(n) for n in done]}

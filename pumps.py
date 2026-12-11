@@ -19556,6 +19556,7 @@ def assistant_reply():
 # the Undo list. Never: delete, marking bills paid, sending email - and Jobber is still only changed by a
 # person's click (those routes refuse anyone else).
 PM_AGENT = 'Pump Manager'
+LOCAL_AI_AGENT = 'Pump Manager (fast answer)'  # a reply from the office's own model, via the Pump Assistant
 PM_AGENT_ACTIONS = {
     **PM_ACTIONS,
     'link': ('Link a Jobber quote, invoice or job, or a vendor bill, to an item',
@@ -19597,10 +19598,12 @@ PM_AGENT_ACTIONS = {
                          'for_invoice': 'true | false', 'reviewed': 'true | false', 'note': 'optional short note'}),
     'request_review': ('A tech question, visit-done, or follow-up for Pump Manager, with a short list of photo ids.',
                        {'case_id': 'the job', 'request_type': 'ask | visit_done | followup', 'question': 'what the tech said',
-                        'photo_ids': 'optional ids (last distinct frames plus tapped photos)', 'device_name': 'which phone'}),
+                        'photo_ids': 'optional ids (last distinct frames plus tapped photos)', 'device_name': 'which phone',
+                        'notify': 'optional; false skips the Pump Manager webhook (the Pump Assistant is answering it)'}),
     'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job.",
                       {'case_id': 'the job', 'text': 'the reply', 'request_id': 'optional review id',
-                       'steps': 'optional list of step strings'}),
+                       'steps': 'optional list of step strings',
+                       'source': "optional; 'local_ollama' when the office's own fast model wrote it"}),
     'tick_steps': ('Tick steps on a Pump Manager reply. Does not delete them.',
                    {'case_id': 'the job', 'message_id': 'the reply', 'done': 'step numbers, 1-based'}),
     'confirm_pump_location': ('Save the GPS point the tech confirmed onto that pump. Updates the one pin. Not a location trail.',
@@ -20306,14 +20309,17 @@ def run_photo_action(body):
                 review['request_type'], 'Asked Pump Manager')
             _event(conn, who, 'note', f"{label}: {review['question']}"[:500], case_id=int(cid))
             conn.commit()
+            # notify=false: the Pump Assistant's own fast model is answering it, so Pump Manager isn't called.
+            notify = body.get('notify', True) is not False
         elif action == 'reply_to_tech':
             cid = body.get('case_id')
             if not str(cid).isdigit():
                 raise ValueError('case_id is required')
             result = pump_photos.reply_to_tech(
                 conn, case_id=int(cid), text=str(body.get('text') or body.get('answer') or ''),
-                request_id=body.get('request_id'), steps=body.get('steps'))
-            _event(conn, PM_AGENT, 'note', result['message']['text'][:2000], case_id=int(cid))
+                request_id=body.get('request_id'), steps=body.get('steps'), source=str(body.get('source') or ''))
+            author = LOCAL_AI_AGENT if result['message'].get('source') == 'local_ollama' else PM_AGENT
+            _event(conn, author, 'note', result['message']['text'][:2000], case_id=int(cid))
             conn.commit()
             return {'action': 'reply_to_tech', 'case_id': int(cid), 'message': result['message'],
                     'review_id': result['review_id']}
@@ -20344,7 +20350,7 @@ def run_photo_action(body):
         raise
     finally:
         conn.close()
-    webhook = _notify_review(review)
+    webhook = _notify_review(review) if notify else 'skipped'
     return {'action': 'request_review', 'case_id': review['case_id'], 'review': review, 'webhook': webhook}
 
 

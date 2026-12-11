@@ -28,6 +28,11 @@ class Settings:
     xai_voice_enabled: bool = False
     # Pump Manager's answers read aloud by a natural neural voice made on the server (no key). Off -> phone voice.
     tts_enabled: bool = True
+    # The office's own Ollama (Mac mini) answers Ask Pump Manager in seconds; Pump Manager is the fallback.
+    local_ai_url: str = ""
+    local_ai_key: str = ""
+    local_ai_model: str = "qwen3-vl:30b"
+    local_ai_timeout_s: float = 30.0
     tts_voice: str = "andrew"
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
@@ -59,6 +64,10 @@ class Settings:
         return cls(
             xai_api_key=os.environ.get("XAI_API_KEY", "").strip(),
             xai_voice_enabled=os.environ.get("XAI_VOICE_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
+            local_ai_url=os.environ.get("LOCAL_AI_URL", "").strip().rstrip("/"),
+            local_ai_key=os.environ.get("LOCAL_AI_KEY", "").strip(),
+            local_ai_model=os.environ.get("LOCAL_AI_MODEL", "").strip() or "qwen3-vl:30b",
+            local_ai_timeout_s=max(1.0, _float("LOCAL_AI_TIMEOUT_S", 30.0)),
             tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
             tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),

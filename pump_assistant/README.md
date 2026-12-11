@@ -4,6 +4,8 @@ Hands-free voice helper for Stahlman-England Irrigation field techs. A tech open
 
 This is its own service. Photo mode saves stills through the Pumps agent API so they show on the job card.
 
+**Fast answers from the office's own model.** With `LOCAL_AI_URL` and `LOCAL_AI_KEY` set, *Ask Pump Manager* questions (ask and follow-up) are answered in seconds by Ollama on the Mac mini: the job, its pump-library matches, the cached SCADA snapshot (with its age), the last few thread messages and up to 4 of the visit's photos (re-encoded to 1280 px) go to `POST {LOCAL_AI_URL}/api/chat` with `"think": false`. The question is saved on the job without calling the Pump Manager webhook, and the answer is posted to the thread as `reply_to_tech` tagged `local_ollama` (shown as "Pump Manager · fast answer"), so the phone reads it aloud at once. If the Mac is off, slow, or answers anything but 200, the question goes to Pump Manager exactly as before. *Visit done* always goes to Pump Manager. `VISION_PROVIDER=ollama` points the camera's look/watch at the same model.
+
 **Voice is off by default (`XAI_VOICE_ENABLED=false`).** The xAI realtime voice call is pay-as-you-go, so without `XAI_VOICE_ENABLED=true` the phone opens straight to Photos, never opens the voice WebSocket (the server refuses it too, with `voice_off`), never retries in the background, and shows no "Reconnecting" or "Voice down" banner. Everything else works over plain HTTPS: picking the property (typed search or GPS), the live camera and stills, **Ask Pump Manager**, the step checklist, and **Visit done**. Pump Manager's replies are read aloud by a natural neural voice made on the server (`POST /api/speech`, Microsoft's natural voices through the free `edge-tts` library, no key): Andrew, Brian, Ava or Emma, picked under *Read-aloud voice*. If it can't be reached, the phone reads in its own voice. The Talk tab becomes **Property**, a place to pick the job.
 
 Crane-truck pump pulls and anything inside a WetTech panel beyond reading a fault and resetting it once go to WetTech. The assistant says so.
@@ -134,6 +136,10 @@ Variables:
 | Name | Value |
 |---|---|
 | `XAI_API_KEY` | the xAI key |
+| `LOCAL_AI_URL` | The office's Ollama proxy (the Mac mini), e.g. `https://<name>.<tailnet>.ts.net`. Empty: every question goes to Pump Manager |
+| `LOCAL_AI_KEY` | Bearer key for that proxy. Never logged or returned |
+| `LOCAL_AI_MODEL` | `qwen3-vl:30b` (default) |
+| `LOCAL_AI_TIMEOUT_S` | `30` (default). After this, the question goes to Pump Manager instead |
 | `TTS_ENABLED` | `true` (default). `false` reads replies in the phone's own voice |
 | `TTS_VOICE` | Default natural voice: `andrew` (default), `brian`, `ava` or `emma` |
 | `XAI_VOICE_ENABLED` | `false` (default). `true` turns on the paid xAI voice call and the Talk tab |

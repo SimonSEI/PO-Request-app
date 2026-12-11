@@ -113,6 +113,9 @@ def ensure_tables(conn):
                       pending INTEGER DEFAULT 0,
                       created_at TEXT NOT NULL)''')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_pump_tech_messages_case ON pump_tech_messages(case_id, id)')
+    # Who wrote a manager reply: '' for Pump Manager, 'local_ollama' for the office's own fast model (Dec 2026).
+    if 'source' not in {r[1] for r in conn.execute('PRAGMA table_info(pump_tech_messages)')}:
+        conn.execute("ALTER TABLE pump_tech_messages ADD COLUMN source TEXT DEFAULT ''")
     conn.execute('''CREATE TABLE IF NOT EXISTS pump_photo_reviews (
                       id INTEGER PRIMARY KEY AUTOINCREMENT,
                       case_id INTEGER NOT NULL,
@@ -458,6 +461,7 @@ def _message_public(row):
         'device_name': d.get('device_name') or '',
         'review_id': d.get('review_id'),
         'pending': bool(d.get('pending')),
+        'source': d.get('source') or '',
         'created_at': d.get('created_at') or '',
     }
 
@@ -592,7 +596,10 @@ def thread(conn, case_id):
     }
 
 
-def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None):
+REPLY_SOURCES = ('', 'local_ollama')
+
+
+def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None, source=''):
     case_id = int(case_id)
     case = conn.execute('SELECT id FROM pump_cases WHERE id=?', (case_id,)).fetchone()
     if not case:
@@ -601,6 +608,9 @@ def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None):
     if not text:
         raise ValueError('Write the reply')
     text = text[:4000]
+    source = (source or '').strip().lower()
+    if source not in REPLY_SOURCES:
+        raise ValueError('source is local_ollama or empty')
     parsed = normalize_steps(text, steps)
     review = None
     if request_id not in (None, ''):
@@ -617,9 +627,9 @@ def reply_to_tech(conn, *, case_id, text, request_id=None, steps=None):
             (case_id,)).fetchone()
     created = now_text()
     cur = conn.execute(
-        '''INSERT INTO pump_tech_messages (case_id, role, text, request_type, steps_json, review_id, pending, created_at)
-           VALUES (?,?,?,?,?,?,0,?)''',
-        (case_id, 'manager', text, 'reply', json.dumps(parsed), review['id'] if review else None, created))
+        '''INSERT INTO pump_tech_messages (case_id, role, text, request_type, steps_json, review_id, pending, source, created_at)
+           VALUES (?,?,?,?,?,?,0,?,?)''',
+        (case_id, 'manager', text, 'reply', json.dumps(parsed), review['id'] if review else None, source, created))
     message_id = cur.lastrowid
     if review:
         conn.execute(

@@ -993,6 +993,8 @@ async function sendReview(requestType, question) {
     const ids = reviewPhotoIds();
     if (fresh && !ids.includes(fresh)) ids.push(fresh);
     let response = null;
+    // The office's own model can answer within this request (a few seconds), so show it working now.
+    lookingEl.hidden = false;
     try {
       response = await fetch("/api/reviews", {
         method: "POST",
@@ -1005,16 +1007,25 @@ async function sendReview(requestType, question) {
         }),
       });
     } catch (_err) {
+      lookingEl.hidden = !threadWaiting;
       setPhotoStatus("No connection. Your question was not sent.", "error");
       return;
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
+      lookingEl.hidden = !threadWaiting;
       setPhotoStatus(data.error || "Could not reach Pump Manager.", "error");
       return;
     }
     $("caption").value = "";
-    if (data.webhook === "error") {
+    if (data.answered) {
+      // Answered already: the next thread read shows it and reads it aloud.
+      reviewProblem = "";
+      reviewSentAt = 0;
+      threadWaiting = false;
+      lookingEl.hidden = true;
+      setPhotoStatus("");
+    } else if (data.webhook === "error") {
       // The question is on the job, but Pump Manager was not told. Don't pretend it is looking.
       reviewProblem = "Pump Manager wasn't notified. Your question is saved on the job, but no answer is coming yet.";
       reviewSentAt = 0;
@@ -1115,7 +1126,9 @@ function renderThread(thread) {
   messages.forEach((msg) => {
     const role = msg.role === "manager" ? "manager" : "tech";
     const box = el("div", "msg " + role + (msg.pending ? " pending" : ""));
-    box.append(el("b", "who", msg.role === "manager" ? "Pump Manager" : (msg.device_name || "You")));
+    box.append(el("b", "who", msg.role === "manager"
+      ? (msg.source === "local_ollama" ? "Pump Manager · fast answer" : "Pump Manager")
+      : (msg.device_name || "You")));
     box.append(el("div", "bubble", msg.text || ""));
     const steps = msg.steps || [];
     if (steps.length) {

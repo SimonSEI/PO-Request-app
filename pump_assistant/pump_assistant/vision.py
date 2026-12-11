@@ -1,4 +1,4 @@
-"""Vision is a replaceable provider. Stage 1 ships xAI Grok only.
+"""Vision is a replaceable provider: xAI Grok (default) or the office's own Ollama (VISION_PROVIDER=ollama).
 
 The realtime voice socket has no documented image input (see realtime.py).
 Looking is a separate Responses API call. Provider and model are recorded on
@@ -62,6 +62,27 @@ def _parse_watch(text: str) -> tuple[bool, str]:
     return relevant, say[:400]
 
 
+def vision_prompt(request: VisionRequest) -> str:
+    if request.mode == "watch":
+        return (
+            "You are watching a pump station for a technician.\n"
+            f"Current task: {request.task_context or 'general diagnosis'}\n"
+            f"Previous observation: {request.previous_note or 'none'}\n"
+            "Did anything relevant change (gauge reading, fault code on a keypad, "
+            "valve position, a leak, exposed wiring)?\n"
+            'Reply with JSON only: {"relevant": true or false, "say": "one short sentence"}.\n'
+            "If nothing relevant changed, relevant is false and say is empty. "
+            "Do not invent numbers."
+        )
+    return (
+        "You are looking at one camera frame from a pump technician.\n"
+        f"Question: {request.question or 'What do you see that matters for this pump?'}\n"
+        f"Task context: {request.task_context or 'none'}\n"
+        "Answer in a few sentences. If the frame does not show it, say what is missing. "
+        "Do not invent gauge numbers or fault codes."
+    )
+
+
 class XaiVisionProvider:
     """POST /v1/responses on api.x.ai. reasoning effort defaults to low."""
 
@@ -78,24 +99,7 @@ class XaiVisionProvider:
         await self._client.aclose()
 
     def _prompt(self, request: VisionRequest) -> str:
-        if request.mode == "watch":
-            return (
-                "You are watching a pump station for a technician.\n"
-                f"Current task: {request.task_context or 'general diagnosis'}\n"
-                f"Previous observation: {request.previous_note or 'none'}\n"
-                "Did anything relevant change (gauge reading, fault code on a keypad, "
-                "valve position, a leak, exposed wiring)?\n"
-                'Reply with JSON only: {"relevant": true or false, "say": "one short sentence"}.\n'
-                "If nothing relevant changed, relevant is false and say is empty. "
-                "Do not invent numbers."
-            )
-        return (
-            "You are looking at one camera frame from a pump technician.\n"
-            f"Question: {request.question or 'What do you see that matters for this pump?'}\n"
-            f"Task context: {request.task_context or 'none'}\n"
-            "Answer in a few sentences. If the frame does not show it, say what is missing. "
-            "Do not invent gauge numbers or fault codes."
-        )
+        return vision_prompt(request)
 
     async def describe(self, request: VisionRequest) -> VisionResult:
         if not request.image_jpeg:
@@ -157,11 +161,45 @@ def extract_output_text(payload: dict) -> str:
     return "\n".join(p for p in parts if p).strip()
 
 
+class OllamaVisionProvider:
+    """The office's own Ollama: POST {LOCAL_AI_URL}/api/chat with "think": false (LOCAL_AI_* settings)."""
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        from pump_assistant.local_ai import LocalAI
+
+        self.provider = "ollama"
+        self._local = LocalAI(settings.local_ai_url, settings.local_ai_key, settings.local_ai_model,
+                              timeout_s=settings.local_ai_timeout_s, transport=transport)
+        self.model = self._local.model
+
+    async def aclose(self) -> None:
+        await self._local.aclose()
+
+    async def describe(self, request: VisionRequest) -> VisionResult:
+        from pump_assistant.local_ai import LocalAIError
+
+        if not request.image_jpeg:
+            raise VisionError("No image")
+        if not self._local.configured:
+            raise VisionError("Vision is not configured (set LOCAL_AI_URL and LOCAL_AI_KEY)")
+        try:
+            text = await self._local.chat("You help pump technicians. Be brief and exact.",
+                                          vision_prompt(request), [request.image_jpeg])
+        except LocalAIError as exc:
+            raise VisionError(str(exc)) from None
+        if request.mode == "watch":
+            relevant, say = _parse_watch(text)
+            return VisionResult(text=text, relevant=relevant, say=say, provider=self.provider, model=self.model)
+        return VisionResult(text=text, relevant=True, say=text, provider=self.provider, model=self.model)
+
+
 def build_vision(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> VisionProvider:
     if settings.vision_provider == "xai":
         return XaiVisionProvider(settings, transport=transport)
+    if settings.vision_provider == "ollama":
+        return OllamaVisionProvider(settings, transport=transport)
     raise ValueError(
-        f"Unknown VISION_PROVIDER {settings.vision_provider!r}. Stage 1 only includes 'xai'."
+        f"Unknown VISION_PROVIDER {settings.vision_provider!r}. Use 'xai' or 'ollama'."
     )
 
 

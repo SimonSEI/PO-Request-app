@@ -17,6 +17,7 @@ from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
 from pump_assistant.library_index import Library
+from pump_assistant.local_ai import LocalAI, LocalAIError, answer_question
 from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
@@ -52,6 +53,7 @@ def create_app(
     vision_transport=None,
     realtime_factory=None,
     speech_synth=None,
+    local_ai_transport=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -61,6 +63,7 @@ def create_app(
         await asyncio.to_thread(app.state.library.rebuild)
         yield
         await app.state.pumps.aclose()
+        await app.state.local_ai.aclose()
         closer = getattr(app.state.vision, "aclose", None)
         if closer:
             await closer()
@@ -71,12 +74,15 @@ def create_app(
     auth.seed(settings.device_tokens)
     pumps = PumpsClient(settings.pumps_base_url, settings.pumps_api_key, transport=pumps_transport)
     vision = build_vision(settings, transport=vision_transport)
+    local_ai = LocalAI(settings.local_ai_url, settings.local_ai_key, settings.local_ai_model,
+                       timeout_s=settings.local_ai_timeout_s, transport=local_ai_transport)
     app.state.settings = settings
     app.state.db = db
     app.state.auth = auth
     app.state.secret = _secret(settings)
     app.state.pumps = pumps
     app.state.vision = vision
+    app.state.local_ai = local_ai
     app.state.scada = build_scada(
         settings.scada_provider, pumps, stale_minutes=settings.scada_snapshot_stale_minutes
     )
@@ -111,6 +117,8 @@ def create_app(
             "pumps_configured": bool(settings.pumps_api_key),
             "vision_provider": vision.provider,
             "vision_model": vision.model,
+            "local_ai_configured": local_ai.configured,
+            "local_ai_model": local_ai.model if local_ai.configured else "",
             "scada_provider": app.state.scada.name,
             "scada_read_only": True,
             "library": app.state.library.status,
@@ -349,10 +357,41 @@ def create_app(
             except (TypeError, ValueError):
                 continue
         try:
+            case_id = int(body.get("case_id") or 0)
+            request_type = str(body.get("request_type") or "")
+            question = str(body.get("question") or "")
+        except (ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+        # Fast path: the office's own model answers a question in seconds. Visit done still goes to Pump
+        # Manager, which files the visit. Any failure falls through to the Pump Manager webhook below.
+        if local_ai.configured and request_type in ("ask", "followup") and question.strip() and case_id > 0:
+            try:
+                answer, stats = await answer_question(
+                    local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada,
+                    case_id=case_id, question=question, photo_ids=ids)
+            except LocalAIError as exc:
+                log.warning("Local AI failed for job %s (%s); falling back to Pump Manager", case_id, exc)
+            except Exception as exc:  # context gathering trouble: still never leave the tech without an answer
+                log.warning("Local AI path failed for job %s (%s); falling back to Pump Manager",
+                            case_id, type(exc).__name__)
+            else:
+                try:
+                    saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=question,
+                                                       photo_ids=ids, device_name=found["name"], notify=False)
+                    review_id = int(((saved or {}).get("review") or {}).get("id") or 0)
+                    reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer)
+                except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+                    return JSONResponse({"error": "The answer was ready but could not be saved: " + str(exc)[:200]},
+                                        status_code=502)
+                log.info("Local AI answered job %s in %d ms with %d photo(s) (model %s)",
+                         case_id, stats["elapsed_ms"], stats["photos"], local_ai.model)
+                return {**saved, "webhook": "skipped", "answered": True, "source": "local_ollama",
+                        "elapsed_ms": stats["elapsed_ms"], "message": (reply or {}).get("message")}
+        try:
             return await pumps.request_review(
-                case_id=int(body.get("case_id") or 0),
-                request_type=str(body.get("request_type") or ""),
-                question=str(body.get("question") or ""),
+                case_id=case_id,
+                request_type=request_type,
+                question=question,
                 photo_ids=ids,
                 device_name=found["name"],
             )

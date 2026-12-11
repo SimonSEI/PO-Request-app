@@ -1,0 +1,162 @@
+import asyncio
+import base64
+import dataclasses
+import io
+import json
+import logging
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from pump_assistant.app import create_app
+from pump_assistant.vision import VisionRequest, build_vision
+
+LOCAL_KEY = "local-secret-key-123"
+
+
+def big_jpeg():
+    buf = io.BytesIO()
+    Image.new("RGB", (4032, 3024), "gray").save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def pumps_mock(actions):
+    photo = base64.b64encode(big_jpeg()).decode()
+
+    def handler(request):
+        path = request.url.path
+        if path == "/pumps/api/agent/jobs/41":
+            return httpx.Response(200, json={"job": {"id": 41, "title": "Lift pump", "client_name": "Hodges Funeral Home",
+                                                     "site": "100 Main St", "status": "open"}})
+        if path == "/pumps/api/agent/jobs/41/thread":
+            return httpx.Response(200, json={"thread": {"messages": [
+                {"role": "tech", "text": "Drive shows a fault"}, {"role": "manager", "text": "Photograph the keypad"}]}})
+        if path == "/pumps/api/agent/scada":
+            return httpx.Response(200, json={"scada": [{"client": "Hodges Funeral Home", "live": {"pressure_psi": 58},
+                                                        "captured_at": "2026-12-11T13:00:00Z"}]})
+        if path == "/pumps/api/agent/photos/7":
+            assert request.url.params.get("format") == "json"
+            return httpx.Response(200, json={"content_base64": photo})
+        if path == "/pumps/api/agent/actions" and request.method == "POST":
+            body = json.loads(request.content)
+            actions.append(body)
+            if body["type"] == "request_review":
+                webhook = "skipped" if body.get("notify") is False else "sent"
+                return httpx.Response(200, json={"success": True, "action": "request_review", "case_id": 41,
+                                                 "review": {"id": 77, "status": "pending"}, "webhook": webhook})
+            if body["type"] == "reply_to_tech":
+                return httpx.Response(200, json={"success": True, "message": {"id": 90, "role": "manager",
+                                                                              "text": body["text"], "source": body["source"]}})
+        return httpx.Response(404, json={"success": False})
+    return httpx.MockTransport(handler)
+
+
+def local_mock(calls, mode="ok"):
+    def handler(request):
+        calls.append(request)
+        if mode == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        if mode == "connect":
+            raise httpx.ConnectError("down", request=request)
+        if mode in ("502", "401"):
+            return httpx.Response(int(mode), json={"error": "nope"})
+        return httpx.Response(200, json={"message": {"role": "assistant", "content":
+                                                     "<think>hm</think>The keypad shows F004, low suction. 1. Check the intake screen."}})
+    return httpx.MockTransport(handler)
+
+
+def make(settings, *, local=True, mode="ok"):
+    if local:
+        settings = dataclasses.replace(settings, local_ai_url="https://mac-mini.test/", local_ai_key=LOCAL_KEY,
+                                       local_ai_timeout_s=5.0)
+        settings = dataclasses.replace(settings, local_ai_url=settings.local_ai_url.rstrip("/"))
+    actions, calls = [], []
+    app = create_app(settings, pumps_transport=pumps_mock(actions), local_ai_transport=local_mock(calls, mode))
+    token = app.state.auth.mint("Tech phone")
+    return app, {"Authorization": "Bearer " + token}, actions, calls
+
+
+ASK = {"case_id": 41, "request_type": "ask", "question": "Why did the drive trip?", "photo_ids": [7]}
+
+
+def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog):
+    caplog.set_level(logging.INFO)
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        r = client.post("/api/reviews", json=ASK, headers=auth)
+        health = client.get("/health").json()
+    body = r.json()
+    assert r.status_code == 200, body
+    assert body["answered"] is True and body["source"] == "local_ollama" and body["webhook"] == "skipped"
+    assert body["message"]["text"] == "The keypad shows F004, low suction. 1. Check the intake screen."
+    assert health["local_ai_configured"] is True and health["local_ai_model"] == "qwen3-vl:30b"
+
+    (sent,) = calls
+    assert str(sent.url) == "https://mac-mini.test/api/chat"
+    assert sent.headers["authorization"] == "Bearer " + LOCAL_KEY
+    payload = json.loads(sent.content)
+    assert payload["think"] is False and payload["stream"] is False and payload["model"] == "qwen3-vl:30b"
+    system, user = payload["messages"]
+    assert system["role"] == "system" and "never invent" in system["content"].lower()
+    assert "Why did the drive trip?" in user["content"] and "Hodges Funeral Home" in user["content"]
+    assert "SCADA snapshot" in user["content"] and "Photograph the keypad" in user["content"]
+    (image,) = user["images"]
+    shrunk = Image.open(io.BytesIO(base64.b64decode(image)))
+    assert shrunk.format == "JPEG" and max(shrunk.size) <= 1280
+
+    # The question is saved without calling Pump Manager, then the answer is posted as the local model's.
+    assert [a["type"] for a in actions] == ["request_review", "reply_to_tech"]
+    assert actions[0]["notify"] is False
+    assert actions[1] == {"type": "reply_to_tech", "case_id": 41, "request_id": 77, "source": "local_ollama",
+                          "text": "The keypad shows F004, low suction. 1. Check the intake screen."}
+    assert "Local AI answered job 41 in" in caplog.text
+    assert LOCAL_KEY not in caplog.text
+
+
+@pytest.mark.parametrize("mode", ["timeout", "connect", "502", "401"])
+def test_any_local_failure_falls_back_to_the_pump_manager_webhook(settings, caplog, mode):
+    app, auth, actions, calls = make(settings, mode=mode)
+    with TestClient(app) as client:
+        r = client.post("/api/reviews", json=ASK, headers=auth)
+    body = r.json()
+    assert r.status_code == 200, body
+    assert body["webhook"] == "sent" and "answered" not in body
+    assert len(calls) == 1
+    assert [a["type"] for a in actions] == ["request_review"] and "notify" not in actions[0]
+    assert "falling back to Pump Manager" in caplog.text
+    assert LOCAL_KEY not in caplog.text
+
+
+def test_without_local_ai_the_webhook_path_is_unchanged(settings):
+    app, auth, actions, calls = make(settings, local=False)
+    with TestClient(app) as client:
+        r = client.post("/api/reviews", json=ASK, headers=auth)
+        assert client.get("/health").json()["local_ai_configured"] is False
+    assert r.json()["webhook"] == "sent"
+    assert calls == []
+    assert actions == [{"type": "request_review", "case_id": 41, "request_type": "ask",
+                        "question": "Why did the drive trip?", "photo_ids": [7], "device_name": "Tech phone"}]
+
+
+def test_visit_done_still_goes_to_pump_manager(settings):
+    app, auth, actions, calls = make(settings)
+    with TestClient(app) as client:
+        client.post("/api/reviews", json={"case_id": 41, "request_type": "visit_done", "question": "Visit done"},
+                    headers=auth)
+    assert calls == [] and [a["type"] for a in actions] == ["request_review"] and "notify" not in actions[0]
+
+
+def test_vision_provider_ollama_uses_api_chat_without_thinking(settings):
+    calls = []
+    settings = dataclasses.replace(settings, vision_provider="ollama", local_ai_url="https://mac-mini.test",
+                                   local_ai_key=LOCAL_KEY, local_ai_model="gemma3:27b")
+    vision = build_vision(settings, transport=local_mock(calls))
+    result = asyncio.run(vision.describe(VisionRequest(image_jpeg=big_jpeg(), question="What does the gauge read?",
+                                                       mode="look")))
+    assert vision.provider == "ollama" and result.model == "gemma3:27b"
+    assert result.say.startswith("The keypad shows F004")
+    payload = json.loads(calls[0].content)
+    assert str(calls[0].url) == "https://mac-mini.test/api/chat" and payload["think"] is False
+    assert "What does the gauge read?" in payload["messages"][1]["content"] and len(payload["messages"][1]["images"]) == 1

@@ -9343,6 +9343,40 @@ class PhotoApiTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_local_ai_answer_skips_the_webhook_and_is_tagged(self):
+        """The Pump Assistant's own fast model answers: no Pump Manager webhook, and its reply is tagged (Dec 2026)."""
+        cid = self._case()
+        act = lambda body: self.c.post('/pumps/api/agent/actions', json=body, headers=self.H)
+        calls = []
+
+        class _Resp:
+            status_code = 204
+
+        os.environ['PUMP_MANAGER_REVIEW_WEBHOOK_URL'] = 'https://hooks.example.test/review'
+        saved_post = P.http_requests.post
+        P.http_requests.post = lambda url, json=None, headers=None, timeout=None: calls.append(json) or _Resp()
+        try:
+            ask = act({'type': 'request_review', 'case_id': cid, 'request_type': 'ask', 'question': 'Why the trip?',
+                       'device_name': 'Tech iPhone', 'notify': False}).get_json()
+            normal = act({'type': 'request_review', 'case_id': cid, 'request_type': 'ask', 'question': 'Again?'}).get_json()
+        finally:
+            P.http_requests.post = saved_post
+            os.environ.pop('PUMP_MANAGER_REVIEW_WEBHOOK_URL', None)
+        self.assertEqual((ask['webhook'], normal['webhook']), ('skipped', 'sent'))
+        self.assertEqual(len(calls), 1)
+        bad = act({'type': 'reply_to_tech', 'case_id': cid, 'request_id': ask['review']['id'], 'text': 'x',
+                   'source': 'somebody'})
+        self.assertEqual(bad.status_code, 400)
+        reply = act({'type': 'reply_to_tech', 'case_id': cid, 'request_id': ask['review']['id'],
+                     'text': 'Low suction. 1. Check the intake screen', 'source': 'local_ollama'}).get_json()
+        self.assertEqual(reply['message']['source'], 'local_ollama')
+        thread = self.c.get(f'/pumps/api/agent/jobs/{cid}/thread', headers=self.H).get_json()['thread']
+        managers = [m for m in thread['messages'] if m['role'] == 'manager']
+        self.assertEqual([m['source'] for m in managers], ['local_ollama'])
+        answered = [r for r in thread['reviews'] if r['id'] == ask['review']['id']][0]
+        self.assertEqual(answered['status'], 'answered')
+        self.assertTrue(any(e['actor'] == P.LOCAL_AI_AGENT for e in self.case_events(cid)))
+
     def test_agent_photos_flags_thread_and_location(self):
         import base64
         import pumps_page

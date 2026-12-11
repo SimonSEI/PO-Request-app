@@ -49,9 +49,9 @@ def test_every_disallowed_write_is_blocked_before_http():
     assert seen == []
     assert "add_note" not in UPSTREAM_WRITE_ACTIONS
     assert ALLOWED_WRITE_ACTIONS == frozenset({
-        "add_note", "upload_photo", "request_review", "tick_steps", "confirm_pump_location",
+        "add_note", "upload_photo", "request_review", "tick_steps", "confirm_pump_location", "reply_to_tech",
     })
-    for blocked in ("set_photo_flags", "reply_to_tech", "delete_photo", "delete"):
+    for blocked in ("set_photo_flags", "delete_photo", "delete"):
         assert blocked not in ALLOWED_WRITE_ACTIONS
     for name in ("ok_to_pay", "untrack", "attach_doc", "scada_renewal", "set_step", "link_quote", "link_invoice"):
         assert name in UPSTREAM_WRITE_ACTIONS
@@ -124,3 +124,34 @@ def test_upstream_401_does_not_echo_the_key():
         assert "pump-secret-key" not in str(caught.value)
 
     asyncio.run(run())
+
+
+def test_reply_to_tech_is_only_ever_the_local_models_answer():
+    """The Pump Assistant may post its own fast model's answer (tagged local_ollama), never as Pump Manager."""
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"success": True, "message": {"id": 9}})
+
+    pumps = client(handler)
+    base = {"type": "reply_to_tech", "case_id": 5, "request_id": 3, "text": "Check the suction line."}
+
+    async def run():
+        for bad in (
+            dict(base),                                         # no source: would look like Pump Manager
+            {**base, "source": "pump_manager"},
+            {**base, "source": "local_ollama", "steps": ["x"], "author": "Pump Manager"},
+            {**base, "source": "local_ollama", "request_id": None},
+            {**base, "source": "local_ollama", "text": "x" * 4001},
+            {**base, "source": "local_ollama", "text": "   "},
+        ):
+            with pytest.raises(DisallowedAction):
+                await pumps.run_action(bad)
+        with pytest.raises(DisallowedAction):
+            await pumps.run_action({"type": "request_review", "case_id": 5, "request_type": "ask",
+                                    "question": "q", "notify": True})
+        await pumps.reply_as_local_ai(case_id=5, review_id=3, text="Check the suction line.")
+
+    asyncio.run(run())
+    assert seen == [{**base, "source": "local_ollama"}]
