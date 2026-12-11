@@ -9,7 +9,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
@@ -23,6 +23,7 @@ from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAICon
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
+from pump_assistant.speech import Speech, SpeechError
 from pump_assistant.vision import build_vision
 
 log = logging.getLogger("pump_assistant")
@@ -50,6 +51,7 @@ def create_app(
     pumps_transport=None,
     vision_transport=None,
     realtime_factory=None,
+    speech_synth=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -81,6 +83,7 @@ def create_app(
     app.state.library = Library(settings.pump_library_dir, settings.data_dir / "library.sqlite")
     app.state.ledger = NoteLedger(db, pumps, settings.data_dir / "photo_stubs")
     app.state.latency = LatencyLog(db)
+    app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth)
     app.state.probe = dict(REALTIME_IMAGE_FINDING)
     app.state.realtime_factory = realtime_factory or (lambda _resume=None: XAIConnection(settings))
 
@@ -152,6 +155,7 @@ def create_app(
     def config():
         return {
             "voice_enabled": settings.xai_voice_enabled,
+            "tts": {"enabled": speech.enabled, "default": speech.default, "voices": speech.voices()},
             "watch_interval_s": settings.watch_interval_s,
             "audio_rate_browser": 24000,
             "audio_rate_glasses": 16000,
@@ -354,6 +358,23 @@ def create_app(
             )
         except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+
+    @app.post("/api/speech")
+    async def post_speech(request: Request):
+        """Text -> MP3 in a natural voice. 503 means the phone should use its own voice."""
+        if not _device(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not str(body.get("text") or "").strip():
+            return JSONResponse({"error": "Nothing to read"}, status_code=400)
+        try:
+            audio = await speech.mp3(str(body.get("text")), str(body.get("voice") or ""))
+        except SpeechError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.post("/api/steps")
     async def post_steps(request: Request):

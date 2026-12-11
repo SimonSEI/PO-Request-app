@@ -1,0 +1,73 @@
+import asyncio
+import dataclasses
+
+from fastapi.testclient import TestClient
+
+from pump_assistant.app import create_app
+from pump_assistant.speech import VOICES, Speech, SpeechError, clean
+
+
+def _app(settings, synth):
+    application = create_app(settings, speech_synth=synth)
+    token = application.state.auth.mint("Tech phone")
+    return application, {"Authorization": "Bearer " + token}
+
+
+def test_pump_managers_answer_is_read_by_a_natural_voice(settings):
+    calls = []
+
+    async def synth(text, neural):
+        calls.append((text, neural))
+        return b"ID3-fake-mp3"
+
+    application, auth = _app(settings, synth)
+    with TestClient(application) as client:
+        cfg = client.get("/api/config").json()["tts"]
+        assert cfg["enabled"] is True and cfg["default"] == "andrew"
+        assert {v["id"] for v in cfg["voices"]} == set(VOICES)
+        assert client.post("/api/speech", json={"text": "Hi"}).status_code == 401
+        assert client.post("/api/speech", json={"text": "  "}, headers=auth).status_code == 400
+        r = client.post("/api/speech", json={"text": "Check the **intake** screen.", "voice": "ava"}, headers=auth)
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and r.content == b"ID3-fake-mp3"
+        # An unknown voice name can't reach the service: it falls back to the default.
+        client.post("/api/speech", json={"text": "Second", "voice": "en-US-Robot; rm"}, headers=auth)
+        # The same words again come from the cache.
+        client.post("/api/speech", json={"text": "Check the **intake** screen.", "voice": "ava"}, headers=auth)
+    assert calls == [("Check the intake screen.", VOICES["ava"][0]), ("Second", VOICES["andrew"][0])]
+
+
+def test_the_phone_falls_back_to_its_own_voice_when_the_natural_one_fails(settings):
+    async def broken(_text, _neural):
+        raise OSError("no route to the voice service")
+
+    application, auth = _app(settings, broken)
+    with TestClient(application) as client:
+        r = client.post("/api/speech", json={"text": "Hello"}, headers=auth)
+    assert r.status_code == 503 and "unavailable" in r.json()["error"]
+
+
+def test_natural_voice_can_be_turned_off(settings):
+    async def never(_text, _neural):
+        raise AssertionError("must not be called")
+
+    application, auth = _app(dataclasses.replace(settings, tts_enabled=False), never)
+    with TestClient(application) as client:
+        assert client.get("/api/config").json()["tts"]["enabled"] is False
+        assert client.post("/api/speech", json={"text": "Hello"}, headers=auth).status_code == 503
+
+
+def test_clean_reads_words_not_markup():
+    assert clean("See **this**: https://x.test/a?b=1 _now_") == "See this : link now"
+    assert len(clean("a" * 9000)) == 2500
+    speech = Speech(synth=None, enabled=True)
+    try:
+        asyncio.run(speech.mp3("", "andrew"))
+    except SpeechError as exc:
+        assert "Nothing" in str(exc)
+    else:
+        raise AssertionError("empty text must be refused")
+
+
+def test_phone_plays_the_natural_voice_and_falls_back():
+    js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
+    assert 'fetch("/api/speech"' in js and "phoneSay(text);" in js and "SILENT_CLIP" in js

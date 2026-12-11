@@ -4,7 +4,7 @@ Hands-free voice helper for Stahlman-England Irrigation field techs. A tech open
 
 This is its own service. Photo mode saves stills through the Pumps agent API so they show on the job card.
 
-**Voice is off by default (`XAI_VOICE_ENABLED=false`).** The xAI realtime voice call is pay-as-you-go, so without `XAI_VOICE_ENABLED=true` the phone opens straight to Photos, never opens the voice WebSocket (the server refuses it too, with `voice_off`), never retries in the background, and shows no "Reconnecting" or "Voice down" banner. Everything else works over plain HTTPS: picking the property (typed search or GPS), the live camera and stills, **Ask Pump Manager**, the step checklist, and **Visit done**. Pump Manager's replies are read aloud with the phone's own speech. The Talk tab becomes **Property**, a place to pick the job.
+**Voice is off by default (`XAI_VOICE_ENABLED=false`).** The xAI realtime voice call is pay-as-you-go, so without `XAI_VOICE_ENABLED=true` the phone opens straight to Photos, never opens the voice WebSocket (the server refuses it too, with `voice_off`), never retries in the background, and shows no "Reconnecting" or "Voice down" banner. Everything else works over plain HTTPS: picking the property (typed search or GPS), the live camera and stills, **Ask Pump Manager**, the step checklist, and **Visit done**. Pump Manager's replies are read aloud by a natural neural voice made on the server (`POST /api/speech`, Microsoft's natural voices through the free `edge-tts` library, no key): Andrew, Brian, Ava or Emma, picked under *Read-aloud voice*. If it can't be reached, the phone reads in its own voice. The Talk tab becomes **Property**, a place to pick the job.
 
 Crane-truck pump pulls and anything inside a WetTech panel beyond reading a fault and resetting it once go to WetTech. The assistant says so.
 
@@ -134,6 +134,8 @@ Variables:
 | Name | Value |
 |---|---|
 | `XAI_API_KEY` | the xAI key |
+| `TTS_ENABLED` | `true` (default). `false` reads replies in the phone's own voice |
+| `TTS_VOICE` | Default natural voice: `andrew` (default), `brian`, `ava` or `emma` |
 | `XAI_VOICE_ENABLED` | `false` (default). `true` turns on the paid xAI voice call and the Talk tab |
 | `PUMP_MANAGER_WEBHOOK_KEY` | `${{Office App.PUMP_MANAGER_WEBHOOK_KEY}}` |
 | `PUMPS_BASE_URL` | `https://web-production-01609.up.railway.app` |

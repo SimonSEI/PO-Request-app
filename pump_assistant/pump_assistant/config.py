@@ -26,6 +26,9 @@ class Settings:
     xai_api_key: str = ""
     # The pay-as-you-go xAI voice call. Off by default: the phone opens to Photos and never opens the voice socket.
     xai_voice_enabled: bool = False
+    # Pump Manager's answers read aloud by a natural neural voice made on the server (no key). Off -> phone voice.
+    tts_enabled: bool = True
+    tts_voice: str = "andrew"
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
     voice: str = "eve"
@@ -56,6 +59,8 @@ class Settings:
         return cls(
             xai_api_key=os.environ.get("XAI_API_KEY", "").strip(),
             xai_voice_enabled=os.environ.get("XAI_VOICE_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
+            tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
+            tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),
             realtime_model=os.environ.get("XAI_REALTIME_MODEL", "grok-voice-latest").strip(),
             voice=os.environ.get("XAI_VOICE", "eve").strip() or "eve",

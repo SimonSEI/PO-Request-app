@@ -232,13 +232,18 @@ function setBusy(button, busy) {
 }
 
 // ---------- Read-aloud voice ----------
-// The phone's own speech. Novelty and old formant voices sound robotic; the Enhanced and Premium
-// voices (free downloads on iPhone) and "Natural" desktop voices sound like a person. Use the best
-// one installed unless the tech picked one.
+// Pump Manager's answers are read by a natural neural voice made on the server (/api/speech), which
+// sounds like a professional person. If that fails, the phone's own voice reads it, so a reply is never
+// silent. The phone's voices are still offered; on those, the robotic novelty voices are hidden.
 const VOICE_KEY = "pa_voice";
 const ROBOTIC = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Ralph|Kathy|Grandma|Grandpa|Eddy|Flo|Reed|Rocko|Sandy|Shelley)\b/i;
 const HUMAN_NAMES = /\b(Ava|Zoe|Evan|Nathan|Allison|Susan|Samantha|Tom|Joelle|Noelle|Nicky|Aaron|Serena|Daniel|Karen|Moira|Tessa|Aria|Jenny|Guy|Davis|Jane|Jason|Nancy|Sara|Tony|Michelle|Christopher|Eric|Roger|Steffan)\b/i;
+const SILENT_CLIP = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 let voices = [];
+let tts = { enabled: false, default: "", voices: [] };
+const ttsAudio = new Audio();
+ttsAudio.setAttribute("playsinline", "");
+let sayTurn = 0;
 
 function voiceScore(v) {
   if (!/^en/i.test(v.lang) || ROBOTIC.test(v.name)) return -1;
@@ -252,6 +257,15 @@ function voiceScore(v) {
   return score;
 }
 
+/** The natural (server) voice to use, or null when the tech picked one of the phone's voices. */
+function naturalChoice() {
+  if (!tts.enabled || !tts.voices.length) return null;
+  const saved = localStorage.getItem(VOICE_KEY) || "";
+  if (saved && !saved.startsWith("tts:")) return null;
+  const id = saved.slice(4);
+  return tts.voices.some((v) => v.id === id) ? id : tts.default;
+}
+
 function chosenVoice() {
   if (!voices.length) return null;
   const saved = localStorage.getItem(VOICE_KEY);
@@ -261,28 +275,46 @@ function chosenVoice() {
 }
 
 function loadVoices() {
-  if (!window.speechSynthesis) return;
-  voices = window.speechSynthesis.getVoices().filter((v) => voiceScore(v) >= 0);
+  voices = window.speechSynthesis ? window.speechSynthesis.getVoices().filter((v) => voiceScore(v) >= 0) : [];
   const select = document.getElementById("voice-pick");
   if (!select) return;
+  const natural = naturalChoice();
   const best = chosenVoice();
   select.replaceChildren();
-  voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name)).forEach((v) => {
-    const opt = document.createElement("option");
-    opt.value = v.voiceURI;
-    opt.textContent = v.name.replace(/\s*\(.*?English.*?\)/i, "") + (voiceScore(v) >= 4 ? " ★" : "");
-    if (best && v.voiceURI === best.voiceURI) opt.selected = true;
-    select.append(opt);
-  });
-  if (!voices.length) select.append(new Option("Phone default", ""));
-  // No natural voice on this phone yet: say how to get one.
-  document.getElementById("voice-hint").hidden = !!best && voiceScore(best) >= 4;
+  if (tts.enabled && tts.voices.length) {
+    const group = document.createElement("optgroup");
+    group.label = "Natural voices";
+    tts.voices.forEach((v) => {
+      const opt = new Option(v.name, "tts:" + v.id);
+      if (natural === v.id) opt.selected = true;
+      group.append(opt);
+    });
+    select.append(group);
+  }
+  if (voices.length) {
+    const group = document.createElement("optgroup");
+    group.label = "This phone's voices";
+    voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name)).forEach((v) => {
+      const opt = new Option(v.name.replace(/\s*\(.*?English.*?\)/i, "") + (voiceScore(v) >= 4 ? " ★" : ""), v.voiceURI);
+      if (!natural && best && v.voiceURI === best.voiceURI) opt.selected = true;
+      group.append(opt);
+    });
+    select.append(group);
+  }
+  if (!select.options.length) select.append(new Option("Phone default", ""));
+  // Only when a phone voice is in use and it isn't a natural one: say how to get a better one.
+  document.getElementById("voice-hint").hidden = !!natural || (!!best && voiceScore(best) >= 4);
 }
 
-/** Speak in sentence-sized pieces with the chosen voice, so it pauses like a person. */
-function say(text) {
-  if (!text || !window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
+function stopSpeech() {
+  sayTurn += 1;
+  try { ttsAudio.pause(); } catch (_err) { /* nothing playing */ }
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+}
+
+/** The phone's own voice, in sentence-sized pieces so it pauses like a person. */
+function phoneSay(text) {
+  if (!window.speechSynthesis) return;
   const voice = chosenVoice();
   const parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];
   parts.forEach((part) => {
@@ -297,6 +329,35 @@ function say(text) {
   });
 }
 
+/** Read text aloud: the natural voice if it's on and answers, otherwise the phone's voice. */
+async function say(text) {
+  if (!text) return;
+  stopSpeech();
+  const turn = sayTurn;
+  const natural = naturalChoice();
+  if (natural && token()) {
+    try {
+      const res = await fetch("/api/speech", {
+        method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: String(text), voice: natural }),
+      });
+      if (!res.ok) throw new Error("speech " + res.status);
+      const blob = await res.blob();
+      if (turn !== sayTurn) return;  // something newer is being read
+      if (ttsAudio.src.startsWith("blob:")) URL.revokeObjectURL(ttsAudio.src);
+      ttsAudio.src = URL.createObjectURL(blob);
+      await ttsAudio.play();
+      return;
+    } catch (_err) {
+      if (turn !== sayTurn) return;
+    }
+  }
+  phoneSay(text);
+}
+
+configReady.then((cfg) => {
+  if (cfg && cfg.tts && cfg.tts.enabled) tts = cfg.tts;
+  loadVoices();
+});
 if (window.speechSynthesis) {
   loadVoices();
   window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
@@ -304,9 +365,12 @@ if (window.speechSynthesis) {
 document.getElementById("voice-pick").addEventListener("change", (event) => {
   if (event.target.value) localStorage.setItem(VOICE_KEY, event.target.value);
   else localStorage.removeItem(VOICE_KEY);
+  loadVoices();
+  primeSpeech();
   say("This is how Pump Manager will sound.");
 });
 document.getElementById("voice-test").addEventListener("click", () => {
+  primeSpeech();
   say("Pump Manager here. Check the intake screen for debris, then reset the drive once and watch the amps.");
 });
 
@@ -1067,12 +1131,23 @@ async function sendReview(requestType, question) {
   }
 }
 
+// iPhone only lets a page play sound it started from a tap. The first tap plays a silent clip on the
+// read-aloud player (and an empty phone utterance), so answers that arrive later can be heard.
 let speechPrimed = false;
 function primeSpeech() {
-  if (speechPrimed || !window.speechSynthesis) return;
+  if (speechPrimed) return;
   speechPrimed = true;
-  try { window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (_err) { /* no speech */ }
+  try {
+    ttsAudio.src = SILENT_CLIP;
+    const played = ttsAudio.play();
+    if (played && played.catch) played.catch(() => { speechPrimed = false; });
+  } catch (_err) { speechPrimed = false; }
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (_err) { /* no speech */ }
+  }
 }
+// Any tap counts, so the first answer of the day is heard even if the tech never tapped these buttons.
+["click", "touchend"].forEach((type) => document.addEventListener(type, primeSpeech, { capture: true, passive: true }));
 ["ask", "visit-done", "snap", "thread-open"].forEach((id) => {
   const button = document.getElementById(id);
   if (button) button.addEventListener("click", primeSpeech);
@@ -1080,7 +1155,7 @@ function primeSpeech() {
 
 function speakManager(text) {
   const mute = $("speech-mute");
-  if (!text || (mute && mute.checked) || !window.speechSynthesis) return;
+  if (!text || (mute && mute.checked)) return;
   say(text);
 }
 
@@ -1667,7 +1742,7 @@ $("visit-done").addEventListener("click", () => {
 
 $("speech-mute").addEventListener("change", (event) => {
   localStorage.setItem("pa_speech_mute", event.target.checked ? "1" : "0");
-  if (event.target.checked && window.speechSynthesis) window.speechSynthesis.cancel();
+  if (event.target.checked) stopSpeech();
 });
 if (localStorage.getItem("pa_speech_mute") === "1") $("speech-mute").checked = true;
 
