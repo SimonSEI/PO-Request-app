@@ -9775,7 +9775,8 @@ def vendor_pay_email(conn, case_id, signer=''):
             'subject': f"Please pay {vendor} invoice{' #' + number if number else ''}"
                        + (f' - {c["client_name"]}' if c.get('client_name') else ''),
             'body': body, 'bill_doc_id': bill['id'] if bill else None,
-            'bill_file': bill['file_name'] if bill else ''}
+            'bill_file': bill['file_name'] if bill else '',
+            'paid_on': (c.get('vendor_paid_on') or '')[:10]}
 
 
 def vendor_email(conn, case_id, signer=''):
@@ -10453,7 +10454,8 @@ def send_vendor_pay_email(case_id, actor, body=None):
         raise ValueError("No email address is saved for Christian - add it in the main app's Settings")
     conn = _conn()
     try:
-        c = conn.execute('SELECT vendor, vendor_bill_number FROM pump_cases WHERE id=?', (case_id,)).fetchone()
+        c = conn.execute('SELECT vendor, vendor_bill_number, vendor_paid_on FROM pump_cases WHERE id=?',
+                         (case_id,)).fetchone()
         led = pay_emailed(conn)
     finally:
         conn.close()
@@ -10462,6 +10464,10 @@ def send_vendor_pay_email(case_id, actor, body=None):
     sent = next((led[k] for k in _pay_keys(one[0]['vendor'], one[0]['bill_number'], one[0]['bill_doc_id']) if k in led), '')
     if sent:
         raise ValueError(f"This bill was already emailed to Christian {sent[:10]} - it isn't sent twice")
+    # Same skip as bills_to_pay: a bill marked paid to the vendor is not emailed again.
+    paid_on = ((c['vendor_paid_on'] if c else '') or '').strip()
+    if paid_on:
+        raise ValueError(f"This bill was already marked paid on {paid_on[:10]} - it isn't sent again")
     conn = _conn()
     try:
         wb = workbook_paid(conn, one[0]['vendor'], one[0]['bill_number'])
