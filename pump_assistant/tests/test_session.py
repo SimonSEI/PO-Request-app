@@ -359,3 +359,24 @@ def test_vision_out_of_credit_is_shown_once_and_watch_backs_off(tmp_path, settin
         assert "out of credit" in errors[0]["error"]
 
     asyncio.run(run())
+
+
+def test_phone_loads_properties_over_https_and_voice_off_means_no_socket():
+    root = Path(__file__).resolve().parents[1] / "static"
+    js = (root / "app.js").read_text()
+    # No socket, no retry, no banner when voice is off.
+    assert "if (!token() || !voiceEnabled) return;" in js
+    assert "function showLost() {\n  if (!voiceEnabled) return;" in js
+    assert 'msg.code === "voice_off"' in js
+    # Voice off opens Photos.
+    assert "if (voiceEnabled) connect();\n  else if (photoPane.hidden) openPhotos();" in js
+    # Talk-pane picks load over HTTPS, not the socket; typed picks never pin, GPS picks may.
+    talk = js[js.index('$("property-form")'):js.index('confirmYes.addEventListener')]
+    assert "loadProperty(" in talk and "/api/property" not in talk
+    assert "{ pin: false }" in talk and "loadProperty(job, { pin: true })" in talk
+    assert 'send({ type: "select_property"' not in talk
+    assert "/api/property?" in js
+    # Pump Manager replies are still read aloud with the phone's own speech.
+    assert "window.speechSynthesis.speak(utter)" in js
+    html = (root / "index.html").read_text()
+    assert 'id="voice-off-note"' in html and 'class="talk-hero voice-only"' in html

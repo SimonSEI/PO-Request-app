@@ -174,6 +174,9 @@ const connText = $("conn-text");
 const offlineEl = $("offline");
 
 let ws = null;
+// XAI_VOICE_ENABLED on the server. Off: no voice socket at all, and the app opens to Photos.
+let voiceEnabled = false;
+const configReady = fetch("/api/config").then((r) => r.ok ? r.json() : {}).catch(() => ({}));
 let intentionalClose = false;
 let announcedLoss = false;
 let backoff = 500;
@@ -264,6 +267,7 @@ function showVoiceDown(reason) {
 }
 
 function showLost() {
+  if (!voiceEnabled) return;
   lostEl.hidden = false;
   setConn(navigator.onLine === false ? "offline" : "lost");
   setStatus("Connection lost", "error");
@@ -352,7 +356,7 @@ function sendFrame(bytes, purpose, requestId) {
 }
 
 function connect() {
-  if (!token()) return;
+  if (!token() || !voiceEnabled) return;
   intentionalClose = false;
   if (lostEl.hidden) setConn("wait");
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -419,6 +423,14 @@ function showApp(name) {
 }
 
 function handle(msg) {
+  if (msg.type === "error" && msg.code === "voice_off") {
+    // The server has voice off: stop, and never retry or show a banner.
+    intentionalClose = true;
+    voiceEnabled = false;
+    applyVoiceMode();
+    if (ws) ws.close();
+    return;
+  }
   if (msg.type === "error" && msg.code === "auth") {
     intentionalClose = true;
     if (ws) ws.close();
@@ -586,8 +598,27 @@ loginForm.addEventListener("submit", async (event) => {
   const body = await response.json();
   localStorage.setItem(TOKEN_KEY, value);
   showApp(body.name || "");
-  connect();
+  startApp();
 });
+
+function applyVoiceMode() {
+  document.body.classList.toggle("voice-off", !voiceEnabled);
+  $("tab-talk-label").textContent = voiceEnabled ? "Talk" : "Property";
+  $("tab-talk").querySelector("use").setAttribute("href", voiceEnabled ? "#i-mic" : "#i-search");
+  if (!voiceEnabled) {
+    lostEl.hidden = true;
+    if (live) endCall();
+  }
+}
+
+/** After sign-in: voice on opens the call socket; voice off goes straight to Photos and never calls xAI. */
+async function startApp() {
+  const cfg = await configReady;
+  voiceEnabled = !!cfg.voice_enabled;
+  applyVoiceMode();
+  if (voiceEnabled) connect();
+  else if (photoPane.hidden) openPhotos();
+}
 
 if (token()) {
   showApp("");
@@ -595,7 +626,8 @@ if (token()) {
     .then((response) => response.ok ? response.json() : Promise.reject())
     .then((body) => { $("who").textContent = body.name || ""; })
     .catch(() => {});
-  connect();
+  // Wait until the photo code below has loaded.
+  setTimeout(startApp, 0);
 }
 updateOnline();
 
@@ -660,32 +692,16 @@ $("property-form").addEventListener("submit", async (event) => {
   }
   setBusy(searchBtn, false);
   resultsEl.replaceChildren();
-  const pick = (button) => {
-    resultsEl.querySelectorAll(".pick").forEach((b) => b.classList.remove("on"));
-    const title = button.querySelector(".pick-title").textContent;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      loadedEl.replaceChildren(icon("alert"), document.createTextNode(
-        "Can't load " + title + ": " + (voiceDown || "the assistant isn't connected yet. Try again in a moment.")));
-      return;
-    }
-    loadedEl.replaceChildren(el("span", "spinner"), document.createTextNode("Loading " + title));
-  };
   (data.jobs || []).forEach((job) => {
     const li = el("li");
-    const button = pickButton(job.client_name || job.title || "Job", job.site || "", "#" + job.id, () => {
-      pick(button);
-      send({ type: "select_property", case_id: job.id, q: job.client_name || "", site: job.site || "" });
-    });
-    li.append(button);
+    li.append(pickButton(job.client_name || job.title || "Job", job.site || "", "#" + job.id,
+      () => loadProperty({ case_id: job.id, client_name: job.client_name, pump_name: job.title, address: job.site }, { pin: false })));
     resultsEl.append(li);
   });
   (data.sites || []).forEach((site) => {
     const li = el("li");
-    const button = pickButton(site.title || site.path, "From the library", "", () => {
-      pick(button);
-      send({ type: "select_property", q: site.title || q, site: site.title || q });
-    });
-    li.append(button);
+    li.append(pickButton(site.title || site.path, "From the library", "",
+      () => loadProperty({ q: site.title || q }, { pin: false })));
     resultsEl.append(li);
   });
   if (data.error) resultsEl.append(stateRow(data.error, "error"));
@@ -700,14 +716,23 @@ $("locate").addEventListener("click", () => {
   const locateBtn = $("locate");
   setBusy(locateBtn, true);
   navigator.geolocation.getCurrentPosition(async (pos) => {
+    lastFix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
     try {
       const response = await fetch("/api/locate", {
         method: "POST",
         headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
-        body: JSON.stringify({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+        body: JSON.stringify({ lat: lastFix.lat, lng: lastFix.lng }),
       });
       const data = await response.json();
       loadedEl.textContent = data.message || "Pick the property.";
+      resultsEl.replaceChildren();
+      [data.job].concat(data.alternatives || []).filter(Boolean).forEach((job) => {
+        const li = el("li");
+        li.append(pickButton(jobTitle(job), jobSub(job) || (job.case_id ? "" : "No open job"),
+          job.distance_m != null ? formatDistance(job.distance_m) : "",
+          job.case_id ? () => loadProperty(job, { pin: true }) : null));
+        resultsEl.append(li);
+      });
     } catch (_err) {
       loadedEl.textContent = "No connection. Search for the property.";
     }
@@ -949,6 +974,17 @@ async function sendReview(requestType, question) {
   }
 }
 
+let speechPrimed = false;
+function primeSpeech() {
+  if (speechPrimed || !window.speechSynthesis) return;
+  speechPrimed = true;
+  try { window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (_err) { /* no speech */ }
+}
+["ask", "visit-done", "snap", "thread-open"].forEach((id) => {
+  const button = document.getElementById(id);
+  if (button) button.addEventListener("click", primeSpeech);
+});
+
 function speakManager(text) {
   const mute = $("speech-mute");
   if (!text || (mute && mute.checked) || !window.speechSynthesis) return;
@@ -1116,6 +1152,9 @@ async function confirmJob(job, options) {
   jobPill.classList.remove("is-unset");
   placeSheet.hidden = true;
   setPhotoStatus("Photos go on " + jobLabel(photoCase), "ok");
+  if (!(options && options.quiet)) showLoaded(jobTitle(photoCase), jobSub(photoCase));
+  // Voice, when it is on and connected, gets the same property. Nothing waits on it.
+  send({ type: "select_property", case_id: photoCase.id, q: photoCase.client_name || "", site: photoCase.address || "" });
   if (pin && lastFix) {
     fetch("/api/sites/confirm", {
       method: "POST",
@@ -1131,6 +1170,58 @@ async function confirmJob(job, options) {
     }).catch(() => {});
   }
   pollThread();
+}
+
+function showLoaded(title, sub, extra) {
+  const line = el("span", "loaded-line");
+  line.append(icon("check"), document.createTextNode("Loaded " + title));
+  const parts = [line];
+  const detail = [sub, extra].filter(Boolean).join(" · ");
+  if (detail) parts.push(el("span", "loaded-sub", detail));
+  loadedEl.replaceChildren(...parts);
+}
+
+function scadaLine(report) {
+  if (!report || !report.has_live_readings) return "";
+  if (report.age_minutes == null) return "SCADA snapshot, time unknown";
+  return "SCADA snapshot " + report.age_minutes + " min old" + (report.stale ? " (stale)" : "");
+}
+
+/**
+ * Load a property over HTTPS (GET /api/property) and make its job the one photos go on.
+ * Works with voice off or down. `pin` is true only for a pick from this phone's own GPS fix.
+ */
+async function loadProperty(pickInfo, options) {
+  const pin = !!(options && options.pin);
+  const label = pickInfo.client_name || pickInfo.pump_name || pickInfo.q || "property";
+  resultsEl.querySelectorAll(".pick").forEach((b) => b.classList.remove("on"));
+  loadedEl.replaceChildren(el("span", "spinner"), document.createTextNode("Loading " + label));
+  const caseId = pickInfo.case_id || pickInfo.id || "";
+  const url = "/api/property?" + (caseId ? "case_id=" + encodeURIComponent(caseId) : "q=" + encodeURIComponent(pickInfo.q || label));
+  let data = null;
+  try {
+    const response = await fetch(url, { headers: authHeaders(false) });
+    data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error((data && data.error) || "Could not load");
+  } catch (err) {
+    if (caseId) {
+      // Offline or Pumps is slow: the job is still known, so photos can go on it.
+      await confirmJob(pickInfo, { pin: pin });
+      loadedEl.append(el("span", "loaded-sub", "Details did not load: " + (err && err.message ? err.message : "no connection")));
+    } else {
+      loadedEl.replaceChildren(icon("alert"), document.createTextNode("Could not load " + label + ". " + (navigator.onLine === false ? "No signal." : "Try again.")));
+    }
+    return;
+  }
+  const job = data.job || (caseId ? pickInfo : null);
+  if (job) {
+    await confirmJob({ ...pickInfo, ...job, case_id: job.case_id || caseId }, { pin: pin, quiet: true });
+    showLoaded(data.title || jobTitle(job), jobSub({ ...pickInfo, ...job }), scadaLine(data.scada));
+  } else {
+    showLoaded(data.title || label, "No open job here, so photos can't be filed yet", scadaLine(data.scada));
+    send({ type: "select_property", q: pickInfo.q || label, site: pickInfo.q || label });
+  }
+  if (data.error) loadedEl.append(el("span", "loaded-sub", data.error));
 }
 
 function clearJob(message) {

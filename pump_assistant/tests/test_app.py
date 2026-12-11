@@ -162,3 +162,70 @@ def test_probe_reads_xais_real_reason():
     assert not explain_refusal(429, "").fatal
     assert not explain_refusal(503, "").fatal and "503" in str(explain_refusal(503, ""))
     assert not explain_refusal(None, "").fatal
+
+
+def _hodges_pumps(seen):
+    def handler(request):
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path == "/pumps/api/agent/jobs/41":
+            return httpx.Response(200, json={"job": {"id": 41, "title": "Lift pump", "client_name": "Hodges Funeral Home",
+                                                     "site": "100 Main St", "status": "open"}})
+        if request.url.path == "/pumps/api/agent/jobs":
+            jobs = [{"id": 52, "title": "Main pump", "client_name": "Corsa HOA", "site": "1 Corsa Way"}]
+            return httpx.Response(200, json={"jobs": jobs if "corsa" in request.url.params.get("q", "").lower() else []})
+        if request.url.path == "/pumps/api/agent/scada":
+            return httpx.Response(200, json={"scada": [{"client": "Corsa HOA", "live": {"pressure_psi": 60},
+                                                        "captured_at": "2026-12-11T13:00:00Z"}]})
+        return httpx.Response(404, json={"success": False})
+    return httpx.MockTransport(handler)
+
+
+def test_property_loads_over_https_without_voice(tmp_path, settings):
+    settings = __import__("dataclasses").replace(settings, xai_voice_enabled=False)
+    seen = []
+
+    def no_voice(_resume=None):
+        raise AssertionError("voice must not be opened")
+
+    application = create_app(settings, pumps_transport=_hodges_pumps(seen), realtime_factory=no_voice)
+    token = application.state.auth.mint("Tech phone")
+    auth = {"Authorization": "Bearer " + token}
+    with TestClient(application) as client:
+        assert client.get("/api/property?case_id=41").status_code == 401
+        assert client.get("/api/property", headers=auth).status_code == 400
+        hodges = client.get("/api/property?case_id=41", headers=auth).json()
+        corsa = client.get("/api/property?q=Corsa", headers=auth).json()
+        nothing = client.get("/api/property?q=Nowhere", headers=auth).json()
+    assert hodges["title"] == "Hodges Funeral Home"
+    assert hodges["job"] == {"case_id": 41, "client_name": "Hodges Funeral Home", "pump_name": "Lift pump",
+                             "address": "100 Main St", "status": "open"}
+    assert corsa["case_id"] == 52 and corsa["job"]["client_name"] == "Corsa HOA"
+    assert corsa["scada"]["has_live_readings"] is True and corsa["scada"]["real_time"] is False
+    assert "captured_at" in corsa["scada"] and "stale" in corsa["scada"]
+    assert nothing["job"] is None and nothing["case_id"] is None
+    assert "context" not in hodges  # the voice prompt text stays on the server
+    assert all(method == "GET" for method, _path, _params in seen)
+
+
+def test_voice_off_never_opens_xai(tmp_path, settings):
+    settings = __import__("dataclasses").replace(settings, xai_voice_enabled=False)
+    opened = []
+    application = create_app(settings, realtime_factory=lambda _resume=None: opened.append(1) or FakeXAI())
+    token = application.state.auth.mint("iPhone")
+    with TestClient(application) as client:
+        assert client.get("/api/config").json()["voice_enabled"] is False
+        assert client.get("/health").json()["voice_enabled"] is False
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "hello", "token": token})
+            assert ws.receive_json() == {"type": "error", "error": "Voice is turned off.", "code": "voice_off"}
+    assert opened == []
+
+
+def test_voice_is_off_unless_the_env_turns_it_on(monkeypatch):
+    from pump_assistant.config import Settings
+
+    monkeypatch.delenv("XAI_VOICE_ENABLED", raising=False)
+    assert Settings.from_env().xai_voice_enabled is False
+    for value, expected in (("true", True), ("1", True), ("false", False), ("no", False)):
+        monkeypatch.setenv("XAI_VOICE_ENABLED", value)
+        assert Settings.from_env().xai_voice_enabled is expected

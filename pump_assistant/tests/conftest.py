@@ -12,6 +12,7 @@ def settings(tmp_path):
     return Settings(
         data_dir=tmp_path,
         xai_api_key="xai-test-key",
+        xai_voice_enabled=True,
         pumps_api_key="pump-secret-key",
         pumps_base_url="https://pumps.test",
         pump_library_dir="",

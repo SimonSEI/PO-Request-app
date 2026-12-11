@@ -2,7 +2,9 @@
 
 Hands-free voice helper for Stahlman-England Irrigation field techs. A tech opens this page on an iPhone, taps **Talk**, and walks through a simple pump problem with the Pump Manager assistant. Simon can test the same page from a laptop with a webcam and microphone.
 
-This is its own service. Voice still runs here. Photo mode saves stills through the Pumps agent API so they show on the job card.
+This is its own service. Photo mode saves stills through the Pumps agent API so they show on the job card.
+
+**Voice is off by default (`XAI_VOICE_ENABLED=false`).** The xAI realtime voice call is pay-as-you-go, so without `XAI_VOICE_ENABLED=true` the phone opens straight to Photos, never opens the voice WebSocket (the server refuses it too, with `voice_off`), never retries in the background, and shows no "Reconnecting" or "Voice down" banner. Everything else works over plain HTTPS: picking the property (typed search or GPS), the live camera and stills, **Ask Pump Manager**, the step checklist, and **Visit done**. Pump Manager's replies are read aloud with the phone's own speech. The Talk tab becomes **Property**, a place to pick the job.
 
 Crane-truck pump pulls and anything inside a WetTech panel beyond reading a fault and resetting it once go to WetTech. The assistant says so.
 
@@ -13,7 +15,7 @@ Crane-truck pump pulls and anything inside a WetTech panel beyond reading a faul
 - The camera sits behind `FrameSource`. The mic sits behind `AudioSource` (`static/app.js`). The browser implementations use `getUserMedia`. A later iOS app can replace those two classes with Meta glasses (camera stream and Bluetooth mic) and keep the same WebSocket messages.
 - The assistant cannot see on its own. **Look** speaks "Looking now." immediately, takes one JPEG the page already has ready (~720p, about 100 KB), asks the vision model, and only then answers. It must not claim to see something that tool did not return.
 - **Watch mode** is off until the tech turns it on. While on, a frame goes up about every 3 seconds (`WATCH_INTERVAL_S`). Near-duplicate frames are skipped. The assistant speaks only when the vision model reports a relevant change.
-- The tech picks a property (search, plus sites in the library). The service preloads that job's history, the library's equipment notes, and one read-only SCADA check so the first question is not waiting on those lookups. GPS / Jobber-visit matching is a stub at `POST /api/locate`.
+- The tech picks a property (search, plus sites in the library, or **Find by location**). The phone loads it over HTTPS with `GET /api/property` (job card, the library's equipment notes, one read-only SCADA check with its age) and makes it the job photos go on, with or without voice. When voice is on, the same property is also sent to the call so the first question is not waiting on those lookups. A pick from search never saves a GPS pin; a pick from the phone's own location match is an on-site confirm and does. GPS / Jobber-visit matching is a stub at `POST /api/locate`.
 - A note is saved only after this server hears a clear "yes" or the tech taps **Confirm**. Anything else cancels it. The note is read back word for word by the server (`force_message`), not paraphrased by the model. Confirmed notes that did not get an acknowledgement are queued in the browser and replayed with the same idempotency key, so a drop does not lose the note or write it twice.
 - Keeping a photo uses the same confirmation. The file is stored on this service's disk only. `attach_doc` is not called.
 - If the connection drops, the page says **Connection lost. Reconnecting.** out loud and on screen, then resumes the xAI conversation.
@@ -132,6 +134,7 @@ Variables:
 | Name | Value |
 |---|---|
 | `XAI_API_KEY` | the xAI key |
+| `XAI_VOICE_ENABLED` | `false` (default). `true` turns on the paid xAI voice call and the Talk tab |
 | `PUMP_MANAGER_WEBHOOK_KEY` | `${{Office App.PUMP_MANAGER_WEBHOOK_KEY}}` |
 | `PUMPS_BASE_URL` | `https://web-production-01609.up.railway.app` |
 | `DATA_DIR` | `/data` |

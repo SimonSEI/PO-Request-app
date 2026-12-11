@@ -20,6 +20,7 @@ from pump_assistant.library_index import Library
 from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
+from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
 from pump_assistant.vision import build_vision
@@ -103,6 +104,7 @@ def create_app(
         return {
             "ok": True,
             "voice_configured": bool(settings.xai_api_key),
+            "voice_enabled": settings.xai_voice_enabled,
             "pumps_configured": bool(settings.pumps_api_key),
             "vision_provider": vision.provider,
             "vision_model": vision.model,
@@ -149,6 +151,7 @@ def create_app(
     @app.get("/api/config")
     def config():
         return {
+            "voice_enabled": settings.xai_voice_enabled,
             "watch_interval_s": settings.watch_interval_s,
             "audio_rate_browser": 24000,
             "audio_rate_glasses": 16000,
@@ -181,6 +184,20 @@ def create_app(
             error = str(exc)[:200]
         sites = app.state.library.site_equipment(q).get("results", []) if q.strip() else []
         return {"jobs": jobs[:20], "sites": sites[:8], "error": error}
+
+    @app.get("/api/property")
+    async def property_load(request: Request, case_id: int | None = None, q: str = ""):
+        """Load one property over HTTPS: the job card, equipment notes, and one read-only SCADA check.
+
+        This is what picking a property on the phone does whether or not voice is on, so Photos,
+        Ask Pump Manager and Visit done work without the voice socket. Reads only; nothing is saved.
+        """
+        if not device_from(request):
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        if not case_id and not q.strip():
+            return JSONResponse({"error": "Give case_id or q"}, status_code=400)
+        loaded = await load_property(pumps, app.state.library, app.state.scada, case_id=case_id, query=q)
+        return {key: loaded[key] for key in ("title", "case_id", "job", "equipment", "scada", "error")}
 
     @app.get("/api/directory")
     async def directory(request: Request):
@@ -405,6 +422,11 @@ def create_app(
             found = auth.by_id(device_id) if device_id is not None else None
         if not found:
             await ws.send_json({"type": "error", "error": "Unknown device", "code": "auth"})
+            return
+        if not settings.xai_voice_enabled:
+            # Voice is off (XAI_VOICE_ENABLED=false): never call xAI. The phone should not have opened this.
+            await ws.send_json({"type": "error", "error": "Voice is turned off.", "code": "voice_off"})
+            await ws.close(code=4403)
             return
         session = VoiceSession(
             settings=settings,

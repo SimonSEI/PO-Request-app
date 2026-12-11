@@ -22,6 +22,7 @@ from pump_assistant.notes import NoteLedger
 from pump_assistant.prompt import build_instructions
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import force_message, function_output, response_create, session_update, user_text
+from pump_assistant.property import load_property
 from pump_assistant.scada import ScadaProvider
 from pump_assistant.tools import TOOL_NAMES
 from pump_assistant.vision import FrameGate, VisionError, VisionProvider, VisionRequest
@@ -674,36 +675,15 @@ class VoiceSession:
     async def _select_property(self, msg: dict) -> None:
         query = str(msg.get("q") or msg.get("site") or "").strip()
         case_id = msg.get("case_id")
-        parts = []
-        title = query or "this property"
-        try:
-            if case_id:
-                job = await self.pumps.get_job(int(case_id))
-                self.case_id = int(case_id)
-                parts.append("Job:\n" + _clip(job))
-                job_body = (job or {}).get("job") or job or {}
-                title = str(job_body.get("client_name") or job_body.get("site") or title)
-            elif query:
-                jobs = await self.pumps.search_jobs(query)
-                parts.append("Jobs:\n" + _clip(jobs))
-                listed = (jobs or {}).get("jobs") or []
-                if len(listed) == 1:
-                    self.case_id = int(listed[0].get("id") or 0) or None
-                    title = str(listed[0].get("client_name") or listed[0].get("site") or title)
-        except UpstreamAuthError:
-            parts.append("Pump history is unavailable because the Pumps key was rejected.")
-        except PumpsError as exc:
-            parts.append("Pump history: " + str(exc)[:200])
-        equip = self.library.site_equipment(title if title != "this property" else query)
-        if equip.get("results"):
-            parts.append("Equipment:\n" + "\n".join(r["citation"] + " — " + r["excerpt"][:240] for r in equip["results"][:3]))
-        try:
-            live = await self.scada.station_live(title if title != "this property" else query)
-            parts.append("SCADA at the start of this call (not a continuous feed):\n" + _clip(live))
-        except Exception:
-            parts.append("SCADA: unavailable. Do not invent a live reading.")
+        loaded = await load_property(
+            self.pumps, self.library, self.scada,
+            case_id=int(case_id) if case_id else None, query=query,
+        )
+        if loaded["case_id"]:
+            self.case_id = loaded["case_id"]
+        title = loaded["title"]
         self.property_name = title
-        self.property_context = "\n\n".join(parts)[:8000]
+        self.property_context = loaded["context"]
         await self._push_session()
         short = title[:80]
         await self._say_exact(f"Loaded {short}.")

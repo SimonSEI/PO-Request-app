@@ -24,6 +24,8 @@ def _float(name: str, default: float) -> float:
 @dataclass(frozen=True)
 class Settings:
     xai_api_key: str = ""
+    # The pay-as-you-go xAI voice call. Off by default: the phone opens to Photos and never opens the voice socket.
+    xai_voice_enabled: bool = False
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
     voice: str = "eve"
@@ -52,6 +54,7 @@ class Settings:
         data = os.environ.get("DATA_DIR", "").strip() or "/data"
         return cls(
             xai_api_key=os.environ.get("XAI_API_KEY", "").strip(),
+            xai_voice_enabled=os.environ.get("XAI_VOICE_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),
             realtime_model=os.environ.get("XAI_REALTIME_MODEL", "grok-voice-latest").strip(),
             voice=os.environ.get("XAI_VOICE", "eve").strip() or "eve",

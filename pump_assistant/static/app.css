@@ -598,3 +598,13 @@ body > main:not(.login) table {
 }
 body > main:not(.login) th, body > main:not(.login) td { padding: var(--s2) var(--s3); text-align: left; border-bottom: 0.5px solid var(--line); }
 body > main:not(.login) th { font-size: 13px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.4px; }
+
+/* XAI_VOICE_ENABLED=false: no voice call. The Talk tab becomes the property picker; Photos is home. */
+.voice-off-only { display: none; }
+body.voice-off .voice-only { display: none !important; }
+body.voice-off .voice-off-only { display: block; }
+.notice { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s4); }
+.loaded-line { display: flex; align-items: center; gap: var(--s2); }
+.loaded-sub { display: block; margin-top: var(--s1); }
+#loaded:has(.loaded-line) { flex-direction: column; align-items: flex-start; gap: var(--s1); }
+#loaded .loaded-sub { margin-top: 0; color: var(--text-2); font-weight: 400; }
