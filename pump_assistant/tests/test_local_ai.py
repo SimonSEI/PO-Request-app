@@ -102,14 +102,17 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     assert payload["think"] is False and payload["stream"] is False and payload["model"] == "qwen3-vl:30b-a3b-instruct"
     system, user = payload["messages"]
     assert system["role"] == "system" and "never invent" in system["content"].lower()
-    assert "Why did the drive trip?" in user["content"] and "Hodges Funeral Home" in user["content"]
-    assert "SCADA snapshot" in user["content"] and "Photograph the keypad" in user["content"]
+    # The job's facts sit with the instructions (the same every question, so the Mac reuses them);
+    # the question, recent chat and photo are the new part.
+    assert "Hodges Funeral Home" in system["content"] and "SCADA snapshot" in system["content"]
+    assert "Why did the drive trip?" in user["content"] and "Photograph the keypad" in user["content"]
+    assert "Hodges Funeral Home" not in user["content"]
     (image,) = user["images"]
     shrunk = Image.open(io.BytesIO(base64.b64decode(image)))
-    assert shrunk.format == "JPEG" and max(shrunk.size) <= 896
+    assert shrunk.format == "JPEG" and max(shrunk.size) <= 1024
     # Spoken like a person, quickly: short replies, the model kept loaded, a lean prompt.
     assert payload["options"]["num_predict"] <= 400 and payload["keep_alive"] == -1
-    assert "under 45 words" in system["content"] and "No lists" in system["content"]
+    assert "under 50 words" in system["content"] and "No lists" in system["content"]
     assert len(user["content"]) <= 4000
 
     # The question is saved without calling Pump Manager, then the answer is posted as the local model's.

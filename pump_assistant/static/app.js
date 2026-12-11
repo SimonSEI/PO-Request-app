@@ -999,6 +999,10 @@ async function sendReview(requestType, question) {
   }
   const askBtn = $("ask");
   setBusy(askBtn, true);
+  asking = true;
+  stopListening();
+  if (document.activeElement === $("caption")) $("caption").blur();  // keyboard down; the mic comes back after
+  showMic();
   try {
     const fresh = await uploadStill("tap", true).catch(() => null);
     const ids = reviewPhotoIds();
@@ -1031,7 +1035,13 @@ async function sendReview(requestType, question) {
     }
     $("caption").value = "";
     if (data.answered) {
-      // Answered already: the next thread read shows it and reads it aloud.
+      // Answered already: read it out now (the voice was started on the server), not at the next thread read.
+      asking = false;
+      const msg = data.message || {};
+      if (msg.text && heardThread && !spokenIds.has(msg.id)) {
+        if (msg.id) spokenIds.add(msg.id);
+        speakManager(msg.text);
+      }
       reviewProblem = "";
       reviewSentAt = 0;
       threadWaiting = false;
@@ -1053,6 +1063,11 @@ async function sendReview(requestType, question) {
     pollThread();
   } finally {
     setBusy(askBtn, false);
+    if (asking) {  // not answered here (sent to Pump Manager, or failed): listen again
+      asking = false;
+      keepTalking();
+    }
+    showMic();
   }
 }
 
@@ -1578,7 +1593,7 @@ function openThread() {
     return;
   }
   threadSheet.hidden = false;
-  $("thread-composer-slot").append(composer);
+  $("thread-composer-slot").append($("mic-state"), composer);
   threadBadge.hidden = true;
   showLatest();
   pollThread();
@@ -1587,7 +1602,7 @@ function openThread() {
 function closeThread() {
   if (threadSheet.hidden) return;
   threadSheet.hidden = true;
-  document.querySelector(".cam-bottom").prepend(composer);
+  document.querySelector(".cam-bottom").prepend($("mic-state"), composer);
 }
 $("thread-open").addEventListener("click", () => { if (threadOpen()) closeThread(); else openThread(); });
 $("thread-close").addEventListener("click", closeThread);
@@ -1665,9 +1680,31 @@ const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition;
 let talking = false;   // hands-free loop on
 let recognizer = null;
 
+let micWanted = localStorage.getItem("pa_mic") !== "0";  // on unless the tech turned it off
+let asking = false;  // a question is on its way: don't listen (desk noise would become a second question)
+
 function micOn(on) {
   $("dictate").classList.toggle("is-on", !!on);
-  $("dictate").setAttribute("aria-label", on ? "Stop listening" : "Talk");
+  $("dictate").classList.toggle("is-off", !micWanted);
+  $("dictate").setAttribute("aria-label", micWanted ? "Turn the microphone off" : "Turn the microphone on");
+  showMic();
+}
+
+/** One clear line above the text box: is the phone listening right now, and if not, why not. */
+function showMic() {
+  const pill = $("mic-state");
+  if (!pill) return;
+  let state = "off";
+  let text = "Mic off · tap the mic to talk";
+  if (recognizer) { state = "on"; text = "Listening · just talk"; }
+  else if (!micWanted) { /* off */ }
+  else if (!ttsAudio.paused && !ttsAudio.ended && ttsAudio.src !== SILENT_CLIP) { state = "wait"; text = "Answering out loud"; }
+  else if (asking) { state = "wait"; text = "Getting the answer..."; }
+  else if (document.activeElement === $("caption")) { state = "wait"; text = "Mic paused while you type"; }
+  else if (talking) { state = "wait"; text = "Mic on"; }
+  else { state = "wait"; text = "Mic on · tap the mic to start"; }
+  pill.dataset.state = state;
+  pill.textContent = text;
 }
 
 function stopListening() {
@@ -1678,7 +1715,7 @@ function stopListening() {
 }
 
 function startConversation() {
-  talking = true;
+  talking = micWanted;
   setPhotoStatus("Hi, how can I help?", "ok");
   say("Hi, how can I help?", listen);
 }
@@ -1689,8 +1726,8 @@ function keepTalking() {
 }
 
 function listen() {
-  if (!talking || !photoConfirmed || recognizer) return;
-  if (!threadSheet.hidden && document.activeElement === $("caption")) return;
+  if (!talking || !micWanted || !photoConfirmed || recognizer || asking) return;
+  if (document.activeElement === $("caption")) { showMic(); return; }
   if (!Recognizer) {
     talking = false;
     setPhotoStatus("Type your question, or tap the mic on the keyboard.");
@@ -1725,9 +1762,17 @@ function listen() {
       sendReview(kind, heard);
       return;
     }
-    talking = false;  // silence: wait for a tap on the mic
+    // Silence: the phone stops on its own after a few seconds, so start again. The mic stays on until the
+    // tech turns it off (unless it keeps failing at once, then wait for a tap).
+    if (talking && micWanted && Date.now() - startedAt > 1500) {
+      setTimeout(() => { if (ttsAudio.paused || ttsAudio.ended) listen(); }, 250);
+      return;
+    }
+    talking = false;
     setPhotoStatus("Tap the mic to talk.");
+    showMic();
   };
+  const startedAt = Date.now();
   try {
     r.start();
     recognizer = r;
@@ -1742,12 +1787,16 @@ function listen() {
 
 $("dictate").addEventListener("click", () => {
   primeSpeech();
-  if (recognizer) {  // tap while listening: stop
+  if (micWanted && (recognizer || talking)) {  // on: turn it off, and remember
+    micWanted = false;
+    localStorage.setItem("pa_mic", "0");
     talking = false;
     stopListening();
-    setPhotoStatus("");
+    setPhotoStatus("Mic off. Tap the mic to talk.");
     return;
   }
+  micWanted = true;
+  localStorage.setItem("pa_mic", "1");
   if (!photoConfirmed) {
     setPhotoStatus("Pick the client first.", "error");
     openPlaceSheet();
@@ -1772,15 +1821,18 @@ $("ask").addEventListener("click", () => {
 // Typing takes over from the mic: stop listening, so desk noise isn't sent and the typed words aren't replaced.
 let micText = "";  // what the mic last wrote into the box
 function typingNow() {
-  if (!talking && !recognizer) return;
-  talking = false;
-  stopListening();
+  if (!recognizer) { showMic(); return; }
+  stopListening();  // paused, not off: it listens again once the box is left
   if (micText && $("caption").value.trim() === micText) $("caption").value = "";  // drop what the mic heard
   micText = "";
   setPhotoStatus("Type your question, then tap send.");
 }
 $("caption").addEventListener("focus", typingNow);
 $("caption").addEventListener("input", typingNow);
+$("caption").addEventListener("blur", () => {
+  setTimeout(() => { if (ttsAudio.paused || ttsAudio.ended) listen(); showMic(); }, 300);
+});
+["play", "playing", "pause", "ended"].forEach((type) => ttsAudio.addEventListener(type, showMic));
 
 $("caption").addEventListener("keydown", (event) => {
   if (event.key === "Enter") {

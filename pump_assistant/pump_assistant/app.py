@@ -25,7 +25,7 @@ from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAICon
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, build_scada
 from pump_assistant.session import VoiceSession
-from pump_assistant.speech import LocalVoice, Speech, SpeechError, clean as clean_speech
+from pump_assistant.speech import LocalVoice, Speech, SpeechError, clean as clean_speech, media_type
 from pump_assistant.vision import build_vision
 
 log = logging.getLogger("pump_assistant")
@@ -95,6 +95,7 @@ def create_app(
     app.state.ledger = NoteLedger(db, pumps, settings.data_dir / "photo_stubs")
     app.state.latency = LatencyLog(db)
     local_voice = (LocalVoice(settings.local_tts_url, settings.local_tts_key, settings.local_tts_voice,
+                              audio_format=settings.local_tts_format, speed=settings.local_tts_speed,
                               transport=local_tts_transport) if settings.local_tts_url else None)
     app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth,
                                        local=local_voice)
@@ -407,6 +408,7 @@ def create_app(
                 log.warning("Local AI path failed for job %s (%s); falling back to Pump Manager",
                             case_id, type(exc).__name__)
             else:
+                speech.prepare(answer)  # Michael starts on the answer while it is being saved
                 try:
                     saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=question,
                                                        photo_ids=ids, device_name=found["name"], notify=False)
@@ -445,7 +447,7 @@ def create_app(
             audio = await speech.mp3(str(body.get("text")), str(body.get("voice") or ""))
         except SpeechError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
-        return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
+        return Response(audio, media_type=media_type(audio), headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/speech/stream")
     async def speech_stream(request: Request, text: str = "", voice: str = ""):
@@ -459,7 +461,7 @@ def create_app(
             return JSONResponse({"error": "Nothing to read"}, status_code=400)
         done = speech.cached(text, voice)
         if done:
-            return Response(done, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
+            return Response(done, media_type=media_type(done), headers={"Cache-Control": "private, max-age=3600"})
         chunks = speech.stream(text, voice)
         try:
             first = await chunks.__anext__()
@@ -468,7 +470,7 @@ def create_app(
         done = speech.cached(text, voice)
         if done:  # made whole (the Mac mini's voice): send it with its length, which iPhone plays at once
             await chunks.aclose()
-            return Response(done, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
+            return Response(done, media_type=media_type(done), headers={"Cache-Control": "private, max-age=3600"})
 
         async def body():
             yield first

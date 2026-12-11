@@ -145,6 +145,9 @@ Variables:
 | `LOCAL_TTS_URL` | Optional. An OpenAI-style speech server on the Mac mini (`POST /v1/audio/speech`), e.g. the same Tailscale address as `LOCAL_AI_URL`. Andrew is made there in about a second; Microsoft's service, reached from Railway, took 15-25 s. Falls back to Microsoft if it doesn't answer in 8 s |
 | `LOCAL_TTS_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY` (one key proxy guards both). Never logged |
 | `LOCAL_TTS_VOICE` | Voice name sent to it (default `en-US-AndrewMultilingualNeural`) |
+| `LOCAL_TTS_FORMAT` | `mp3` (default) or `wav`. WAV skips MP3 compression, so it sounds cleaner (a short answer is still under half a megabyte) |
+| `LOCAL_TTS_SPEED` | Reading speed, 0.7 to 1.4 (default 1.0) |
+| `LOCAL_AI_IMAGE_EDGE` | Long side of the photo sent to the local model, in pixels (default 1024: sharp enough to tell a heater from a speaker) |
 | `XAI_VOICE_ENABLED` | `false` (default). `true` turns on the paid xAI voice call and the Talk tab |
 | `PUMP_MANAGER_WEBHOOK_KEY` | `${{Office App.PUMP_MANAGER_WEBHOOK_KEY}}` |
 | `PUMPS_BASE_URL` | `https://web-production-01609.up.railway.app` |

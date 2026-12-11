@@ -615,3 +615,21 @@ body.voice-off .tabbar, body.voice-off #photo-close { display: none !important; 
 .voice-row { display: flex; gap: var(--s2); align-items: center; }
 .voice-name { flex: 1; font-weight: 600; }
 .voice-card .hint { margin: var(--s3) 0 0; }
+
+/* Is the phone listening? One pill above the text box, impossible to miss (Dec 2026). */
+.thread-composer .mic-state { display: flex; margin-bottom: var(--s2); }
+.mic-state {
+  align-self: center; display: inline-flex; align-items: center; gap: 8px; margin: 0 auto var(--s2);
+  padding: 6px 14px; border-radius: 999px; font-size: 15px; font-weight: 600; color: #fff;
+  background: rgba(28, 28, 32, 0.72); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+  width: max-content; max-width: 100%;
+}
+.mic-state::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #8E8E93; flex: none; }
+.mic-state[data-state="on"] { background: #FF3B30; }
+.mic-state[data-state="on"]::before { background: #fff; animation: mic-pulse 1.2s ease-in-out infinite; }
+.mic-state[data-state="wait"]::before { background: #34C759; }
+body:not(.voice-off) .mic-state { display: none; }
+@keyframes mic-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+.composer #dictate.is-off { opacity: .75; }
+.composer #dictate.is-off::after { content: ""; position: absolute; width: 26px; height: 2px; background: currentColor; transform: rotate(-45deg); }
+.composer #dictate { position: relative; }

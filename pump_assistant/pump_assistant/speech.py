@@ -41,6 +41,16 @@ def clean(text: str) -> str:
     return text[:MAX_CHARS]
 
 
+def media_type(audio: bytes) -> str:
+    """What the clip is, from its first bytes: the Mac's voice can be WAV (no MP3 hiss) or MP3."""
+    head = bytes(audio[:12])
+    if head[:4] == b"RIFF":
+        return "audio/wav"
+    if head[4:8] == b"ftyp":
+        return "audio/mp4"
+    return "audio/mpeg"
+
+
 def voice_id(name: str | None, default: str = DEFAULT_VOICE) -> str:
     key = (name or "").strip().lower()
     return key if key in VOICES else (default if default in VOICES else DEFAULT_VOICE)
@@ -70,10 +80,12 @@ class LocalVoice:
     service took 15-25 seconds from Railway. Any OpenAI-style speech server works
     (POST /v1/audio/speech, Bearer key). The key is never logged."""
 
-    def __init__(self, url: str, key: str, voice: str, *, timeout_s: float = 8.0,
-                 transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, url: str, key: str, voice: str, *, timeout_s: float = 8.0, audio_format: str = "mp3",
+                 speed: float = 1.0, transport: httpx.AsyncBaseTransport | None = None):
         self.url = url.rstrip("/")
         self.voice = voice
+        self.format = audio_format if audio_format in ("mp3", "wav", "aac") else "mp3"
+        self.speed = speed
         self._key = key
         self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=4.0))
 
@@ -82,7 +94,7 @@ class LocalVoice:
         if self._key:
             headers["Authorization"] = "Bearer " + self._key
         response = await self._client.post(self.url + "/v1/audio/speech", headers=headers, json={
-            "model": "tts-1", "input": text, "voice": self.voice, "response_format": "mp3", "speed": 1.0,
+            "model": "tts-1", "input": text, "voice": self.voice, "response_format": self.format, "speed": self.speed,
         })
         if response.status_code != 200:
             raise SpeechError("Local voice answered %d" % response.status_code)
@@ -105,6 +117,7 @@ class Speech:
         self._timeout = timeout_s
         self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._cache_size = cache_size
+        self._pending: dict[tuple[str, str], asyncio.Task] = {}
 
     def voices(self) -> list[dict]:
         """The voice the tech hears, by name: the Mac mini's when it is set up (am_michael -> Michael)."""
@@ -125,6 +138,21 @@ class Speech:
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
+        if key in self._pending:  # already being made (started as soon as the answer was ready)
+            return await asyncio.shield(self._pending[key])
+        task = asyncio.ensure_future(self._make(key, words, vid))
+        self._pending[key] = task
+        task.add_done_callback(lambda _t: self._pending.pop(key, None))
+        return await asyncio.shield(task)
+
+    def prepare(self, text: str, voice: str | None = None) -> None:
+        """Start making the clip now, so it is ready (or nearly) when the phone asks for it."""
+        if not self.enabled or not clean(text):
+            return
+        task = asyncio.ensure_future(self.mp3(text, voice))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())  # failures are logged in mp3
+
+    async def _make(self, key: tuple[str, str], words: str, vid: str) -> bytes:
         audio = await self._local_mp3(words)
         if audio:
             self._keep(key, audio)
@@ -176,13 +204,8 @@ class Speech:
             raise SpeechError("Nothing to read")
         vid = voice_id(voice, self.default)
         key = (vid, words)
-        if key in self._cache or not self._streams:
+        if key in self._cache or key in self._pending or not self._streams or self.local:
             yield await self.mp3(words, vid)
-            return
-        local = await self._local_mp3(words)
-        if local:
-            self._keep(key, local)
-            yield local
             return
         parts: list[bytes] = []
         started = time.monotonic()

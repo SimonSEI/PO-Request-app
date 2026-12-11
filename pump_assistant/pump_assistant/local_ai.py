@@ -20,13 +20,16 @@ import httpx
 log = logging.getLogger(__name__)
 
 MAX_PHOTOS = 1   # each photo costs the Mac a few seconds; the newest one is what the tech is pointing at
-MAX_EDGE = 896
+MAX_EDGE = 1024
 
 SYSTEM_PROMPT = (
     "You are Pump Manager, an experienced irrigation pump tech at Stahlman-England Irrigation (SEI), talking with a "
     "field tech on the phone while they stand at the pump station. Your words are spoken aloud.\n"
-    "Talk like a person: one to three short sentences, under 45 words. No lists, no numbering, no markdown, no "
+    "Talk like a person: one to three short sentences, under 50 words. No lists, no numbering, no markdown, no "
     "headings, no preamble. Give the single most useful next step, or ask one short question if you need to know more.\n"
+    "Look at the photo carefully before answering. Describe what is actually in it; don't assume it is pump "
+    "equipment. If asked what something is, name it plainly, and if you're unsure, give your best guess and the "
+    "likely alternative.\n"
     "If the photo clearly shows a gauge reading, nameplate spec or fault code that matters, say it in a few words. "
     "Never invent a reading, code or spec you can't clearly see; ask for a closer photo instead.\n"
     "SCADA values are cached snapshots; if one matters, say how old it is. "
@@ -122,8 +125,10 @@ class LocalAI:
             raise LocalAIError(
                 f"Local AI sent an empty answer (done_reason={data.get('done_reason')}, "
                 f"tokens={data.get('eval_count')}, hidden reasoning {thinking} chars: use an instruct model)")
-        log.info("Local AI: %s tokens out, %s prompt tokens, model load %s ms", data.get("eval_count"),
-                 data.get("prompt_eval_count"), int((data.get("load_duration") or 0) / 1e6))
+        ms = lambda k: int((data.get(k) or 0) / 1e6)  # noqa: E731  (Ollama reports nanoseconds)
+        log.info("Local AI: %s tokens out in %d ms, %s prompt tokens read in %d ms, model load %d ms, "
+                 "total on the Mac %d ms", data.get("eval_count"), ms("eval_duration"), data.get("prompt_eval_count"),
+                 ms("prompt_eval_duration"), ms("load_duration"), ms("total_duration"))
         return text
 
 
@@ -173,12 +178,15 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     # Keep the prompt lean: every extra line is time the Mac spends before it can answer.
     hits = (library.search(question, limit=2) or {}).get("results") or []
     job = prop.get("job") or {}
-    parts = [
+    # The job's facts go with the instructions, which stay the same from one question to the next on a job, so
+    # the Mac can reuse what it already read. Only the question, recent chat and photo are new each time.
+    job_facts = "\n\n".join([
         f"Job #{case_id}: {job.get('client_name') or prop.get('title') or ''}, {job.get('pump_name') or ''}, "
         f"{job.get('address') or ''}, status {job.get('status') or 'unknown'}.",
         "Job notes: " + " ".join(str(prop.get("context") or "").split())[:1500],
         _scada_note(prop.get("scada")),
-    ]
+    ])
+    parts: list[str] = []
     if hits:
         parts.append("Pump library: " + " | ".join(
             f"{h.get('title') or ''}: {str(h.get('excerpt') or h.get('body') or '')[:200]}" for h in hits))
@@ -188,5 +196,5 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
     parts.append("Tech's question: " + question.strip())
     user = "\n\n".join(p for p in parts if p)[:4000]
-    answer = await local.chat(SYSTEM_PROMPT, user, images)
+    answer = await local.chat(SYSTEM_PROMPT + "\n\n" + job_facts, user, images)
     return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images)}

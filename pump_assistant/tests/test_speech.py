@@ -148,3 +148,28 @@ def test_microsoft_reads_it_when_the_mac_mini_voice_is_down(settings, caplog):
         r = client.post("/api/speech", json={"text": "Hello"}, headers={"Authorization": "Bearer " + token})
     assert r.status_code == 200 and r.content == b"ID3-edge-Hello"
     assert "Local voice failed" in caplog.text and "mac-secret" not in caplog.text
+
+
+def test_the_answers_voice_is_made_once_and_started_before_the_phone_asks():
+    calls = []
+
+    async def synth(text, _neural):
+        calls.append(text)
+        await asyncio.sleep(0.05)
+        return b"ID3-" + text.encode()
+
+    async def run():
+        speech = Speech(synth=synth)
+        speech.prepare("Check the intake screen.")       # the moment the answer is ready
+        await asyncio.sleep(0.01)
+        got = await asyncio.gather(speech.mp3("Check the intake screen."), speech.mp3("Check the intake screen."))
+        return got
+
+    got = asyncio.run(run())
+    assert got == [b"ID3-Check the intake screen."] * 2 and calls == ["Check the intake screen."]
+
+
+def test_the_macs_wav_voice_is_sent_as_wav():
+    from pump_assistant.speech import media_type
+    assert media_type(b"RIFF\x00\x00\x00\x00WAVEfmt ") == "audio/wav"
+    assert media_type(b"ID3\x04\x00\x00\x00\x00\x00\x00") == "audio/mpeg"

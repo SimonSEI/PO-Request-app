@@ -34,11 +34,13 @@ class Settings:
     local_ai_model: str = "qwen3-vl:30b-a3b-instruct"
     local_ai_timeout_s: float = 30.0
     local_ai_photos: int = 1
-    local_ai_image_edge: int = 896
+    local_ai_image_edge: int = 1024
     tts_voice: str = "andrew"
     local_tts_url: str = ""
     local_tts_key: str = ""
     local_tts_voice: str = "en-US-AndrewMultilingualNeural"
+    local_tts_format: str = "mp3"
+    local_tts_speed: float = 1.0
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
     voice: str = "eve"
@@ -74,13 +76,16 @@ class Settings:
             local_ai_model=os.environ.get("LOCAL_AI_MODEL", "").strip() or "qwen3-vl:30b-a3b-instruct",
             local_ai_timeout_s=max(1.0, _float("LOCAL_AI_TIMEOUT_S", 30.0)),
             local_ai_photos=max(0, min(_int("LOCAL_AI_PHOTOS", 1), 4)),
-            local_ai_image_edge=max(384, min(_int("LOCAL_AI_IMAGE_EDGE", 896), 1600)),
+            local_ai_image_edge=max(384, min(_int("LOCAL_AI_IMAGE_EDGE", 1024), 1600)),
             tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
             tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",
             local_tts_url=os.environ.get("LOCAL_TTS_URL", "").strip().rstrip("/"),
             # The Mac mini's key proxy guards both, so the voice reuses the model's key unless told otherwise.
             local_tts_key=(os.environ.get("LOCAL_TTS_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
             local_tts_voice=os.environ.get("LOCAL_TTS_VOICE", "").strip() or "en-US-AndrewMultilingualNeural",
+            # wav skips MP3 compression (the hiss heard on Michael); iPhone plays both.
+            local_tts_format=os.environ.get("LOCAL_TTS_FORMAT", "").strip().lower() or "mp3",
+            local_tts_speed=max(0.7, min(_float("LOCAL_TTS_SPEED", 1.0), 1.4)),
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),
             realtime_model=os.environ.get("XAI_REALTIME_MODEL", "grok-voice-latest").strip(),
             voice=os.environ.get("XAI_VOICE", "eve").strip() or "eve",
