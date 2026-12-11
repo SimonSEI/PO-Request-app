@@ -1133,7 +1133,11 @@ function renderThread(thread) {
   const stalled = waiting && (!!reviewProblem || Date.now() - reviewSentAt > REVIEW_PATIENCE_MS);
   lookingEl.hidden = !waiting || stalled;
   const body = threadEl.parentElement;
-  const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+  const keep = body.scrollTop;
+  // Anything new (a message, a step ticked, "looking" starting or ending) jumps to the latest message.
+  const shape = JSON.stringify([messages.map((msg) => [msg.id, (msg.steps || []).filter((step) => step.done).length]), waiting]);
+  const changed = shape !== threadShape;
+  threadShape = shape;
   threadEl.replaceChildren();
   const firstPaint = !heardThread;
   messages.forEach((msg) => {
@@ -1186,7 +1190,16 @@ function renderThread(thread) {
   $("thread-empty").hidden = !!threadEl.children.length;
   heardThread = true;
   updateBadge(messages, waiting);
-  if (nearBottom || firstPaint) body.scrollTop = body.scrollHeight;
+  if (changed || firstPaint) showLatest();
+  else body.scrollTop = keep;  // same thread as a second ago: leave the tech where they were reading
+}
+
+let threadShape = "";
+/** Scroll the thread to its newest message (after layout, so a just-opened sheet has its height). */
+function showLatest() {
+  const body = threadEl.parentElement;
+  body.scrollTop = body.scrollHeight;
+  requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
 }
 
 async function tickStep(messageId, n) {
@@ -1257,6 +1270,7 @@ async function confirmJob(job, options) {
   reviewProblem = "";
   spokenIds = new Set();
   seenIds = new Set();
+  threadShape = "";
   intervalIds = [];
   tapIds = [];
   threadEl.replaceChildren();
@@ -1565,6 +1579,7 @@ function openThread() {
   threadSheet.hidden = false;
   $("thread-composer-slot").append(composer);
   threadBadge.hidden = true;
+  showLatest();
   pollThread();
 }
 
