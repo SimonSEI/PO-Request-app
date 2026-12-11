@@ -93,13 +93,13 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     assert r.status_code == 200, body
     assert body["answered"] is True and body["source"] == "local_ollama" and body["webhook"] == "skipped"
     assert body["message"]["text"] == "The keypad shows F004, low suction. 1. Check the intake screen."
-    assert health["local_ai_configured"] is True and health["local_ai_model"] == "qwen3-vl:30b"
+    assert health["local_ai_configured"] is True and health["local_ai_model"] == "qwen3-vl:30b-a3b-instruct"
 
     (sent,) = calls
     assert str(sent.url) == "https://mac-mini.test/api/chat"
     assert sent.headers["authorization"] == "Bearer " + LOCAL_KEY
     payload = json.loads(sent.content)
-    assert payload["think"] is False and payload["stream"] is False and payload["model"] == "qwen3-vl:30b"
+    assert payload["think"] is False and payload["stream"] is False and payload["model"] == "qwen3-vl:30b-a3b-instruct"
     system, user = payload["messages"]
     assert system["role"] == "system" and "never invent" in system["content"].lower()
     assert "Why did the drive trip?" in user["content"] and "Hodges Funeral Home" in user["content"]
@@ -108,7 +108,7 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     shrunk = Image.open(io.BytesIO(base64.b64decode(image)))
     assert shrunk.format == "JPEG" and max(shrunk.size) <= 896
     # Spoken like a person, quickly: short replies, the model kept loaded, a lean prompt.
-    assert payload["options"]["num_predict"] <= 400 and payload["keep_alive"] == "60m"
+    assert payload["options"]["num_predict"] <= 400 and payload["keep_alive"] == -1
     assert "under 45 words" in system["content"] and "No lists" in system["content"]
     assert len(user["content"]) <= 4000
 

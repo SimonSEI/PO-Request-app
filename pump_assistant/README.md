@@ -138,7 +138,7 @@ Variables:
 | `XAI_API_KEY` | the xAI key |
 | `LOCAL_AI_URL` | The office's Ollama proxy (the Mac mini), e.g. `https://<name>.<tailnet>.ts.net`. Empty: every question goes to Pump Manager |
 | `LOCAL_AI_KEY` | Bearer key for that proxy. Never logged or returned |
-| `LOCAL_AI_MODEL` | `qwen3-vl:30b` (default) |
+| `LOCAL_AI_MODEL` | `qwen3-vl:30b-a3b-instruct` (default; the Thinking edition is much slower) |
 | `LOCAL_AI_TIMEOUT_S` | `30` (default). After this, the question goes to Pump Manager instead |
 | `TTS_ENABLED` | `true` (default). `false` reads replies in the phone's own voice |
 | `TTS_VOICE` | Default natural voice: `andrew` (default), `brian`, `ava` or `emma` |

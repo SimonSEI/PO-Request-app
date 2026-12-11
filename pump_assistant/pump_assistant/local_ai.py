@@ -69,7 +69,7 @@ class LocalAI:
                  max_tokens: int = 400, transport: httpx.AsyncBaseTransport | None = None):
         self.url = (url or "").strip().rstrip("/")
         self._key = (key or "").strip()
-        self.model = (model or "").strip() or "qwen3-vl:30b"
+        self.model = (model or "").strip() or "qwen3-vl:30b-a3b-instruct"
         self.image_edge = max(384, int(image_edge or MAX_EDGE))
         # Room for a "thinking" model's hidden reasoning too: at 120 it spent them all and answered nothing.
         self.max_tokens = max(32, int(max_tokens or 400))
@@ -96,7 +96,7 @@ class LocalAI:
             "model": self.model,
             "stream": False,
             "think": False,
-            "keep_alive": "60m",  # stay loaded between questions (no cold start)
+            "keep_alive": -1,  # stay loaded for good, matching the Mac's OLLAMA_KEEP_ALIVE=-1 (no ~9 s cold load)
             "options": {"num_predict": self.max_tokens, "temperature": 0.5},
             "messages": [{"role": "system", "content": system}, message],
         }
