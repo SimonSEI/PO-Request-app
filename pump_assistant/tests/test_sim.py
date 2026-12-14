@@ -462,4 +462,4 @@ def test_past_calls_are_scrubbed_and_the_best_mix_is_picked():
         assert secret not in text
     assert len(calls) == 2  # "Weekly: ok" isn't a pump call
     best = mod.pick_best(calls, 2)
-    assert {mod.family_of(c["text"]) for c in best} == {"drive", "leak"}
+    assert {mod.family_of(c["text"]) for c in best} == {"motor", "leak"}  # megger 0.2 = motor insulation, not the drive

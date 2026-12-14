@@ -35,7 +35,8 @@ _PHONE = re.compile(r"(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _STREET = re.compile(r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?:[A-Z][a-z]+\s+){1,4}(?:St|Street|Rd|Road|Dr|Drive|Ave|Avenue|Blvd|"
                      r"Boulevard|Ln|Lane|Ct|Court|Cir|Circle|Way|Pkwy|Parkway|Pl|Place|Trl|Trail|Hwy|Terrace|Ter)\b\.?")
-_CONTACT = re.compile(r"\b(spoke (?:with|to)|per|called|talked to|met|Mr\.?|Mrs\.?|Ms\.?|Miss)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?")
+_CONTACT = re.compile(r"\b((?i:spoke (?:with|to)|per|called|talked to|told|met(?: with)?|mr\.?|mrs\.?|ms\.?|miss|"
+                      r"customer|owner|manager|contact))\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?")
 
 
 def scrub(text: str, names: list[str]) -> str:
@@ -66,7 +67,7 @@ def clean_calls(rows: list[dict]) -> list[dict]:
     for n, row in enumerate(rows, start=1):
         text = " ".join(str(row.get(k) or "") for k in ("title", "notes", "visit_notes", "instructions", "line_items"))
         text = scrub(text, names)
-        if len(text) < 40 or not re.search(r"pump|drive|vfd|pressure|prime|motor|well|lake|breaker|fault", text, re.I):
+        if len(text) < 40 or not re.search(r"pump|drive|vfd|pressure|psi|prime|motor|well|lake|breaker|fault|leak|filter|strainer|valve|main ?line", text, re.I):
             continue
         calls.append({"n": n, "title": scrub(row.get("title") or "", names)[:120], "text": text[:3000]})
     return calls
