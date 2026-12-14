@@ -14,3 +14,6 @@ invoice_uploads/
 bulk_uploads/
 .pytest_cache/
 .vscode/
+
+# Pump Assistant simulator: scrubbed drafts from past-call exports stay local until reviewed
+pump_assistant/sim/drafts/

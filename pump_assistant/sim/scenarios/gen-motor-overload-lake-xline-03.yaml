@@ -1,0 +1,87 @@
+id: gen-motor-overload-lake-xline-03
+title: Motor overload trips in the afternoon
+category: motor
+source: likely
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Hot afternoon. The pump tripped again.
+opening: Pump trips every afternoon.
+truth:
+  fault: Mud-dauber nests block the motor's cooling fan cover, so the motor overheats and trips on overload.
+  diagnosis_any:
+  - \bfan\b|fan cover|shroud
+  - cooling|air\s*flow|vent
+  - nest|mud|dauber|debris (on|in|blocking)
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - drive
+  - fault
+  - overload
+  - starter
+  see: 'The Starter keypad shows: Overload tripped.'
+  photo: keypad
+- match:
+  - motor
+  - hot
+  - temperature
+  - feel
+  - touch
+  see: The motor is too hot to keep a hand on.
+- match:
+  - fan
+  - cover
+  - shroud
+  - vent
+  - cooling
+  - end bell
+  see: 'Motor fan cover: packed with mud-dauber nests'
+  photo: fan
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are 17 A against a 16 A nameplate.
+- match:
+  - voltage
+  - volts
+  - incoming
+  see: Voltage is normal and balanced.
+default_see: Nothing out of the ordinary there.
+photos:
+  fan:
+    kind: scene
+    lines:
+    - 'Motor fan cover:'
+    - packed with mud-dauber nests
+    color:
+    - 110
+    - 120
+    - 100
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Overload tripped
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Motor overload
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

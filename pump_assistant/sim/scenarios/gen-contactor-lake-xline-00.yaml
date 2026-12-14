@@ -1,0 +1,65 @@
+id: gen-contactor-lake-xline-00
+title: Pump gets a call but won't start
+category: starter
+source: likely
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: The pump isn't running. The controller says it's calling for water.
+opening: Controller's calling but the pump won't start.
+truth:
+  fault: The starter contactor's coil has burned open, so the contactor never pulls in.
+  diagnosis_any:
+  - contactor
+  - coil
+  - starter
+reveals:
+- match:
+  - coil
+  - control voltage
+  - voltage
+  - volts
+  see: There's 120 V across the coil terminals when it calls.
+- match:
+  - contactor
+  - starter
+  - pull in
+  - listen
+  see: The contactor doesn't pull in when it calls.
+- match:
+  - ohm
+  - resistance
+  - continuity
+  - meter the coil
+  see: 'Locked out: the coil reads open, no continuity.'
+- match:
+  - overload
+  - reset
+  see: The overload isn't tripped.
+- match:
+  - pressure switch
+  - switch
+  see: The pressure switch closes at cut-in.
+- match:
+  - smell
+  - burn
+  - look
+  see: There's a burnt varnish smell at the contactor.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Ready
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

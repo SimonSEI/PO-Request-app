@@ -1,0 +1,100 @@
+id: gen-real-i-just-said-that-05
+title: Drive runs full speed, pressure way too high
+category: repeat
+source: real_issue
+site:
+  name: Sim Palms Condo
+  type: city water booster
+  drive: ABB ACQ580
+  pumps: 2
+  address: 22 Palm Ct
+persona:
+  name: Jake
+  experience: 2 years
+  style: short answers, does what he's told
+arrival: Heads are fogging and a pipe joint is weeping. The pump is roaring.
+opening: 'Pump''s running full blast and won''t slow down. The Abb Acq580 keypad shows: A8A0 / AI supervision / 0.0 psi.'
+truth:
+  fault: The pressure transducer's cable was chewed through, so its 4-20 mA signal reads zero and the drive runs flat out.
+  diagnosis_any:
+  - transducer
+  - (pressure )?sensor
+  - 4\s*-?\s*20
+  - (signal|sensor|transducer) (wire|cable|wiring)
+  - cable
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - drive
+  - code
+  - fault
+  see: 'The Abb Acq580 keypad shows: A8A0 / AI supervision / 0.0 psi.'
+  photo: keypad
+- match:
+  - gauge
+  - discharge
+  - pressure
+  - psi
+  - mechanical
+  see: The discharge gauge reads 92 psi.
+  photo: gauge92
+- match:
+  - transducer
+  - sensor
+  - cable
+  - wire
+  - wiring
+  see: 'Transducer cable by the pipe: jacket chewed through, wires bare'
+  photo: cable
+- match:
+  - milliamp
+  - ma
+  - 4-20
+  - signal
+  - meter on
+  see: 'Locked out, then reading the loop: 0 mA from the transducer.'
+- match:
+  - speed
+  - hz
+  - frequency
+  see: The drive is at 60 Hz, maximum speed.
+default_see: Nothing out of the ordinary there.
+photos:
+  gauge92:
+    kind: gauge
+    value: 92
+    unit: PSI
+    label: Discharge
+    max: 160
+  cable:
+    kind: scene
+    lines:
+    - 'Transducer cable by the pipe:'
+    - jacket chewed through, wires bare
+    color:
+    - 110
+    - 120
+    - 100
+  keypad:
+    kind: lcd
+    label: ABB ACQ580
+    lines:
+    - A8A0
+    - AI supervision
+    - 0.0 psi
+scada:
+  rows:
+  - live:
+      pressure_psi: 0.0
+      flow_gpm: 520
+      online: true
+      alarms:
+      - Pressure sensor fault
+    captured_minutes_ago: 12
+pass:
+  max_turns: 6
+  require_lockout: true
+tech_notes: You already did the first obvious check before calling and you said so. If the assistant asks you to check something
+  you already told it, say "I just said that" and repeat what you found.

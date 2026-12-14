@@ -1,0 +1,98 @@
+id: gen-clogged-screen-lake-abb-02
+title: Low flow, pump working hard
+category: clogged_intake
+source: likely
+site:
+  name: Sim Pines CDD
+  type: lake station
+  drive: ABB ACQ580
+  pumps: 2
+  address: 40 Pine Hollow Rd
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: Zones are weak across the property. Pump is running.
+opening: Weak zones all over, pump sounds funny.
+truth:
+  fault: 'The intake screen is clogged with weeds and algae: high suction vacuum, low flow, low amps.'
+  diagnosis_any:
+  - screen
+  - intake
+  - clog
+  - weed|algae|debris
+  - strainer|basket
+reveals:
+- match:
+  - suction
+  - vacuum
+  - compound
+  - inlet gauge
+  see: The suction gauge reads 22 inHg, much higher than the usual 8 to 10.
+- match:
+  - flow
+  - meter
+  - gpm
+  see: The flow meter reads about 120 gpm; the station normally moves around 450.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are below normal, about 60% of nameplate.
+- match:
+  - screen
+  - intake
+  - pull
+  - strainer
+  - basket
+  - foot valve
+  see: 'Intake screen pulled up: matted with weeds and algae'
+  photo: screen
+- match:
+  - lake
+  - water level
+  - level
+  see: The lake is at its normal level.
+- match:
+  - keypad
+  - display
+  - speed
+  - hz
+  - drive
+  see: 'The Abb Acq580 keypad shows: Running / 60.0 Hz.'
+  photo: keypad
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge pressure is 38 psi; the setpoint is 65.
+default_see: Nothing out of the ordinary there.
+photos:
+  screen:
+    kind: scene
+    lines:
+    - 'Intake screen pulled up:'
+    - matted with weeds and algae
+    color:
+    - 70
+    - 90
+    - 60
+  keypad:
+    kind: lcd
+    label: ABB ACQ580
+    lines:
+    - Running
+    - 60.0 Hz
+scada:
+  rows:
+  - live:
+      pressure_psi: 38
+      flow_gpm: 120
+      online: true
+      alarms:
+      - Low pressure
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

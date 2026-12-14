@@ -320,6 +320,7 @@ def create_app(
         task.add_done_callback(flag_tasks.discard)
 
     app.state.flag_later = flag_later
+    app.state.flag_tasks = flag_tasks  # the simulator waits on these to see which weak-spot flags fired
 
     @app.post("/api/client-log")
     async def client_log(request: Request):
@@ -865,5 +866,13 @@ async def _xai_reader(session: VoiceSession) -> None:
 
 
 def app():
-    """ASGI app. Uvicorn is started with --factory so import does not touch /data."""
+    """ASGI app. Uvicorn is started with --factory so import does not touch /data.
+
+    SIM_MODE=1 starts the isolated simulator instead (pump_assistant/sim): fake Office, own data folder, no
+    outbound calls except the configured models and voices."""
+    import os
+
+    if os.environ.get("SIM_MODE", "").strip().lower() in ("1", "true", "yes", "on"):
+        from pump_assistant.sim.app import create_sim_app
+        return create_sim_app()
     return create_app()

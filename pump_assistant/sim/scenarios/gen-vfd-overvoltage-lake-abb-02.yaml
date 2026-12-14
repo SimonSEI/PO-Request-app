@@ -1,0 +1,85 @@
+id: gen-vfd-overvoltage-lake-abb-02
+title: Drive trips on DC bus overvoltage when the pump stops
+category: vfd_fault
+source: likely
+site:
+  name: Sim Pines CDD
+  type: lake station
+  drive: ABB ACQ580
+  pumps: 2
+  address: 40 Pine Hollow Rd
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: The station is off. The drive shows a fault.
+opening: Drive's got a fault on it, client says it happens at night.
+truth:
+  fault: The drive's deceleration time is set too short, so it trips on DC bus overvoltage each time it slows the pump.
+  diagnosis_any:
+  - decel
+  - ramp(-| )?down|ramp time|stop(ping)? (too )?(fast|quick)
+  - braking resistor
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  - vfd
+  see: 'The Abb Acq580 keypad shows: 3210 / DC link overvoltage.'
+  photo: keypad
+- match:
+  - history
+  - log
+  - past fault
+  - fault list
+  - when
+  see: The fault history shows the same fault six times, each one as the pump was stopping.
+- match:
+  - decel
+  - parameter
+  - ramp
+  - setting
+  - settings
+  see: The decel time parameter is set to 1.0 second.
+- match:
+  - voltage
+  - volts
+  - incoming
+  - line
+  see: Incoming voltage is 488 V, steady on all three phases.
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge gauge reads 0 psi with the drive faulted.
+- match:
+  - motor
+  - pump
+  - noise
+  - vibration
+  see: The motor and pump look and sound normal when run by hand from the keypad.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: ABB ACQ580
+    lines:
+    - '3210'
+    - DC link overvoltage
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Drive fault
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

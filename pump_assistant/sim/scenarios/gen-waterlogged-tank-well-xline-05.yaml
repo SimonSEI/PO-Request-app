@@ -1,0 +1,72 @@
+id: gen-waterlogged-tank-well-xline-05
+title: Pump short-cycling every few seconds
+category: pump_cycling
+source: likely
+site:
+  name: Sim Cedar Farms
+  type: well station
+  drive: across-the-line starter
+  pumps: 1
+  address: 300 Cedar Ln
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: The pump clicks on and off constantly.
+opening: This pump won't stop turning on and off.
+truth:
+  fault: The pressure tank's bladder has failed (waterlogged tank), so the pump short-cycles every few seconds.
+  diagnosis_any:
+  - (pressure )?tank
+  - bladder
+  - water\s*-?logged
+  - air (charge|pressure|pre-?charge)
+reveals:
+- match:
+  - pressure
+  - gauge
+  - psi
+  see: Pressure swings between 40 and 60 psi every 10 seconds or so.
+- match:
+  - tank
+  - knock
+  - tap
+  - pressure tank
+  see: Tapping the tank sounds solid, full of water, all the way to the top.
+- match:
+  - schrader
+  - air valve
+  - air fitting
+  - valve stem
+  - air pressure
+  see: Pressing the tank's air valve squirts water, not air.
+- match:
+  - check valve
+  - shaft
+  - spin
+  see: No backspin after a stop.
+- match:
+  - flow
+  - meter
+  - zones
+  - leak
+  see: No zones on and no flow while the pump is off.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      pressure_psi: 48
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Excessive starts
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

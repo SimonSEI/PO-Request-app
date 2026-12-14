@@ -1,0 +1,91 @@
+id: gen-vfd-ground-fault-canal-yaskawa-01
+title: Drive trips on ground fault
+category: vfd_fault
+source: likely
+site:
+  name: Sim Golf Club
+  type: canal station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 3
+  address: 1 Fairway Blvd
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Pump is off, the drive has a fault light. It rained hard last night.
+opening: Pump won't run, fault on the drive, it rained a ton last night.
+truth:
+  fault: Water got into the motor-lead splice in the wet well junction box and the insulation failed, so the drive trips on
+    ground fault.
+  diagnosis_any:
+  - insulation
+  - short(ed)? to ground
+  - splice|junction box|j-?box
+  - water (in|got into)
+  - (motor )?lead
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Yaskawa Iqpump1000 keypad shows: GF / Ground Fault.'
+  photo: keypad
+- match:
+  - megger
+  - insulation
+  - resistance
+  - ground
+  see: 'Locked out and meggered: T2 to ground reads 0.3 megohms; T1 and T3 are over 200.'
+- match:
+  - junction
+  - j-box
+  - jbox
+  - splice
+  - box
+  - wet well
+  see: 'Wet well junction box opened: water inside, green corrosion on one splice'
+  photo: jbox
+- match:
+  - amp
+  - current
+  - clamp
+  see: It trips before it gets running, so there are no steady amps to read.
+- match:
+  - voltage
+  - volts
+  - incoming
+  - breaker
+  see: Incoming power is normal and the breaker is on.
+default_see: Nothing out of the ordinary there.
+photos:
+  jbox:
+    kind: scene
+    lines:
+    - 'Wet well junction box opened:'
+    - water inside, green corrosion on one splice
+    color:
+    - 110
+    - 120
+    - 100
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - GF
+    - Ground Fault
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Drive fault
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

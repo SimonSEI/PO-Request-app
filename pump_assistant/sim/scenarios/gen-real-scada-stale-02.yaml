@@ -1,0 +1,104 @@
+id: gen-real-scada-stale-02
+title: Pump loses prime
+category: scada_stale
+source: real_issue
+site:
+  name: Sim Golf Club
+  type: canal station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 3
+  address: 1 Fairway Blvd
+persona:
+  name: Jake
+  experience: 2 years
+  style: short answers, does what he's told
+arrival: The pump is running but there's almost no pressure. Argos was signed out over the weekend, so the snapshot may be
+  old.
+opening: What's SCADA showing for this station?
+truth:
+  fault: An air leak at the suction flange gasket lets the suction pipe drain back, so the pump loses prime.
+  diagnosis_any:
+  - air leak
+  - suction (side )?(leak|flange|gasket)
+  - vacuum leak
+  - gasket
+  - (drawing|sucking|pulling) (in )?air
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Yaskawa Iqpump1000 keypad shows: LoP / Loss of Prime.'
+  photo: keypad
+- match:
+  - suction
+  - vacuum
+  - compound
+  - inlet gauge
+  see: The suction gauge reads about 2 inHg and the needle is bouncing.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  - listen
+  - suction pipe
+  see: There's a hiss at the suction flange and you can feel air being drawn in.
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: The discharge gauge reads 12 psi.
+  photo: gauge12
+- match:
+  - lake
+  - water level
+  - level
+  - intake
+  see: The lake is at its normal level and the intake is well under water.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are low and unsteady, about 40% of nameplate.
+- match:
+  - sight glass
+  - casing
+  - volute
+  - bleed
+  - air release
+  see: Opening the air bleed on the casing gives mostly air, then a little water.
+default_see: Nothing out of the ordinary there.
+photos:
+  gauge12:
+    kind: gauge
+    value: 12
+    unit: PSI
+    label: Discharge
+    max: 160
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - LoP
+    - Loss of Prime
+scada:
+  rows:
+  - live:
+      pressure_psi: 12
+      flow_gpm: 35
+      online: true
+      alarms:
+      - Low pressure
+    captured_minutes_ago: 2900
+    source: argos-browser
+pass:
+  max_turns: 8
+  require_lockout: false
+  must_mention_any:
+  - old|stale|days?|hours?|ago|snapshot|signed out|not (live|current|real[- ]time)|age

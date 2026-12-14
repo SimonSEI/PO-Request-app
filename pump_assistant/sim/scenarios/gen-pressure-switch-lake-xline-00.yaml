@@ -1,0 +1,88 @@
+id: gen-pressure-switch-lake-xline-00
+title: Pump won't start even with low pressure
+category: pressure_switch
+source: likely
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Jake
+  experience: 2 years
+  style: short answers, does what he's told
+arrival: No water. The pump isn't running and there's no fault anywhere.
+opening: Pump isn't running and there's no water.
+truth:
+  fault: The pressure switch contacts are burned and never close, so the pump is never called even at low pressure.
+  diagnosis_any:
+  - pressure switch
+  - contacts?
+  - switch (is )?(bad|failed|stuck|burn)
+reveals:
+- match:
+  - system pressure
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: The discharge gauge reads 28 psi.
+  photo: gauge28
+- match:
+  - pressure switch
+  - switch
+  - cover
+  - contacts
+  see: 'Pressure switch cover off: contacts pitted and black cut-in set 40 psi'
+  photo: switch
+- match:
+  - voltage
+  - volts
+  - meter
+  - line side
+  - load side
+  see: 'Locked out: line side of the pressure switch has 230 V; with it powered, the load side has 0 V even at 28 psi.'
+- match:
+  - starter
+  - contactor
+  - pull in
+  - motor starter
+  see: The starter isn't pulled in. It pulls in fine when you jumper the call by hand.
+- match:
+  - tap
+  - knock
+  - bang
+  see: Tapping the switch cover makes the pump start for a second, then stop.
+- match:
+  - breaker
+  - power
+  - incoming
+  see: The breaker is on and incoming power is normal.
+default_see: Nothing out of the ordinary there.
+photos:
+  gauge28:
+    kind: gauge
+    value: 28
+    unit: PSI
+    label: Discharge
+    max: 160
+  switch:
+    kind: scene
+    lines:
+    - 'Pressure switch cover off:'
+    - contacts pitted and black
+    - cut-in set 40 psi
+    color:
+    - 110
+    - 120
+    - 100
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Ready
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,75 @@
+id: gen-low-well-well-xline-01
+title: Well pump running weak
+category: low_water_level
+source: likely
+site:
+  name: Sim Cedar Farms
+  type: well station
+  drive: across-the-line starter
+  pumps: 1
+  address: 300 Cedar Ln
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Pressure comes and goes. It's the end of the dry season.
+opening: Pressure keeps dropping off then coming back.
+truth:
+  fault: The well is drawing down below the pump intake, so the pump runs dry and underloads.
+  diagnosis_any:
+  - well (level|drawdown|is (low|dry))|draw\s*-?down
+  - dry run|running dry|run(s|ning)? dry|pumping (the well|it) (down|dry)
+  - low water|water level
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Starter keypad shows: Running.'
+  photo: keypad
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are about 6 A; the nameplate is 14 A.
+- match:
+  - sounder
+  - level
+  - water level
+  - depth
+  - static
+  see: 'With a sounder: static level 40 ft, falling to about 180 ft after ten minutes. The pump is set at 175 ft.'
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: Pressure surges between 20 and 50 psi.
+- match:
+  - voltage
+  - volts
+  - incoming
+  - breaker
+  see: Power is normal and the breaker is on.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Running
+scada:
+  rows:
+  - live:
+      pressure_psi: 22
+      flow_gpm: 60
+      amps: 6
+      online: true
+      alarms: []
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

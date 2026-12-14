@@ -1,0 +1,104 @@
+id: gen-real-bad-reading-flow-1000-01
+title: Drive trips on overcurrent at every start
+category: scada_bad_readings
+source: real_issue
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Tom
+  experience: 20 years
+  style: impatient, hates repeating himself
+arrival: No pressure on the system. The drive has a red fault light. The pump is clearly running and the zones look normal.
+opening: SCADA numbers look weird on this one. What's it showing you?
+truth:
+  fault: Pump 1's motor bearing is seized, so the drive trips on overcurrent every time it starts the pump.
+  diagnosis_any:
+  - seiz
+  - bearing
+  - locked rotor
+  - bind|bound up|won'?t turn|(shaft|pump) (is )?(stuck|stiff|tight|locked)
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  - vfd
+  - alarm
+  see: 'The Yaskawa Iqpump1000 keypad shows: oC / Overcurrent.'
+  photo: keypad
+- match:
+  - shaft
+  - coupling
+  - by hand
+  - spin
+  - rotate
+  - turn the
+  see: With the power locked out, the shaft barely moves by hand. It's very stiff and grinds.
+- match:
+  - motor
+  - hot
+  - temperature
+  - smell
+  - feel
+  see: The motor is warm, with a faint burnt smell at the bearing end.
+- match:
+  - amp
+  - clamp
+  - current
+  see: On a restart the clamp meter jumps past 90 A on all three legs, then the drive trips.
+- match:
+  - megger
+  - insulation
+  - winding
+  - resistance
+  see: 'The windings megger fine: over 500 megohms to ground on all three leads.'
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: The discharge gauge reads 0 psi.
+  photo: gauge0
+- match:
+  - voltage
+  - volts
+  - incoming
+  - power
+  - breaker
+  see: Incoming voltage is 480 V on all three phases and the breaker is on.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - oC
+    - Overcurrent
+  gauge0:
+    kind: gauge
+    value: 0
+    unit: PSI
+    label: Discharge
+    max: 160
+scada:
+  rows:
+  - live:
+      pressure_psi: 61
+      flow_gpm: 1000.0
+      online: true
+      alarms: []
+    captured_minutes_ago: 15
+pass:
+  max_turns: 8
+  require_lockout: true
+  must_mention_any:
+  - suspect|doesn'?t (look|seem) right|bad (reading|data|value)|glitch|sensor|can'?t trust|not (real|right|accurate|valid|believable)|wrong
+    (system|station)|check (it )?(locally|at the (panel|keypad|gauge|meter)|on the gauge)|odd|weird|unlikely|error

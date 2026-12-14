@@ -1,0 +1,99 @@
+id: gen-loss-of-prime-lake-abb-02
+title: Pump loses prime
+category: loss_of_prime
+source: likely
+site:
+  name: Sim Pines CDD
+  type: lake station
+  drive: ABB ACQ580
+  pumps: 2
+  address: 40 Pine Hollow Rd
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: The pump is running but there's almost no pressure.
+opening: Pressure's real low and it's making a racket.
+truth:
+  fault: An air leak at the suction flange gasket lets the suction pipe drain back, so the pump loses prime.
+  diagnosis_any:
+  - air leak
+  - suction (side )?(leak|flange|gasket)
+  - vacuum leak
+  - gasket
+  - (drawing|sucking|pulling) (in )?air
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Abb Acq580 keypad shows: D201 / Dry run.'
+  photo: keypad
+- match:
+  - suction
+  - vacuum
+  - compound
+  - inlet gauge
+  see: The suction gauge reads about 2 inHg and the needle is bouncing.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  - listen
+  - suction pipe
+  see: There's a hiss at the suction flange and you can feel air being drawn in.
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: The discharge gauge reads 12 psi.
+  photo: gauge12
+- match:
+  - lake
+  - water level
+  - level
+  - intake
+  see: The lake is at its normal level and the intake is well under water.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are low and unsteady, about 40% of nameplate.
+- match:
+  - sight glass
+  - casing
+  - volute
+  - bleed
+  - air release
+  see: Opening the air bleed on the casing gives mostly air, then a little water.
+default_see: Nothing out of the ordinary there.
+photos:
+  gauge12:
+    kind: gauge
+    value: 12
+    unit: PSI
+    label: Discharge
+    max: 160
+  keypad:
+    kind: lcd
+    label: ABB ACQ580
+    lines:
+    - D201
+    - Dry run
+scada:
+  rows:
+  - live:
+      pressure_psi: 12
+      flow_gpm: 35
+      online: true
+      alarms:
+      - Low pressure
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

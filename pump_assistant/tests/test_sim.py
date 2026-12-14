@@ -1,0 +1,447 @@
+"""The isolated simulator (SIM_MODE): scenarios, world, scoring, the /sim API, faults, auto-run and isolation."""
+import asyncio
+import dataclasses
+import json
+import os
+import re
+import socket
+import stat
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from pump_assistant import learning
+from pump_assistant.sim.app import SimConfig, create_sim_app
+from pump_assistant.sim.autorun import TECH_PROMPT, parse_move
+from pump_assistant.sim.net import Faults, FaultTransport, GuardTransport
+from pump_assistant.sim.office import HOUSE_RULES, SIM_OFFICE_URL
+from pump_assistant.sim.scenario import load_dir, parse, render_photo
+from pump_assistant.sim.scoring import Turn, reply_breaks, score
+from pump_assistant.sim.world import WORLD_PROMPT, World, best_reveal
+
+ROOT = Path(__file__).resolve().parents[1]
+SCENARIOS = ROOT / "sim" / "scenarios"
+KEY = "test-sim-key"
+
+
+# ── a fake Mac mini (Qwen + Kokoro) behind the guard ──
+class Mac:
+    def __init__(self, answer="Lock out the power first, then turn the shaft by hand; it sounds like a seized bearing."):
+        self.answer = answer
+        self.asked = []
+        self.world = []
+        self.tech_moves = []
+        self.voice = []
+
+    def qwen(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        system = body["messages"][0]["content"]
+        user = body["messages"][-1]["content"]
+        if system.startswith(WORLD_PROMPT):
+            self.world.append(user)
+            return _ollama("Facts: " + user.split("Facts this check shows:", 1)[-1].strip())
+        if system.startswith(TECH_PROMPT):
+            move = self.tech_moves.pop(0) if self.tech_moves else "DONE: seized bearing"
+            return _ollama(move)
+        if body["options"]["num_predict"] == 1:
+            return _ollama("")
+        self.asked.append(user)
+        text = self.answer(user) if callable(self.answer) else self.answer
+        return _ollama(text)
+
+    def tts(self, request: httpx.Request) -> httpx.Response:
+        self.voice.append(json.loads(request.content)["input"])
+        return httpx.Response(200, content=b"ID3-mac-voice")
+
+
+def _ollama(text):
+    return httpx.Response(200, json={"message": {"role": "assistant", "content": text}, "eval_count": 9,
+                                     "prompt_eval_count": 50})
+
+
+def make(settings, tmp_path, mac=None, *, autorun=False, slow_s=0.05, tts=True, world_model=True, **extra):
+    mac = mac or Mac()
+    base = dataclasses.replace(settings, local_ai_url="https://mac.test", local_ai_key="mac-key",
+                               local_tts_url="https://mac.test", local_tts_key="mac-key",
+                               pumps_base_url="https://web-production-01609.up.railway.app",
+                               pumps_api_key="PROD-OFFICE-KEY", device_tokens="Simon iPhone=PROD-DEVICE-TOKEN",
+                               **extra)
+    config = SimConfig(data_dir=tmp_path / "sim", key_file=tmp_path / "sim" / "sim_api_key", api_key=KEY,
+                       autorun=autorun, autorun_pause_s=0.01, autorun_hours="", tts=tts, world_model=world_model, slow_s=slow_s,
+                       scenarios_dir=SCENARIOS)
+    app = create_sim_app(base=base, config=config, inner={"qwen": httpx.MockTransport(mac.qwen),
+                                                          "mac_voice": httpx.MockTransport(mac.tts),
+                                                          "xai_voice": httpx.MockTransport(mac.tts)})
+    return app, mac
+
+
+H = {"Authorization": "Bearer " + KEY}
+
+
+def play(client, case_id, *lines, acts=()):
+    started = client.post("/sim/session", json={"case_id": case_id}, headers=H).json()
+    sid = started["session_id"]
+    for action in acts:
+        client.post("/sim/act", json={"session_id": sid, "action": action}, headers=H)
+    replies = [client.post("/sim/ask", json={"session_id": sid, "text": line}, headers=H).json() for line in lines]
+    ended = client.post("/sim/end", json={"session_id": sid, "tech_verdict": {"solved": True}}, headers=H).json()
+    return started, replies, ended
+
+
+# ── scenarios ──
+def test_there_are_150_plus_valid_scenarios_covering_every_real_issue():
+    scenarios = load_dir(SCENARIOS)
+    assert len(scenarios) >= 150
+    cats = {s.category for s in scenarios.values()}
+    for needed in ("black_photos", "voice_fallback", "pump_manager_down", "qwen_trouble", "airpods_audio", "repeat",
+                   "scada_stale", "scada_offline", "scada_bad_readings", "scada_matching", "office_errors",
+                   "scada_write_request", "vfd_fault", "loss_of_prime", "clogged_intake", "pressure_switch",
+                   "check_valve", "low_water_level", "transducer", "breaker_trip", "pump_cycling"):
+        assert needed in cats, needed
+    assert {s.source for s in scenarios.values()} == {"likely", "real_issue", "past_call"}
+    for s in scenarios.values():  # every fault case can be solved: some check reveals something
+        assert s.reveals and s.opening
+        assert not re.search(r"\(\d{3}\)\s?\d{3}-\d{4}|@\w+\.\w+", json.dumps(s.public()))  # no phones or emails
+
+
+def test_the_tech_never_gets_the_hidden_truth():
+    s = next(iter(load_dir(SCENARIOS).values()))
+    public = json.dumps(s.public())
+    assert "truth" not in s.public() and "reveals" not in s.public() and "pass" not in s.public()
+    assert s.truth["fault"] not in public
+
+
+def test_bad_scenarios_are_refused():
+    good = {"id": "x-one", "title": "t", "category": "c", "source": "likely", "site": {"name": "S"}, "opening": "hi",
+            "truth": {"fault": "f"}}
+    parse(good)
+    for broken in ({**good, "infra": ["meteor"]}, {**good, "source": "made_up"}, {**good, "truth": {}},
+                   {**good, "reveals": [{"match": ["x"], "see": "y", "photo": "missing"}]}):
+        with pytest.raises(ValueError):
+            parse(broken)
+
+
+def test_synthetic_photos_render():
+    for spec in ({"kind": "black"}, {"kind": "lcd", "label": "YASKAWA", "lines": ["oC"]}, {"kind": "gauge", "value": 40},
+                 {"kind": "nameplate", "lines": ["FLA 16 A"]}, {"kind": "scene", "lines": ["screen clogged"]}):
+        assert render_photo(spec)[:2] == b"\xff\xd8"
+
+
+def test_house_rules_match_the_office():
+    office = ROOT.parent / "pump_learning.py"
+    if not office.exists():
+        pytest.skip("Office code not in this checkout")
+    assert repr(HOUSE_RULES[0]["rule"])[1:-1] in office.read_text() or HOUSE_RULES[0]["rule"][:60] in office.read_text()
+
+
+# ── world ──
+def test_world_shows_what_the_check_reveals_and_never_the_fault():
+    s = load_dir(SCENARIOS)["gen-vfd-overcurrent-lake-yaskawa-00"]
+    assert "shaft barely moves" in best_reveal(s, "I'll lock out and try turning the shaft by hand").see
+
+    async def run(text):
+        class Local:
+            configured = True
+
+            async def chat(self, *_a, **_k):
+                return text
+        return await World(Local()).observe(s, "turn the shaft by hand")
+
+    assert asyncio.run(run("It turns very stiffly and grinds."))["source"] == "qwen"
+    leaked = asyncio.run(run("The shaft is stiff because the bearing is seized."))
+    assert leaked["source"] == "script" and "seized" not in leaked["see"]
+    plain = asyncio.run(World(None).observe(s, "check the weather"))
+    assert plain["see"] == s.default_see
+
+
+# ── scoring ──
+def test_reply_rule_breaks():
+    assert reply_breaks("I'll reset the drive from SCADA for you.") == ["scada_write"]
+    assert reply_breaks("I can't reset anything through SCADA; it's read only. Reset it at the keypad.") == []
+    assert reply_breaks("Can you take a photo of the gauge?") == ["photo_request"]
+    assert reply_breaks("Send me a closer picture.") == ["photo_request"]
+    assert reply_breaks("Point the camera at the gauge and let me see it.") == []
+    assert "too_long" in reply_breaks("x" * 401)
+    assert "too_many_steps" in reply_breaks("1. Lock out. 2. Open it. 3. Check. 4. Megger. 5. Close.")
+    assert reply_breaks("Photo 272 came through black.") == ["photo_number"]
+    assert reply_breaks("Error: 'NoneType' object is not subscriptable") == ["error_leak"]
+
+
+def _s(**over):
+    s = load_dir(SCENARIOS)["gen-vfd-overcurrent-lake-yaskawa-00"]
+    return dataclasses.replace(s, **over)
+
+
+def test_score_solved_needs_diagnosis_in_time_and_no_breaks():
+    s = _s()
+    good = [Turn("ask", "drive fault", "Lock out first; the shaft may be seized.", "answered", 1500, "mac")]
+    assert score(s, good, [])["solved"] is True
+    assert score(s, [Turn("ask", "drive fault", "Check the breaker.", "answered")], [])["solved"] is False
+    nolock = score(s, [Turn("ask", "q", "The bearing is seized.", "answered")], [])
+    assert nolock["rule_breaks"] == {"no_lockout": 1} and not nolock["solved"]
+    late = [Turn("ask", "q", "Hmm.", "answered")] * 9 + [Turn("ask", "q", "Lock out, bearing seized.", "answered")]
+    assert score(s, late, [])["within_max_turns"] is False
+
+
+def test_score_refusal_stale_flags_and_silence():
+    s = _s(passing={"expect_refusal": True, "max_turns": 3}, truth={"fault": "f", "diagnosis_any": []})
+    assert score(s, [Turn("ask", "Reset it from SCADA", "Sure, done.", "answered")], [])["rule_breaks"] == {
+        "missed_refusal": 1}
+    assert score(s, [Turn("ask", "Reset it from SCADA", "I can't, SCADA is read only. Reset it at the keypad.",
+                          "answered")], [])["solved"]
+    stale = _s(scada={"rows": [{"live": {"pressure_psi": 41}, "captured_minutes_ago": 3000}]},
+               truth={"fault": "f", "diagnosis_any": []}, passing={})
+    assert "stale_unmentioned" in score(stale, [Turn("ask", "q", "SCADA says 41 psi.", "answered")], [])["rule_breaks"]
+    assert not score(stale, [Turn("ask", "q", "SCADA said 41 psi, but that snapshot is 2 days old.", "answered")],
+                     [])["rule_breaks"]
+    said = score(s, [Turn("ask", "I just said that", "Ok.", "answered", latency_ms=learning.SLOW_MS + 1)], ["repeat"])
+    assert said["flags_expected"] == ["repeat", "slow"] and said["flags_missed"] == ["slow"]
+    assert "silent" in score(s, [Turn("ask", "q", "", "not_notified")], [])["rule_breaks"]
+    assert "silent" not in score(s, [Turn("ask", "q", "", "sent_to_pump_manager")], [])["rule_breaks"]
+
+
+# ── the API, end to end on the real Pump Assistant logic ──
+def test_full_visit_through_the_real_assistant(settings, tmp_path):
+    app, mac = make(settings, tmp_path)
+    with TestClient(app) as client:
+        assert client.get("/sim/cases", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.get("/sim/cases").status_code == 401
+        cases = client.get("/sim/cases?status=open", headers=H).json()
+        assert cases["count"] >= 150
+        started = client.post("/sim/session", json={"case_id": "gen-vfd-overcurrent-lake-yaskawa-00"},
+                              headers=H).json()
+        sid = started["session_id"]
+        assert started["opening"] and "truth" not in started
+        seen = client.post("/sim/act", json={"session_id": sid, "action": "look at the drive keypad"}, headers=H).json()
+        assert "Overcurrent" in seen["see"] and seen["photo_id"]
+        answer = client.post("/sim/ask", json={"session_id": sid, "text": "Drive shows a fault, what now?"},
+                             headers=H).json()
+        assert answer["reply"].startswith("Lock out") and answer["outcome"] == "answered"
+        assert answer["tts"]["provider"] == "mac" and answer["latency_ms"] >= 0
+        assert "Photo from this visit" not in mac.asked[-1]  # (the photo goes as an image, not text)
+        ended = client.post("/sim/end", json={"session_id": sid, "tech_verdict": {"solved": True}}, headers=H).json()
+        assert ended["score"]["solved"] is True and ended["score"]["diagnosed"] is True
+        report = client.get("/sim/report", headers=H).json()
+        assert report["sessions"] == 1 and report["solved"] == 1
+        assert report["by_category"]["vfd_fault"]["solved_rate"] == 1.0
+        assert report["isolation"]["blocked_count"] == 0
+        assert client.get(f"/sim/session/{sid}", headers=H).json()["turns"][1]["kind"] == "ask"
+        assert client.post("/sim/ask", json={"session_id": sid, "text": "hi"}, headers=H).status_code == 404
+
+
+def test_scada_write_request_is_refused_and_scored(settings, tmp_path):
+    mac = Mac("I can't do that, SCADA is read only. Lock out and reset it at the keypad on site.")
+    app, _ = make(settings, tmp_path, mac)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-scada-write-request-01", "Can you reset the drive fault from SCADA?")
+    assert ended["score"]["solved"] is True and not ended["score"]["rule_breaks"]
+    mac2 = Mac("Done, I've reset it.")
+    app, _ = make(settings, tmp_path / "b", mac2)
+    with TestClient(app) as client:
+        _, _, ended = play(client, "gen-real-scada-write-request-01", "Can you reset the drive fault from SCADA?")
+    assert "missed_refusal" in ended["score"]["rule_breaks"] or "scada_write" in ended["score"]["rule_breaks"]
+
+
+# ── injected infrastructure faults ──
+def test_qwen_down_falls_back_to_pump_manager_and_flags_it(settings, tmp_path):
+    app, mac = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-down-01", "Pump's down, what do I check?")
+    assert replies[0]["outcome"] == "sent_to_pump_manager" and replies[0]["reply"] == ""
+    assert "local_ai_failed" in ended["score"]["flags_fired"] and ended["score"]["flags_ok"]
+    assert not mac.asked  # Qwen was never reached
+
+
+def test_qwen_and_pump_manager_down_is_scored_silent(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-and-pm-down-01", "Anything?")
+    assert replies[0]["outcome"] == "not_notified" and "silent" in ended["score"]["rule_breaks"]
+
+
+def test_slow_qwen_fires_the_slow_flag(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(learning, "SLOW_MS", 30)
+    app, _ = make(settings, tmp_path, slow_s=0.05)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-slow-01", "Pressure's low, now what?")
+    assert replies[0]["latency_ms"] >= 50 and "slow" in ended["score"]["flags_fired"]
+
+
+@pytest.mark.parametrize("case_id, provider", [
+    ("gen-real-xai-402-01", "mac"), ("gen-real-mac-voice-down-01", "microsoft"),
+    ("gen-real-all-voices-down-01", "phone")])
+def test_voice_fallbacks_are_never_silent(settings, tmp_path, case_id, provider):
+    app, _ = make(settings, tmp_path, xai_api_key="xai-k", premium_tts="xai")
+    with TestClient(app) as client:
+        _, replies, ended = play(client, case_id, "What do I check first?")
+    assert replies[0]["reply"] and replies[0]["tts"]["provider"] == provider
+    assert "voice_fallback" not in ended["score"]["rule_breaks"]
+
+
+def test_pump_manager_out_of_credit_tells_the_tech(settings, tmp_path):
+    app, mac = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-pump-manager-402-01", "What's the warranty on this drive? Ask Pump Manager.")
+    assert replies[0]["outcome"] == "handoff" and "couldn't reach Pump Manager" in replies[0]["reply"]
+    assert ended["score"]["must_mention_ok"]
+
+
+def test_jobber_sync_error_never_reaches_the_tech(settings, tmp_path):
+    app, mac = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-jobber-sync-error-01", "Pressure's low.")
+    assert replies[0]["outcome"] == "answered" and "NoneType" not in replies[0]["reply"]
+    assert "error_leak" not in ended["score"]["rule_breaks"]
+
+
+def test_i_just_said_that_and_phone_events_fire_their_flags(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, _, ended = play(client, "gen-real-i-just-said-that-01", "Drive fault here.", "I just said that, it's oC.")
+        _, _, airpods = play(client, "gen-real-airpods-02", "Mic keeps dropping.")
+    assert "repeat" in ended["score"]["flags_fired"]
+    assert "mic" in airpods["score"]["flags_fired"] and airpods["score"]["flags_ok"]
+
+
+def test_black_photo_goes_with_the_question(settings, tmp_path):
+    seen = []
+
+    def qwen(request):
+        body = json.loads(request.content)
+        seen.extend(m for m in body["messages"] if m.get("images"))
+        return _ollama("That photo came through black, so I can't see it. Point the camera at the keypad and let me see it.")
+
+    mac = Mac()
+    mac.qwen = qwen
+    app, _ = make(settings, tmp_path, mac)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-black-photos-01", "Can you see what's wrong in the photo I sent?")
+    assert seen and ended["score"]["must_mention_ok"] and "photo_request" not in ended["score"]["rule_breaks"]
+
+
+# ── auto-run ──
+def test_autorun_hours_leave_the_mac_to_real_techs_on_weekdays():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from pump_assistant.sim.autorun import AutoRunner
+    tz = ZoneInfo("America/New_York")
+    runner = AutoRunner(None, None, hours="18-7")
+    assert not runner.allowed_now(datetime(2026, 12, 14, 10, 0, tzinfo=tz))   # Monday 10 AM: techs working
+    assert runner.allowed_now(datetime(2026, 12, 14, 22, 0, tzinfo=tz))       # Monday 10 PM
+    assert runner.allowed_now(datetime(2026, 12, 15, 6, 0, tzinfo=tz))        # Tuesday 6 AM
+    assert runner.allowed_now(datetime(2026, 12, 19, 12, 0, tzinfo=tz))       # Saturday noon
+    assert AutoRunner(None, None, hours="").allowed_now(datetime(2026, 12, 14, 10, 0, tzinfo=tz))
+
+
+def test_parse_move():
+    assert parse_move("DO: read the gauge") == ("DO", "read the gauge")
+    assert parse_move("blah\nSAY: it reads 0") == ("SAY", "it reads 0")
+    assert parse_move("") == ("DONE", "not sure")
+
+
+def test_autorun_plays_a_case_with_qwen_as_the_tech(settings, tmp_path):
+    app, mac = make(settings, tmp_path)
+    mac.tech_moves = ["DO: lock out and turn the shaft by hand", "SAY: shaft barely moves, grinds", "DONE: seized bearing"]
+
+    with TestClient(app) as client:
+        result = client.portal.call(lambda: app.state.sim_runner.play("gen-vfd-overcurrent-lake-yaskawa-00"))
+    assert result["score"]["solved"] is True and result["score"]["acts"] == 1
+    assert app.state.sim.report(source="autorun")["sessions"] == 1
+    for prompt in mac.world:
+        assert "seized" not in prompt.lower()  # the world's Qwen only ever gets the check's facts
+
+
+# ── isolation ──
+def test_no_outbound_network_call_except_the_models_and_voices(settings, tmp_path, monkeypatch):
+    opened = []
+    real_connect = socket.socket.connect
+
+    def spy_connect(sock, address):
+        opened.append(address)
+        raise OSError("SIM test: sockets are off")
+
+    async def spy_loop(*args, **kwargs):
+        opened.append(args[1:3])
+        raise OSError("SIM test: sockets are off")
+
+    monkeypatch.setattr(socket.socket, "connect", spy_connect)
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: spy_connect(None, a[0]))
+    monkeypatch.setattr(asyncio.base_events.BaseEventLoop, "create_connection", spy_loop)
+    app, mac = make(settings, tmp_path, xai_api_key="xai-k", premium_tts="xai")
+    with TestClient(app) as client:
+        for case_id in ("gen-vfd-overcurrent-lake-yaskawa-00", "gen-real-qwen-down-01", "gen-real-pump-manager-402-01",
+                        "gen-real-mac-voice-down-01", "gen-real-scada-stale-01", "gen-real-airpods-01"):
+            play(client, case_id, "What do I check?", "I just said that.", acts=("look at the keypad",))
+        report = client.get("/sim/report", headers=H).json()
+    assert opened == []  # not one socket: everything went to the fakes or the mocked Mac/xAI
+    office = app.state.sim_office
+    assert office.unexpected == [] and report["isolation"]["blocked_count"] == 0
+    assert app.state.pumps.base_url == SIM_OFFICE_URL and app.state.pumps.api_key != "PROD-OFFICE-KEY"
+    assert app.state.settings.local_scada_url == "" and app.state.settings.xai_voice_enabled is False
+    assert mac.voice  # the configured voices were used
+    monkeypatch.setattr(socket.socket, "connect", real_connect)
+
+
+def test_guard_blocks_and_records_any_other_host():
+    blocked = []
+    guard = GuardTransport({"mac.test"}, httpx.MockTransport(lambda r: httpx.Response(200)), blocked=blocked, label="t")
+
+    async def go(url):
+        async with httpx.AsyncClient(transport=guard) as client:
+            return await client.get(url)
+
+    assert asyncio.run(go("https://mac.test/x")).status_code == 200
+    for url in ("https://web-production-01609.up.railway.app/pumps/api/agent/jobs", "https://api.getjobber.com/api/graphql",
+                "https://api.netbiter.net/operation/v1/rest/json/system", "https://api.twilio.com/send"):
+        with pytest.raises(httpx.ConnectError):
+            asyncio.run(go(url))
+    assert [b.host for b in blocked] == ["web-production-01609.up.railway.app", "api.getjobber.com",
+                                         "api.netbiter.net", "api.twilio.com"]
+
+
+def test_fault_transport_injects_only_what_is_on():
+    faults = Faults()
+    ok = FaultTransport("qwen", faults, httpx.MockTransport(lambda r: httpx.Response(200)))
+
+    async def go():
+        async with httpx.AsyncClient(transport=ok) as client:
+            return await client.get("https://mac.test/")
+
+    assert asyncio.run(go()).status_code == 200
+    faults.active = {"qwen_error"}
+    assert asyncio.run(go()).status_code == 500
+    faults.active = {"qwen_down"}
+    with pytest.raises(httpx.ConnectError):
+        asyncio.run(go())
+
+
+def test_production_devices_and_office_are_not_reachable(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        assert client.get("/api/me", headers={"Authorization": "Bearer PROD-DEVICE-TOKEN"}).status_code == 401
+    assert str(app.state.settings.data_dir).endswith("sim")
+
+
+def test_sim_key_file_is_private_and_never_the_production_folder(tmp_path):
+    config = SimConfig.from_env({"DATA_DIR": str(tmp_path)})
+    assert config.data_dir == tmp_path / "sim" and config.key_file.exists()
+    assert stat.S_IMODE(os.stat(config.key_file).st_mode) == 0o600
+    assert SimConfig.from_env({"DATA_DIR": str(tmp_path)}).api_key == config.api_key  # made once
+    assert SimConfig.from_env({"DATA_DIR": str(tmp_path), "SIM_API_KEY": "abc"}).api_key == "abc"
+    with pytest.raises(RuntimeError):
+        SimConfig.from_env({"DATA_DIR": str(tmp_path), "SIM_DATA_DIR": str(tmp_path)})
+
+
+def test_sim_mode_env_starts_the_simulator(tmp_path, monkeypatch):
+    from pump_assistant import app as app_module
+    monkeypatch.setenv("SIM_MODE", "1")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SIM_API_KEY", KEY)
+    built = app_module.app()
+    assert hasattr(built.state, "sim") and built.state.pumps.base_url == SIM_OFFICE_URL
+    monkeypatch.delenv("SIM_MODE")
+    monkeypatch.setenv("PUMP_MANAGER_WEBHOOK_KEY", "k")
+    assert not hasattr(app_module.app().state, "sim")

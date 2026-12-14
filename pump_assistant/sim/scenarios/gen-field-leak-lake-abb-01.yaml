@@ -1,0 +1,79 @@
+id: gen-field-leak-lake-abb-01
+title: Pump cycling with nothing on
+category: pump_cycling
+source: likely
+site:
+  name: Sim Pines CDD
+  type: lake station
+  drive: ABB ACQ580
+  pumps: 2
+  address: 40 Pine Hollow Rd
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: It's 2 PM and no zones are scheduled. The pump keeps running.
+opening: Station keeps coming on in the middle of the day.
+truth:
+  fault: A mainline break in the field leaks about 60 gpm, so the pump cycles even when no zones are on.
+  diagnosis_any:
+  - leak
+  - (main|mainline|field|line|pipe) (break|leak|broken)
+  - broken (pipe|main|line)
+  - lateral
+reveals:
+- match:
+  - flow
+  - meter
+  - gpm
+  see: With no zones on, the flow meter reads about 60 gpm.
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: After the pump stops, pressure bleeds from 65 to 45 psi over about three minutes.
+- match:
+  - zones
+  - controller
+  - clock
+  - timer
+  - schedule
+  see: The controller shows no zones running and none scheduled until 10 PM.
+- match:
+  - walk
+  - field
+  - line
+  - property
+  - valve box
+  - wet
+  - puddle
+  see: Walking the mainline you find a soggy area and water bubbling up near valve box 12.
+- match:
+  - check valve
+  - shaft
+  - spin
+  see: The shaft doesn't spin backward after a stop.
+- match:
+  - tank
+  - pressure tank
+  see: The pressure tank's air charge is correct.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: ABB ACQ580
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      pressure_psi: 52
+      flow_gpm: 60
+      online: true
+      alarms:
+      - Flow with no zones
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

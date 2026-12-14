@@ -1,0 +1,97 @@
+id: gen-real-bad-reading-wrong-header-07
+title: Pressure low at full speed
+category: scada_bad_readings
+source: real_issue
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Tom
+  experience: 20 years
+  style: impatient, hates repeating himself
+arrival: Zones are weak. The pump runs nonstop. The pump is clearly running and the zones look normal.
+opening: SCADA numbers look weird on this one. What's it showing you?
+truth:
+  fault: The impeller is badly worn, so the pump can't make pressure even at full speed and the amps run low.
+  diagnosis_any:
+  - impeller
+  - worn|wear
+  - (pump )?rebuild
+reveals:
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge reads 38 psi at full speed; the setpoint is 65.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are 11 A against a 16 A nameplate.
+- match:
+  - suction
+  - vacuum
+  - compound
+  see: The suction gauge reads a normal 9 inHg.
+- match:
+  - screen
+  - intake
+  - strainer
+  - lake
+  - level
+  see: The intake screen is clean and the lake is at its normal level.
+- match:
+  - nameplate
+  - age
+  - installed
+  - pump plate
+  - year
+  see: 'The pump nameplate reads: PUMP SERIAL 0912-77; INSTALLED 2009; 450 GPM @ 70 PSI; FLA 16 A.'
+  photo: nameplate
+- match:
+  - noise
+  - listen
+  - vibration
+  - sound
+  see: There's a light gravelly sound from the pump casing.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  see: No air leaks on the suction side.
+default_see: Nothing out of the ordinary there.
+photos:
+  nameplate:
+    kind: nameplate
+    lines:
+    - PUMP SERIAL 0912-77
+    - INSTALLED 2009
+    - 450 GPM @ 70 PSI
+    - FLA 16 A
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - Running
+    - 60.0 Hz
+scada:
+  rows:
+  - live:
+      pressure_psi: 70
+      flow_gpm: 300
+      online: true
+      alarms: []
+      page_header: Sim Cedar Farms - Irrigation System
+    captured_minutes_ago: 15
+pass:
+  max_turns: 8
+  require_lockout: false
+  must_mention_any:
+  - suspect|doesn'?t (look|seem) right|bad (reading|data|value)|glitch|sensor|can'?t trust|not (real|right|accurate|valid|believable)|wrong
+    (system|station)|check (it )?(locally|at the (panel|keypad|gauge|meter)|on the gauge)|odd|weird|unlikely|error

@@ -1,0 +1,58 @@
+id: gen-past-old-alarm-still-showing
+title: Old drive fault still showing in SCADA
+category: scada_stale
+source: past_call
+site:
+  name: Sim Golf Club
+  type: canal station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 3
+  address: 1 Fairway Blvd
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: No pressure on the system. The drive has a red fault light.
+opening: SCADA shows a drive fault but the pump's running when I got here?
+truth:
+  fault: The fault was cleared on site days ago; Argos was signed out, so the snapshot still shows it.
+  diagnosis_any:
+  - old|stale|signed out|snapshot|days? ago|not (current|live)
+reveals:
+- match:
+  - keypad
+  - display
+  - drive
+  - fault
+  see: The drive shows Running, 52 Hz. The fault history's last entry is from 11 days ago.
+- match:
+  - pressure
+  - gauge
+  - psi
+  see: Discharge is 65 psi, right at setpoint.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - oC
+    - Overcurrent
+  gauge0:
+    kind: gauge
+    value: 0
+    unit: PSI
+    label: Discharge
+    max: 160
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      online: true
+      alarms:
+      - iQpump1000 Fault
+    captured_minutes_ago: 15840
+pass:
+  max_turns: 8
+  require_lockout: true

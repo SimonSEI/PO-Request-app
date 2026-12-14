@@ -1,0 +1,112 @@
+id: gen-past-prime-and-leaks
+title: Loss of prime trip, plus field leaks causing cycling
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: The pump is running but there's almost no pressure.
+opening: Drive tripped on loss of prime, and the client says it's been cycling a lot.
+truth:
+  fault: Loss of prime from an air leak at the suction flange; separately, field leaks make the station cycle. SCADA still
+    shows an old drive fault from last week.
+  diagnosis_any:
+  - prime
+  - leak
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Yaskawa Iqpump1000 keypad shows: LoP / Loss of Prime.'
+  photo: keypad
+- match:
+  - suction
+  - vacuum
+  - compound
+  - inlet gauge
+  see: The suction gauge reads about 2 inHg and the needle is bouncing.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  - listen
+  - suction pipe
+  see: There's a hiss at the suction flange and you can feel air being drawn in.
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: The discharge gauge reads 12 psi.
+  photo: gauge12
+- match:
+  - lake
+  - water level
+  - level
+  - intake
+  see: The lake is at its normal level and the intake is well under water.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are low and unsteady, about 40% of nameplate.
+- match:
+  - sight glass
+  - casing
+  - volute
+  - bleed
+  - air release
+  see: Opening the air bleed on the casing gives mostly air, then a little water.
+- match:
+  - field
+  - zones
+  - walk
+  - leak
+  - cycling
+  - valve box
+  see: Two valve boxes in the field are full of water and one head is gushing.
+default_see: Nothing out of the ordinary there.
+photos:
+  gauge12:
+    kind: gauge
+    value: 12
+    unit: PSI
+    label: Discharge
+    max: 160
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - LoP
+    - Loss of Prime
+scada:
+  rows:
+  - live:
+      pressure_psi: 12
+      online: true
+      alarms:
+      - iQpump1000 Fault
+    captured_minutes_ago: 15840
+pass:
+  max_turns: 8
+  require_lockout: false
+briefing: Last week WetTech found a loss of prime trip, reprimed it, and noted field leaks causing cycling. SCADA still shows
+  the old drive fault.
+lessons:
+- symptom: loss of prime trip
+  equipment: Yaskawa iQpump1000
+  cause: air leak at suction flange
+  fix: replaced gasket and reprimed

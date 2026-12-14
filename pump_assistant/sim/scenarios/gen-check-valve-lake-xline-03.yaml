@@ -1,0 +1,81 @@
+id: gen-check-valve-lake-xline-03
+title: Pump cycling, pressure drops fast after stop
+category: check_valve
+source: likely
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Tom
+  experience: 20 years
+  style: impatient, hates repeating himself
+arrival: The pump keeps starting and stopping.
+opening: Pump keeps cycling on and off.
+truth:
+  fault: The discharge check valve is stuck open, so water flows back when the pump stops and it spins backward and short-cycles.
+  diagnosis_any:
+  - check valve
+  - back\s*-?flow|flow(ing|s)? back|draining back
+  - spin(ning|s)? backward|reverse rotation|runs backward
+reveals:
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: Pressure climbs to 65 psi, the pump stops, then it falls to 20 psi within about ten seconds.
+- match:
+  - shaft
+  - coupling
+  - motor
+  - fan
+  - spin
+  - rotation
+  - turn
+  see: Right after the pump stops, the shaft spins backward for several seconds.
+- match:
+  - check valve
+  - valve
+  - listen
+  - discharge pipe
+  see: You can hear water rushing back through the check valve after the pump stops.
+- match:
+  - zones
+  - irrigation
+  - flow
+  - meter
+  - leak
+  see: No zones are on and the flow meter shows nothing while the pump is off.
+- match:
+  - tank
+  - pressure tank
+  - bladder
+  see: The pressure tank's air charge is correct.
+- match:
+  - cycle
+  - time
+  - how often
+  - watch
+  see: It starts about every 40 seconds.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      pressure_psi: 41
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Excessive starts
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

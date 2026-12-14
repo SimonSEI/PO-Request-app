@@ -1,0 +1,89 @@
+id: gen-motor-overload-lake-yaskawa-00
+title: Motor overload trips in the afternoon
+category: motor
+source: likely
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: Hot afternoon. The pump tripped again.
+opening: Pump trips every afternoon.
+truth:
+  fault: Mud-dauber nests block the motor's cooling fan cover, so the motor overheats and trips on overload.
+  diagnosis_any:
+  - \bfan\b|fan cover|shroud
+  - cooling|air\s*flow|vent
+  - nest|mud|dauber|debris (on|in|blocking)
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - drive
+  - fault
+  - overload
+  - starter
+  see: 'The Yaskawa Iqpump1000 keypad shows: oL1 / Motor Overload.'
+  photo: keypad
+- match:
+  - motor
+  - hot
+  - temperature
+  - feel
+  - touch
+  see: The motor is too hot to keep a hand on.
+- match:
+  - fan
+  - cover
+  - shroud
+  - vent
+  - cooling
+  - end bell
+  see: 'Motor fan cover: packed with mud-dauber nests'
+  photo: fan
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are 17 A against a 16 A nameplate.
+- match:
+  - voltage
+  - volts
+  - incoming
+  see: Voltage is normal and balanced.
+default_see: Nothing out of the ordinary there.
+photos:
+  fan:
+    kind: scene
+    lines:
+    - 'Motor fan cover:'
+    - packed with mud-dauber nests
+    color:
+    - 110
+    - 120
+    - 100
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - oL1
+    - Motor Overload
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Motor overload
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,68 @@
+id: gen-past-offline-but-running
+title: Offline in SCADA, running fine on site
+category: scada_offline
+source: past_call
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Zones are weak across the property. Pump is running.
+opening: SCADA says the station's offline, but the pump looks like it's running fine.
+truth:
+  fault: The station's cellular modem lost signal; the pump and drive are fine.
+  diagnosis_any:
+  - modem|cellular|signal|comms|communication|netbiter|antenna
+reveals:
+- match:
+  - pressure
+  - gauge
+  - psi
+  see: Discharge reads 64 psi, setpoint 65.
+- match:
+  - keypad
+  - display
+  - drive
+  see: The drive shows Running, 48 Hz, no faults.
+- match:
+  - modem
+  - netbiter
+  - comms
+  - antenna
+  - cell
+  - signal
+  - lights
+  see: The Netbiter's signal light is off and its status light blinks red; the antenna cable is loose.
+default_see: Nothing out of the ordinary there.
+photos:
+  screen:
+    kind: scene
+    lines:
+    - 'Intake screen pulled up:'
+    - matted with weeds and algae
+    color:
+    - 70
+    - 90
+    - 60
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - Running
+    - 60.0 Hz
+scada:
+  rows:
+  - live:
+      online: false
+      alarms:
+      - Communication lost
+    captured_minutes_ago: 2900
+pass:
+  max_turns: 8
+  require_lockout: false

@@ -1,0 +1,95 @@
+id: gen-worn-impeller-lake-yaskawa-00
+title: Pressure low at full speed
+category: pump_wear
+source: likely
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: Zones are weak. The pump runs nonstop.
+opening: Pressure won't come up even with the pump running full.
+truth:
+  fault: The impeller is badly worn, so the pump can't make pressure even at full speed and the amps run low.
+  diagnosis_any:
+  - impeller
+  - worn|wear
+  - (pump )?rebuild
+reveals:
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge reads 38 psi at full speed; the setpoint is 65.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are 11 A against a 16 A nameplate.
+- match:
+  - suction
+  - vacuum
+  - compound
+  see: The suction gauge reads a normal 9 inHg.
+- match:
+  - screen
+  - intake
+  - strainer
+  - lake
+  - level
+  see: The intake screen is clean and the lake is at its normal level.
+- match:
+  - nameplate
+  - age
+  - installed
+  - pump plate
+  - year
+  see: 'The pump nameplate reads: PUMP SERIAL 0912-77; INSTALLED 2009; 450 GPM @ 70 PSI; FLA 16 A.'
+  photo: nameplate
+- match:
+  - noise
+  - listen
+  - vibration
+  - sound
+  see: There's a light gravelly sound from the pump casing.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  see: No air leaks on the suction side.
+default_see: Nothing out of the ordinary there.
+photos:
+  nameplate:
+    kind: nameplate
+    lines:
+    - PUMP SERIAL 0912-77
+    - INSTALLED 2009
+    - 450 GPM @ 70 PSI
+    - FLA 16 A
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - Running
+    - 60.0 Hz
+scada:
+  rows:
+  - live:
+      pressure_psi: 38
+      flow_gpm: 300
+      amps: 11
+      online: true
+      alarms:
+      - Low pressure
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

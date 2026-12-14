@@ -1,0 +1,72 @@
+id: gen-suction-valve-lake-yaskawa-00
+title: Low flow after last service
+category: clogged_intake
+source: likely
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: We serviced this station last week. Since then the zones are weak.
+opening: Ever since we were out last week pressure's been weak.
+truth:
+  fault: The suction isolation valve was left partly closed after the last service, starving the pump.
+  diagnosis_any:
+  - (suction|isolation|butterfly|gate) valve
+  - (partly|partially|half|mostly) (closed|shut)
+  - throttl
+reveals:
+- match:
+  - suction
+  - vacuum
+  - compound
+  see: The suction gauge reads 20 inHg.
+- match:
+  - valve
+  - handle
+  - isolation
+  - butterfly
+  - gate
+  see: The suction butterfly valve handle sits at about 30% open.
+- match:
+  - flow
+  - meter
+  - gpm
+  see: Flow is about 180 gpm; it's normally around 450.
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge pressure is 44 psi with a 65 setpoint.
+- match:
+  - screen
+  - intake
+  - lake
+  - level
+  see: The intake screen is clean and the lake is normal.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      pressure_psi: 44
+      flow_gpm: 180
+      online: true
+      alarms:
+      - Low pressure
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

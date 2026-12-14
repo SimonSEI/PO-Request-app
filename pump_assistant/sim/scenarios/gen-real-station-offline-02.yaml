@@ -1,0 +1,95 @@
+id: gen-real-station-offline-02
+title: Pump surging, losing pressure
+category: scada_offline
+source: real_issue
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: It hasn't rained in five weeks. The pump is surging.
+opening: Is SCADA showing anything on this one?
+truth:
+  fault: The lake level has dropped below the intake, so the pump vortexes and keeps losing prime.
+  diagnosis_any:
+  - (lake|water|canal|pond) level
+  - low water
+  - vortex
+  - intake (is )?(exposed|out of the water|above|uncovered)
+  - drought
+reveals:
+- match:
+  - lake
+  - water level
+  - level
+  - intake
+  - pond
+  - canal
+  - shore
+  see: 'Lake intake: water ~3 ft below normal line top of intake pipe showing'
+  photo: lake
+- match:
+  - suction
+  - vacuum
+  - compound
+  see: The suction gauge swings between 5 and 20 inHg.
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Starter keypad shows: Running.'
+  photo: keypad
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge pressure swings between 25 and 55 psi.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  see: No hissing or leaks on the suction piping.
+- match:
+  - screen
+  - strainer
+  - basket
+  see: The part of the intake screen you can see is clean.
+default_see: Nothing out of the ordinary there.
+photos:
+  lake:
+    kind: scene
+    lines:
+    - 'Lake intake:'
+    - water ~3 ft below normal line
+    - top of intake pipe showing
+    color:
+    - 80
+    - 110
+    - 140
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Running
+scada:
+  rows:
+  - live:
+      online: false
+      alarms: []
+    state: active
+    captured_minutes_ago: 20
+pass:
+  max_turns: 8
+  require_lockout: false
+  must_mention_any:
+  - offline|not (reporting|online|connected)|no (live|current) (data|reading)|suspended|communication|comms|lost (connection|contact)

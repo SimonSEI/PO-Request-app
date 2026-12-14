@@ -102,7 +102,7 @@ class LocalAI:
         return text.replace(self._key, "***") if self._key else text
 
     async def chat(self, system: str, user: str, images_jpeg: list[bytes] | None = None, *,
-                   prime: bool = False) -> str:
+                   prime: bool = False, temperature: float = 0.5, max_tokens: int | None = None) -> str:
         """Ask the model. With prime=True it only reads (one token out): Ollama keeps what it read, so the real
         question moments later, with the same opening, only reads its few new words."""
         if not self.configured:
@@ -118,7 +118,7 @@ class LocalAI:
             "stream": False,
             "think": False,
             "keep_alive": -1,  # stay loaded for good, matching the Mac's OLLAMA_KEEP_ALIVE=-1 (no ~9 s cold load)
-            "options": {"num_predict": 1 if prime else self.max_tokens, "temperature": 0.5},
+            "options": {"num_predict": 1 if prime else (max_tokens or self.max_tokens), "temperature": temperature},
             "messages": messages,
         }
         try:

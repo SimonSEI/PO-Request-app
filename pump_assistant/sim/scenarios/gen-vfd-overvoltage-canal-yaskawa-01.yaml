@@ -1,0 +1,86 @@
+id: gen-vfd-overvoltage-canal-yaskawa-01
+title: Drive trips on DC bus overvoltage when the pump stops
+category: vfd_fault
+source: likely
+site:
+  name: Sim Golf Club
+  type: canal station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 3
+  address: 1 Fairway Blvd
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: The station is off. The drive shows a fault.
+opening: Pump runs fine then the drive trips when it shuts off.
+truth:
+  fault: The drive's deceleration time is set too short, so it trips on DC bus overvoltage each time it slows the pump.
+  diagnosis_any:
+  - decel
+  - ramp(-| )?down|ramp time|stop(ping)? (too )?(fast|quick)
+  - braking resistor
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  - vfd
+  see: 'The Yaskawa Iqpump1000 keypad shows: ov / DC Bus Overvolt.'
+  photo: keypad
+- match:
+  - history
+  - log
+  - past fault
+  - fault list
+  - when
+  see: The fault history shows the same fault six times, each one as the pump was stopping.
+- match:
+  - decel
+  - parameter
+  - ramp
+  - setting
+  - settings
+  see: The decel time parameter is set to 1.0 second.
+- match:
+  - voltage
+  - volts
+  - incoming
+  - line
+  see: Incoming voltage is 488 V, steady on all three phases.
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge gauge reads 0 psi with the drive faulted.
+- match:
+  - motor
+  - pump
+  - noise
+  - vibration
+  see: The motor and pump look and sound normal when run by hand from the keypad.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - ov
+    - DC Bus Overvolt
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Drive fault
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,68 @@
+id: gen-past-no-keypad-light
+title: No light on the keypad
+category: power
+source: past_call
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Tom
+  experience: 20 years
+  style: impatient, hates repeating himself
+arrival: Everything at the station is dark.
+opening: There's no light on the keypad at all.
+truth:
+  fault: The control transformer's primary fuse blew, so the keypad and controls have no power; the main breaker is fine.
+  diagnosis_any:
+  - (control|primary) (fuse|transformer)
+  - fuse
+  - control power
+reveals:
+- match:
+  - breaker
+  - main
+  - panel
+  see: The main breaker is on; 480 V on its load side.
+- match:
+  - keypad
+  - display
+  - screen
+  - light
+  see: The keypad is completely dark.
+- match:
+  - transformer
+  - control
+  - '120'
+  - '24'
+  see: No 120 V on the control transformer's secondary.
+- match:
+  - fuse
+  - fuses
+  - primary
+  see: 'Locked out: one primary fuse on the control transformer reads open.'
+- match:
+  - motor
+  - megger
+  - insulation
+  see: Motor leads megger fine.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - ' '
+scada:
+  rows:
+  - live:
+      online: false
+      alarms:
+      - Power fail
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

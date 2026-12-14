@@ -1,0 +1,93 @@
+id: gen-real-qwen-down-03
+title: Pump surging, losing pressure
+category: qwen_trouble
+source: real_issue
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Tom
+  experience: 20 years
+  style: impatient, hates repeating himself
+arrival: It hasn't rained in five weeks. The pump is surging.
+opening: Pressure goes up and down out here.
+truth:
+  fault: The lake level has dropped below the intake, so the pump vortexes and keeps losing prime.
+  diagnosis_any: []
+reveals:
+- match:
+  - lake
+  - water level
+  - level
+  - intake
+  - pond
+  - canal
+  - shore
+  see: 'Lake intake: water ~3 ft below normal line top of intake pipe showing'
+  photo: lake
+- match:
+  - suction
+  - vacuum
+  - compound
+  see: The suction gauge swings between 5 and 20 inHg.
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Starter keypad shows: Running.'
+  photo: keypad
+- match:
+  - discharge
+  - pressure
+  - gauge
+  - psi
+  see: Discharge pressure swings between 25 and 55 psi.
+- match:
+  - flange
+  - gasket
+  - leak
+  - hiss
+  see: No hissing or leaks on the suction piping.
+- match:
+  - screen
+  - strainer
+  - basket
+  see: The part of the intake screen you can see is clean.
+default_see: Nothing out of the ordinary there.
+photos:
+  lake:
+    kind: scene
+    lines:
+    - 'Lake intake:'
+    - water ~3 ft below normal line
+    - top of intake pipe showing
+    color:
+    - 80
+    - 110
+    - 140
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Running
+scada:
+  rows:
+  - live:
+      pressure_psi: 31
+      flow_gpm: 200
+      online: true
+      alarms:
+      - Low pressure
+      level: low
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false
+infra:
+- qwen_down

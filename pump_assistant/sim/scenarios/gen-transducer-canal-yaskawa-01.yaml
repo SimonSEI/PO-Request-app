@@ -1,0 +1,99 @@
+id: gen-transducer-canal-yaskawa-01
+title: Drive runs full speed, pressure way too high
+category: transducer
+source: likely
+site:
+  name: Sim Golf Club
+  type: canal station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 3
+  address: 1 Fairway Blvd
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Heads are fogging and a pipe joint is weeping. The pump is roaring.
+opening: Pump's running full blast and won't slow down.
+truth:
+  fault: The pressure transducer's cable was chewed through, so its 4-20 mA signal reads zero and the drive runs flat out.
+  diagnosis_any:
+  - transducer
+  - (pressure )?sensor
+  - 4\s*-?\s*20
+  - (signal|sensor|transducer) (wire|cable|wiring)
+  - cable
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - drive
+  - code
+  - fault
+  see: 'The Yaskawa Iqpump1000 keypad shows: FbL / Feedback Loss / PRESS 0.0 PSI.'
+  photo: keypad
+- match:
+  - gauge
+  - discharge
+  - pressure
+  - psi
+  - mechanical
+  see: The discharge gauge reads 92 psi.
+  photo: gauge92
+- match:
+  - transducer
+  - sensor
+  - cable
+  - wire
+  - wiring
+  see: 'Transducer cable by the pipe: jacket chewed through, wires bare'
+  photo: cable
+- match:
+  - milliamp
+  - ma
+  - 4-20
+  - signal
+  - meter on
+  see: 'Locked out, then reading the loop: 0 mA from the transducer.'
+- match:
+  - speed
+  - hz
+  - frequency
+  see: The drive is at 60 Hz, maximum speed.
+default_see: Nothing out of the ordinary there.
+photos:
+  gauge92:
+    kind: gauge
+    value: 92
+    unit: PSI
+    label: Discharge
+    max: 160
+  cable:
+    kind: scene
+    lines:
+    - 'Transducer cable by the pipe:'
+    - jacket chewed through, wires bare
+    color:
+    - 110
+    - 120
+    - 100
+  keypad:
+    kind: lcd
+    label: YASKAWA iQpump1000
+    lines:
+    - FbL
+    - Feedback Loss
+    - PRESS 0.0 PSI
+scada:
+  rows:
+  - live:
+      pressure_psi: 0.0
+      flow_gpm: 520
+      online: true
+      alarms:
+      - Pressure sensor fault
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

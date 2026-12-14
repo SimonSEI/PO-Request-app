@@ -1,0 +1,76 @@
+id: gen-low-well-well-franklin-02
+title: Well pump running weak
+category: low_water_level
+source: likely
+site:
+  name: Sim Ranch Estates
+  type: well station
+  drive: Franklin SubDrive
+  pumps: 1
+  address: 7 Ranch Rd
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: Pressure comes and goes. It's the end of the dry season.
+opening: Pump runs a while then quits.
+truth:
+  fault: The well is drawing down below the pump intake, so the pump runs dry and underloads.
+  diagnosis_any:
+  - well (level|drawdown|is (low|dry))|draw\s*-?down
+  - dry run|running dry|run(s|ning)? dry|pumping (the well|it) (down|dry)
+  - low water|water level
+reveals:
+- match:
+  - keypad
+  - display
+  - screen
+  - fault
+  - drive
+  - code
+  see: 'The Franklin Subdrive keypad shows: Underload / Fault 1.'
+  photo: keypad
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps are about 6 A; the nameplate is 14 A.
+- match:
+  - sounder
+  - level
+  - water level
+  - depth
+  - static
+  see: 'With a sounder: static level 40 ft, falling to about 180 ft after ten minutes. The pump is set at 175 ft.'
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: Pressure surges between 20 and 50 psi.
+- match:
+  - voltage
+  - volts
+  - incoming
+  - breaker
+  see: Power is normal and the breaker is on.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: FRANKLIN SubDrive
+    lines:
+    - Underload
+    - Fault 1
+scada:
+  rows:
+  - live:
+      pressure_psi: 22
+      flow_gpm: 60
+      amps: 6
+      online: true
+      alarms: []
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: false

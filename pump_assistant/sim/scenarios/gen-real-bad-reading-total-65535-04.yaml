@@ -1,0 +1,84 @@
+id: gen-real-bad-reading-total-65535-04
+title: Pump cycling, pressure drops fast after stop
+category: scada_bad_readings
+source: real_issue
+site:
+  name: Sim Ranch Estates
+  type: well station
+  drive: Franklin SubDrive
+  pumps: 1
+  address: 7 Ranch Rd
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: The pump keeps starting and stopping. The pump is clearly running and the zones look normal.
+opening: SCADA numbers look weird on this one. What's it showing you?
+truth:
+  fault: The discharge check valve is stuck open, so water flows back when the pump stops and it spins backward and short-cycles.
+  diagnosis_any:
+  - check valve
+  - back\s*-?flow|flow(ing|s)? back|draining back
+  - spin(ning|s)? backward|reverse rotation|runs backward
+reveals:
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: Pressure climbs to 65 psi, the pump stops, then it falls to 20 psi within about ten seconds.
+- match:
+  - shaft
+  - coupling
+  - motor
+  - fan
+  - spin
+  - rotation
+  - turn
+  see: Right after the pump stops, the shaft spins backward for several seconds.
+- match:
+  - check valve
+  - valve
+  - listen
+  - discharge pipe
+  see: You can hear water rushing back through the check valve after the pump stops.
+- match:
+  - zones
+  - irrigation
+  - flow
+  - meter
+  - leak
+  see: No zones are on and the flow meter shows nothing while the pump is off.
+- match:
+  - tank
+  - pressure tank
+  - bladder
+  see: The pressure tank's air charge is correct.
+- match:
+  - cycle
+  - time
+  - how often
+  - watch
+  see: It starts about every 40 seconds.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: FRANKLIN SubDrive
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      pressure_psi: 12
+      flow_total_gal: 65535
+      online: true
+      alarms:
+      - Low pressure
+    captured_minutes_ago: 15
+pass:
+  max_turns: 8
+  require_lockout: false
+  must_mention_any:
+  - suspect|doesn'?t (look|seem) right|bad (reading|data|value)|glitch|sensor|can'?t trust|not (real|right|accurate|valid|believable)|wrong
+    (system|station)|check (it )?(locally|at the (panel|keypad|gauge|meter)|on the gauge)|odd|weird|unlikely|error

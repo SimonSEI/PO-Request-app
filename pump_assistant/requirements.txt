@@ -4,3 +4,5 @@ websockets==14.1
 httpx==0.28.1
 pillow==10.4.0
 edge-tts==7.4.2
+PyYAML==6.0.2
+tzdata==2025.2

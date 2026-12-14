@@ -1,0 +1,72 @@
+id: gen-breaker-short-lake-xline-00
+title: Breaker keeps tripping
+category: breaker_trip
+source: likely
+site:
+  name: Sim Oaks Plaza
+  type: lake station
+  drive: across-the-line starter
+  pumps: 1
+  address: 9 Oak Plaza
+persona:
+  name: Jake
+  experience: 2 years
+  style: short answers, does what he's told
+arrival: Everything at the station is dark.
+opening: No lights on the panel at all.
+truth:
+  fault: A motor lead is shorted to ground in the conduit, so the breaker trips whenever the pump tries to start.
+  diagnosis_any:
+  - short(ed)?
+  - motor lead|lead
+  - ground
+  - wiring|conduit
+reveals:
+- match:
+  - breaker
+  - panel
+  - main
+  see: The pump breaker is in the tripped middle position.
+- match:
+  - keypad
+  - display
+  - screen
+  - drive
+  - light
+  see: The display is dark.
+- match:
+  - megger
+  - insulation
+  - ground
+  - resistance
+  see: 'Locked out and meggered: the T3 lead reads 0 ohms to ground; T1 and T2 are fine.'
+- match:
+  - motor
+  - j-box
+  - junction
+  - smell
+  - conduit
+  see: There's a burnt smell at the motor junction box and the conduit is scorched near the entry.
+- match:
+  - voltage
+  - volts
+  - incoming
+  - line side
+  see: There's 480 V on the line side of the breaker.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: STARTER
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      online: false
+      alarms:
+      - Power fail
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -182,6 +182,7 @@ class Speech:
         self._streams = synth is None  # a test's stand-in synth is played whole
         self._timeout = timeout_s
         self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._sources: dict[tuple[str, str], str] = {}  # which voice made each cached clip: xai, mac, microsoft
         self._cache_size = cache_size
         self._pending: dict[tuple[str, str], asyncio.Task] = {}
 
@@ -221,9 +222,12 @@ class Speech:
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # failures are logged in mp3
 
     async def _make(self, key: tuple[str, str], words: str, vid: str) -> bytes:
-        audio = await self._premium_mp3(words) or await self._local_mp3(words)
+        audio = await self._premium_mp3(words)
+        source = "xai"
+        if not audio:
+            audio, source = await self._local_mp3(words), "mac"
         if audio:
-            self._keep(key, audio)
+            self._keep(key, audio, source)
             return audio
         started = time.monotonic()
         try:
@@ -237,7 +241,7 @@ class Speech:
         if not audio:
             raise SpeechError("The voice returned no audio")
         log.info("Voice: %d characters in %d ms (Microsoft)", len(words), (time.monotonic() - started) * 1000)
-        self._keep(key, audio)
+        self._keep(key, audio, "microsoft")
         return audio
 
     async def _premium_mp3(self, words: str) -> bytes | None:
@@ -269,11 +273,18 @@ class Speech:
         log.info("Voice: %d characters in %d ms (Mac mini)", len(words), (time.monotonic() - started) * 1000)
         return audio
 
-    def _keep(self, key: tuple[str, str], audio: bytes) -> None:
+    def _keep(self, key: tuple[str, str], audio: bytes, source: str = "") -> None:
         self._cache[key] = audio
         self._cache.move_to_end(key)
+        if source:
+            self._sources[key] = source
         while len(self._cache) > self._cache_size:
-            self._cache.popitem(last=False)
+            old, _ = self._cache.popitem(last=False)
+            self._sources.pop(old, None)
+
+    def source_of(self, text: str, voice: str | None = None) -> str:
+        """Which voice made the cached clip for this text: xai, mac, microsoft, or "" if none is cached."""
+        return self._sources.get((voice_id(voice, self.default), clean(text)), "")
 
     def cached(self, text: str, voice: str | None = None) -> bytes | None:
         return self._cache.get((voice_id(voice, self.default), clean(text)))
@@ -303,4 +314,4 @@ class Speech:
             return
         if parts:
             log.info("Voice: %d characters in %d ms (Microsoft, streamed)", len(words), (time.monotonic() - started) * 1000)
-            self._keep(key, b"".join(parts))
+            self._keep(key, b"".join(parts), "microsoft")

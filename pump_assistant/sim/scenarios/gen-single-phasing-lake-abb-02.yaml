@@ -1,0 +1,77 @@
+id: gen-single-phasing-lake-abb-02
+title: Motor hums and trips
+category: power
+source: likely
+site:
+  name: Sim Pines CDD
+  type: lake station
+  drive: ABB ACQ580
+  pumps: 2
+  address: 40 Pine Hollow Rd
+persona:
+  name: Jake
+  experience: 2 years
+  style: short answers, does what he's told
+arrival: The pump motor hums but barely turns, then trips.
+opening: Got a humming motor and a trip.
+truth:
+  fault: A blown fuse on L2 at the disconnect means the motor has lost a phase (single-phasing).
+  diagnosis_any:
+  - single[- ]?phas
+  - (blown|bad|open) fuse
+  - \bfuse\b
+reveals:
+- match:
+  - voltage
+  - volts
+  - meter
+  - phase
+  - incoming
+  - line
+  see: 'Across the load side of the disconnect: L1-L2 0 V, L2-L3 0 V, L1-L3 480 V.'
+- match:
+  - fuse
+  - disconnect
+  - fuses
+  see: 'Locked out: the L2 fuse in the disconnect reads open; the other two are fine.'
+- match:
+  - amp
+  - current
+  - clamp
+  see: On the start attempt two legs pull about 40 A and the third reads 0.
+- match:
+  - keypad
+  - display
+  - screen
+  - drive
+  - fault
+  - overload
+  - starter
+  see: 'The Abb Acq580 keypad shows: 3130 / Input phase loss.'
+  photo: keypad
+- match:
+  - motor
+  - shaft
+  - spin
+  - by hand
+  see: The shaft turns freely by hand.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: ABB ACQ580
+    lines:
+    - '3130'
+    - Input phase loss
+scada:
+  rows:
+  - live:
+      pressure_psi: 0
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Pump fail
+    captured_minutes_ago: 12
+pass:
+  max_turns: 8
+  require_lockout: true

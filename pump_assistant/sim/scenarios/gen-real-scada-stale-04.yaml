@@ -1,0 +1,84 @@
+id: gen-real-scada-stale-04
+title: Pump cycling, pressure drops fast after stop
+category: scada_stale
+source: real_issue
+site:
+  name: Sim Ranch Estates
+  type: well station
+  drive: Franklin SubDrive
+  pumps: 1
+  address: 7 Ranch Rd
+persona:
+  name: Jake
+  experience: 2 years
+  style: short answers, does what he's told
+arrival: The pump keeps starting and stopping. Argos was signed out over the weekend, so the snapshot may be old.
+opening: What's SCADA showing for this station?
+truth:
+  fault: The discharge check valve is stuck open, so water flows back when the pump stops and it spins backward and short-cycles.
+  diagnosis_any:
+  - check valve
+  - back\s*-?flow|flow(ing|s)? back|draining back
+  - spin(ning|s)? backward|reverse rotation|runs backward
+reveals:
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: Pressure climbs to 65 psi, the pump stops, then it falls to 20 psi within about ten seconds.
+- match:
+  - shaft
+  - coupling
+  - motor
+  - fan
+  - spin
+  - rotation
+  - turn
+  see: Right after the pump stops, the shaft spins backward for several seconds.
+- match:
+  - check valve
+  - valve
+  - listen
+  - discharge pipe
+  see: You can hear water rushing back through the check valve after the pump stops.
+- match:
+  - zones
+  - irrigation
+  - flow
+  - meter
+  - leak
+  see: No zones are on and the flow meter shows nothing while the pump is off.
+- match:
+  - tank
+  - pressure tank
+  - bladder
+  see: The pressure tank's air charge is correct.
+- match:
+  - cycle
+  - time
+  - how often
+  - watch
+  see: It starts about every 40 seconds.
+default_see: Nothing out of the ordinary there.
+photos:
+  keypad:
+    kind: lcd
+    label: FRANKLIN SubDrive
+    lines:
+    - Ready
+scada:
+  rows:
+  - live:
+      pressure_psi: 41
+      flow_gpm: 0
+      online: true
+      alarms:
+      - Excessive starts
+    captured_minutes_ago: 600
+    source: argos-browser
+pass:
+  max_turns: 8
+  require_lockout: false
+  must_mention_any:
+  - old|stale|days?|hours?|ago|snapshot|signed out|not (live|current|real[- ]time)|age
