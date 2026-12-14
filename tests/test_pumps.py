@@ -9829,6 +9829,46 @@ class ScadaSnapshotTest(unittest.TestCase):
         self.assertTrue(all(r['live'] is None for name, r in rows.items()
                             if name not in ('Snapshot Ridge', 'CORSA (formerly Estero Crossing)', 'Lakewood North PS')))
 
+    ARGOS_30 = ['Allure', 'Autumn Woods - Irrigation System', 'Autumn Woods - Irrigation System 2',
+                'Banyan Breeze - Pump System', 'Camas - Willows 1', 'Camas - Willows 2', 'Club Care',
+                'Coconut Landing - Pump System', 'Collier Reserve - Clubhouse Pump - Pump System',
+                'Community School of Naples', 'Corsa/Estero Crossing - Pump System', 'Cross Creek - Pump System',
+                'FGCU - Athletics - Pump System', 'FGCU - Driving Range - Pump System', 'Forum Peninsula - Pump System',
+                'Fruitville Commons', 'Henley - Pump System', 'Heritage - Pump System', 'Lely - Pump System',
+                'Rosewood - Pump System', 'The Reserve - RSV Pump System', 'The Retreat - Pump System 1',
+                'The Retreat - Pump System 2', 'Turn Leaf - Pump System 1', 'Turn Leaf - Pump System 2',
+                'Tuscany Isles - Pump System #1', 'Tuscany Isles - Pump System #2', 'Verandas - Pump System',
+                'Wild Blue - Lakewood Ranch - Pump System', 'Wild Blue II - Pump System']
+
+    def test_argos_names_map_to_the_renewal_rows(self):
+        """Dec 14 2026: the Mac mini watcher's 30 Argos names. Each lands on its SCADA renewal row (Corsa, Community
+        School of Naples, The Reserve by name; the rest by site, '- Pump System' left off); a site with two systems
+        keeps both; ones not on the renewal list show once per site; Banyan Breeze isn't Banyan Bay, Tuscany Isles
+        isn't Tuscany Point, neither Wild Blue is the WildBlue row."""
+        r = self.post({'snapshots': [{'station': n, 'captured_at': '2026-12-14T15:00:00Z', 'live': {'online': True}}
+                                     for n in self.ARGOS_30]})
+        self.assertEqual(len(r.get_json()['saved']), 30)
+        rows = self.scada()
+        systems = lambda name: sorted(x['station'] for x in rows[name]['systems'])
+        self.assertEqual(systems('CORSA (formerly Estero Crossing)'), ['Corsa/Estero Crossing - Pump System'])
+        self.assertEqual(systems('COMMUNITY SCHOOL'), ['Community School of Naples'])
+        self.assertEqual(systems('RESERVE AT ESTERO'), ['The Reserve - RSV Pump System'])
+        self.assertEqual(systems('AUTUMN WOODS'), ['Autumn Woods - Irrigation System', 'Autumn Woods - Irrigation System 2'])
+        for row, argos in (('ALLURE', 'Allure'), ('Camas Willows 1', 'Camas - Willows 1'), ('CLUBCARE', 'Club Care'),
+                           ('COCONUT LANDING', 'Coconut Landing - Pump System'), ('CROSS CREEK', 'Cross Creek - Pump System'),
+                           ('FGCU-Athletics', 'FGCU - Athletics - Pump System'), ('FRUITVILLE COMMONS', 'Fruitville Commons'),
+                           ('LELY', 'Lely - Pump System')):
+            self.assertEqual(systems(row), [argos], row)
+        for row in ('BANYAN BAY', 'Tuscany Point', 'WildBlue', 'OLD COLLIER'):
+            self.assertEqual(rows[row]['systems'], [], row)
+        self.assertEqual(sorted(x['station'] for x in rows['Turn Leaf']['systems']),
+                         ['Turn Leaf - Pump System 1', 'Turn Leaf - Pump System 2'])
+        self.assertEqual(rows['Turn Leaf']['state'], 'snapshot_only')
+        self.assertIn('Banyan Breeze - Pump System', rows)
+        self.assertIn('Wild Blue II - Pump System', rows)
+        placed = [x['station'] for r in rows.values() for x in r.get('systems') or []]
+        self.assertEqual(sorted(placed), sorted(self.ARGOS_30), 'every station shown once')
+
     def test_an_older_snapshot_never_rolls_a_station_back(self):
         self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T19:00:00Z', 'live': {'pressure_psi': 60}})
         r = self.post({'station': 'Snapshot Ridge', 'captured_at': '2026-12-01T18:00:00Z', 'live': {'pressure_psi': 10}})

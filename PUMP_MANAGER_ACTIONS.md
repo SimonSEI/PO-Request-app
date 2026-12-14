@@ -68,7 +68,7 @@ the app sends with questions; find its value in Railway → Office App → Varia
 | `/pumps/api/agent/jobs/<id>` | One job, plus its description, suggested quote matches and the last 50 history entries |
 | `/pumps/api/agent/bills` | Vendor bills to pay and bills paid lately (read only) |
 | `/pumps/api/agent/maintenance?month=YYYY-MM` | The month's maintenance visits: told, visit done, the vendor's invoice in, our invoice # (from Jobber or typed) |
-| `/pumps/api/agent/scada` | SCADA rows: state (incl. Awaiting payment), years, renewal quote/job/invoice, a renewal found in Jobber to confirm |
+| `/pumps/api/agent/scada` | SCADA rows: state (incl. Awaiting payment), years, renewal quote/job/invoice, a renewal found in Jobber to confirm. Each row's latest Argos reading (`live`, `captured_at`) and `systems` - every Argos station at that site (Turn Leaf has two). Argos names match by site ("Lely - Pump System" -> LELY) or by `ARGOS_NAMES` in pumps.py (Corsa/Estero Crossing, Community School of Naples, The Reserve); stations not on the renewal list come after as `snapshot_only`, one row per site |
 | `/pumps/api/agent/todos` | Open to-dos |
 | `/pumps/api/agent/actions` | The action types and their params |
 | `/pumps/api/agent/jobs/<id>/photos` | Field stills on that job. `?for_invoice=1` keeps only photos flagged for an invoice. Each row has metadata and `url` (same Bearer token). `GET` that url for the JPEG; add `?format=json` for base64 and `?thumb=1` for the thumbnail |
