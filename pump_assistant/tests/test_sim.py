@@ -445,3 +445,21 @@ def test_sim_mode_env_starts_the_simulator(tmp_path, monkeypatch):
     monkeypatch.delenv("SIM_MODE")
     monkeypatch.setenv("PUMP_MANAGER_WEBHOOK_KEY", "k")
     assert not hasattr(app_module.app().state, "sim")
+
+
+def test_past_calls_are_scrubbed_and_the_best_mix_is_picked():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("import_past_calls", ROOT / "sim" / "import_past_calls.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rows = [{"client": "Acme Golf", "title": "Pump down", "notes": "Found drive fault oC at Acme Golf. Megger 0.2 megohm. "
+             "Replaced motor leads. Spoke with John Smith 239-555-1212, 12 Oak Street, john@acme.com"},
+            {"client": "B", "title": "Weekly", "notes": "ok"},
+            {"client": "C", "title": "Leak", "notes": "Found mainline leak near valve box 3 because of roots; repaired. 60 psi."}]
+    calls = mod.clean_calls(rows)
+    text = " ".join(c["text"] for c in calls)
+    for secret in ("Acme Golf", "John Smith", "239-555-1212", "12 Oak Street", "john@acme.com"):
+        assert secret not in text
+    assert len(calls) == 2  # "Weekly: ok" isn't a pump call
+    best = mod.pick_best(calls, 2)
+    assert {mod.family_of(c["text"]) for c in best} == {"drive", "leak"}

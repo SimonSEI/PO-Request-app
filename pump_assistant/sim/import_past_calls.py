@@ -2,6 +2,9 @@
 
     python sim/import_past_calls.py export.json            # scrub + draft into sim/drafts/
     python sim/import_past_calls.py export.csv --qwen      # let Qwen on the Mac mini draft truth and reveals
+    python sim/import_past_calls.py export.json --best 200 --qwen   # the 200 most useful calls, mixed by problem
+
+On the Mac mini itself, Qwen is local: LOCAL_AI_URL=http://127.0.0.1:11434 LOCAL_AI_KEY=local (Ollama ignores it).
 
 The export is a JSON list (or CSV) of calls with any of: client / client_name, title, address, notes, visit_notes,
 instructions, line_items, completed_at. It is read only and never sent anywhere except, with --qwen, to the Mac
@@ -69,6 +72,52 @@ def clean_calls(rows: list[dict]) -> list[dict]:
     return calls
 
 
+# Problem families, for picking a mix (the export's most common: pressure, leaks, wells, filters, lake pumps,
+# drives, motors, check valves, loss of prime).
+FAMILIES = {
+    "drive": r"\b(vfd|drive|fault code|overcurrent|overvoltage|ground fault|yaskawa|abb|subdrive|keypad)\b",
+    "prime": r"\b(prime|priming|primed|suction)\b",
+    "lake": r"\b(lake|pond|canal|intake|screen|foot ?valve)\b",
+    "well": r"\b(well|submersible|drawdown|sub pump)\b",
+    "motor": r"\b(motor|bearing|overload|overheat|megger|winding)\b",
+    "check_valve": r"\bcheck ?valve\b",
+    "leak": r"\b(leak|leaking|main ?line|broken pipe|break)\b",
+    "filter": r"\b(filter|strainer|backwash)\b",
+    "pressure": r"\b(pressure|psi|transducer|pressure switch|tank)\b",
+    "power": r"\b(breaker|fuse|phase|contactor|starter|no power|voltage)\b",
+}
+_CAUSE = re.compile(r"\b(found|caused|because|due to|was (bad|failed|burnt|burned|clogged|stuck|broken|tripped|seized)|"
+                    r"replaced|repaired|rebuilt|cleaned|fixed|reset|reprimed|tightened|rewired)\b", re.I)
+_CHECKS = re.compile(r"\b(checked|tested|meggered|measured|read|reading|amps?|volts?|psi|gpm|ohms?|code)\b", re.I)
+
+
+def family_of(text: str) -> str:
+    hits = {name: len(re.findall(pattern, text, re.I)) for name, pattern in FAMILIES.items()}
+    best = max(hits, key=hits.get)
+    return best if hits[best] else "other"
+
+
+def usefulness(call: dict) -> float:
+    """A call makes a good scenario when the notes say what was checked and what the cause and fix were."""
+    text = call["text"]
+    return (min(len(text), 1200) / 400 + 2 * min(len(_CAUSE.findall(text)), 4) + min(len(_CHECKS.findall(text)), 5)
+            - (6 if family_of(text) == "other" else 0))
+
+
+def pick_best(calls: list[dict], n: int) -> list[dict]:
+    """The n most useful calls, taken in turn from each problem family so one kind doesn't crowd out the rest."""
+    by_family: dict[str, list[dict]] = {}
+    for call in sorted(calls, key=usefulness, reverse=True):
+        if usefulness(call) >= 4:
+            by_family.setdefault(family_of(call["text"]), []).append(call)
+    picked: list[dict] = []
+    while len(picked) < n and any(by_family.values()):
+        for family in list(by_family):
+            if by_family[family] and len(picked) < n:
+                picked.append(by_family[family].pop(0))
+    return picked
+
+
 DRAFT_PROMPT = (
     "Turn this pump service call into a training scenario. Answer with JSON only, keys: title, category (one of "
     "vfd_fault, loss_of_prime, clogged_intake, pressure_switch, check_valve, low_water_level, transducer, "
@@ -124,12 +173,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("export", type=Path)
     parser.add_argument("--qwen", action="store_true", help="draft truth and reveals with Qwen on the Mac mini")
-    parser.add_argument("--limit", type=int, default=200)
+    parser.add_argument("--limit", type=int, default=200, help="the first N calls (default 200)")
+    parser.add_argument("--best", type=int, default=0, help="instead, the N most useful calls, mixed by problem")
     args = parser.parse_args(argv)
-    calls = clean_calls(read_export(args.export))[: args.limit]
+    calls = clean_calls(read_export(args.export))
+    calls = pick_best(calls, args.best) if args.best else calls[: args.limit]
     DRAFTS.mkdir(parents=True, exist_ok=True)
-    for call in calls:
+    for done, call in enumerate(calls, start=1):
+        if (DRAFTS / f"past-{call['n']:04d}.yaml").exists():
+            continue  # already drafted: a stopped run picks up where it left off
         drafted = asyncio.run(draft_with_qwen(call)) if args.qwen else None
+        if done % 10 == 0:
+            print(f"{done}/{len(calls)} drafted", flush=True)
         with (DRAFTS / f"past-{call['n']:04d}.yaml").open("w", encoding="utf-8") as handle:
             yaml.safe_dump(scenario_from(call, drafted), handle, sort_keys=False, allow_unicode=True, width=120)
     print(f"Wrote {len(calls)} scrubbed drafts to {DRAFTS}. Review each before moving it into sim/scenarios/.")
