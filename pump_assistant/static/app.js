@@ -374,17 +374,65 @@ async function say(text, onDone) {
   const turn = sayTurn;
   const natural = naturalChoice();
   if (!natural || !token()) { phoneSay(text, onDone); return; }
-  const words = String(text).replace(/\s+/g, " ").trim().slice(0, 1500);
-  const url = "/api/speech/stream?voice=" + encodeURIComponent(natural) + "&text=" + encodeURIComponent(words);
+  const words = String(text).replace(/\s+/g, " ").trim().slice(0, 4000);
+  const clipUrl = (part) => "/api/speech/stream?voice=" + encodeURIComponent(natural) + "&text=" + encodeURIComponent(part);
   trace("say", words.slice(0, 60));
+  const parts = speechParts(words);
+  if (parts.length > 1) { await sayParts(parts, clipUrl, turn, onDone); return; }
   try {
-    await playUrl(url);
+    await playUrl(clipUrl(words));
   } catch (err) {
+    // Cut off by something newer (another answer, the tech talking) is not a failure.
+    if (turn !== sayTurn) { trace("say-interrupted"); return; }
     trace("say-failed", (err && err.message) || "play refused");
-    if (turn === sayTurn) phoneSay(words, onDone);
+    phoneSay(words, onDone);
     return;
   }
   trace("said");
+  if (turn === sayTurn && onDone) onDone();
+}
+
+/** A long answer (Pump Manager's steps, a briefing) in pieces: a short first sentence, so the voice starts in about
+ *  a second instead of after the whole answer is made (5-7 s for 900 characters), then about 250 characters each. */
+function speechParts(text) {
+  if (text.length <= 300) return [text];
+  const sentences = text.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) || [text];
+  const parts = [];
+  let current = "";
+  sentences.forEach((raw) => {
+    const sentence = raw.trim();
+    if (!sentence) return;
+    const limit = parts.length ? 260 : 140;  // the first piece short: it's the one the tech waits for
+    if (current && (current + " " + sentence).length > limit) { parts.push(current); current = sentence; }
+    else current = current ? current + " " + sentence : sentence;
+  });
+  if (current) parts.push(current);
+  return parts;
+}
+
+async function sayParts(parts, clipUrl, turn, onDone) {
+  const fetchClip = (part) => fetch(clipUrl(part), { headers: authHeaders(false) }).then((r) => {
+    if (!r.ok) throw new Error("voice " + r.status);
+    return r.blob();
+  });
+  let next = fetchClip(parts[0]);
+  for (let i = 0; i < parts.length; i += 1) {
+    let clip;
+    try {
+      clip = await next;
+      if (turn !== sayTurn) return;
+      next = i + 1 < parts.length ? fetchClip(parts[i + 1]) : null;  // made while this one plays
+      if (next) next.catch(() => {});
+      await playUrl(URL.createObjectURL(clip));
+    } catch (err) {
+      if (turn !== sayTurn) { trace("say-interrupted"); return; }
+      trace("say-failed", (err && err.message) || "play refused");
+      phoneSay(parts.slice(i).join(" "), onDone);
+      return;
+    }
+    if (turn !== sayTurn) return;
+  }
+  trace("said", parts.length + " parts");
   if (turn === sayTurn && onDone) onDone();
 }
 
@@ -1284,7 +1332,11 @@ function renderThread(thread) {
     const newBriefing = msg.request_type === "briefing" && !briefingHeard(msg.id);
     if (msg.role === "manager" && (newBriefing || (!firstPaint && !spokenIds.has(msg.id)))) {
       spokenIds.add(msg.id);
-      if (msg.request_type === "briefing") markBriefingHeard(msg.id);
+      if (msg.request_type === "briefing") {
+        markBriefingHeard(msg.id);
+        primed = null;  // the briefing is now part of what the Mac reads: read it ahead of the next question
+        setTimeout(() => primeAnswer(), 500);
+      }
       const spoken = steps.map((step) => "Step " + step.n + ". " + step.text).join(" ");
       speakManager((msg.text || "") + (spoken ? " " + spoken : ""));
     } else if (msg.role === "manager") {
@@ -1493,6 +1545,7 @@ async function confirmJob(job, options) {
   }
   pollThread();
   askForBriefing(photoCase.id);
+  setTimeout(() => primeAnswer(), 2500);  // the camera has a still by then: the first question is quick too
 }
 
 function showLoaded(title, sub, extra) {
@@ -1933,7 +1986,7 @@ function listen() {
     lastSound = Date.now();
   };
   // Watchdog: iPhone sometimes never ends a listen. Heard words then 2 s of quiet: that's the question, send it.
-  // Nothing at all for 10 s: the mic is stuck; start it again.
+  // Nothing at all for 7 s: the mic is stuck; start it again.
   const watchdog = setInterval(() => {
     if (recognizer !== r || finished) { clearInterval(watchdog); return; }
     const quiet = Date.now() - lastSound;
@@ -1942,15 +1995,15 @@ function listen() {
       clearInterval(watchdog);
       try { r.stop(); } catch (_err) { /* already stopping */ }
       setTimeout(() => { if (!finished) r.onend(); }, 800);  // stop() didn't bring onend: finish it ourselves
-    } else if (!heard && quiet > 12000) {
+    } else if (!heard && quiet > 7000) {  // iPhone ends a silent listen itself within ~5 s: past 7 s it is hung
       stuckCount += 1;
-      trace("mic-watchdog", "stuck: nothing heard for 12 s (" + stuckCount + ")");
+      trace("mic-watchdog", "stuck: nothing heard for 7 s (" + stuckCount + ")");
       clearInterval(watchdog);
       finished = true;
       r.onend = null;
       try { r.abort(); } catch (_err) { /* already stopped */ }
       recognizer = null;
-      if (stuckCount >= 5) {  // ~1 minute of a mic that hears nothing: say so instead of pretending to listen
+      if (stuckCount >= 8) {  // ~1 minute of a mic that hears nothing: say so instead of pretending to listen
         talking = false;
         micStopped = true;
         stuckCount = 0;
