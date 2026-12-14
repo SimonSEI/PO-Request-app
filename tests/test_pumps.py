@@ -9647,7 +9647,8 @@ class LearningApiTest(unittest.TestCase):
                         'problem': 'Repeats checks', 'change': 'Once the tech confirms lockout, never remind them again.'}
                        ).get_json()['fix']
         self.assertEqual(fix['status'], 'new')
-        self.assertEqual(self.c.get('/pumps/api/agent/assistant-rules', headers=self.H).get_json()['rules'], [])
+        self.assertEqual([r for r in self.c.get('/pumps/api/agent/assistant-rules', headers=self.H).get_json()['rules']
+                          if r['id'] > 0], [], 'only the house rules until a person approves one')
         # The agent key can't reach the approval route, and an agent action can't approve either.
         agent = A.app.test_client()
         self.assertEqual(agent.post(f'/pumps/api/learning/fixes/{fix["id"]}', json={'status': 'approved'},

@@ -19602,7 +19602,9 @@ PM_AGENT_ACTIONS = {
                        {'case_id': 'the job', 'request_type': 'ask | visit_done | followup | brief (pre-arrival briefing: one per job per 12 h; the question is filled in)', 'question': 'what the tech said',
                         'photo_ids': 'optional ids (last distinct frames plus tapped photos)', 'device_name': 'which phone',
                         'notify': 'optional; false skips the Pump Manager webhook (the Pump Assistant is answering it)'}),
-    'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job.",
+    'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job. "
+                      "Never ask the tech to take or send a photo - the camera is already on: say \"Point the camera at <the thing> "
+                      "and let me see it\".",
                       {'case_id': 'the job', 'text': 'the reply', 'request_id': 'optional review id',
                        'steps': 'optional list of step strings',
                        'source': "optional; 'local_ollama' when the office's own fast model wrote it",

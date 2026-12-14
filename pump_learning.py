@@ -411,9 +411,17 @@ def list_fixes(conn, status=None, limit=100):
     return [_fix_public(r) for r in rows]
 
 
+# Rules the office set directly (Dec 2026), always given to the fast model before the approved ones.
+HOUSE_RULES = [
+    {'id': -1, 'title': 'Point the camera, never ask for a photo',
+     'rule': "Never ask the tech to take or send a photo - the camera is already on. Say \"Point the camera at the "
+             "<thing> and let me see it\" (e.g. the pressure gauge, the VFD screen), then look at the next frame."},
+]
+
+
 def assistant_rules(conn):
-    """The rules a person approved for the fast model, oldest first."""
-    return [{'id': r['id'], 'rule': r['change'][:RULE_CHARS], 'title': r['title']}
+    """The office's house rules, then the rules a person approved for the fast model, oldest first."""
+    return [dict(r) for r in HOUSE_RULES] + [{'id': r['id'], 'rule': r['change'][:RULE_CHARS], 'title': r['title']}
             for r in conn.execute("SELECT id, title, change FROM pump_fixes WHERE kind='qwen_rule' AND status='approved' "
                                   'ORDER BY id LIMIT ?', (MAX_RULES,))]
 
