@@ -17,3 +17,4 @@ bulk_uploads/
 
 # Pump Assistant simulator: scrubbed drafts from past-call exports stay local until reviewed
 pump_assistant/sim/drafts/
+.sim/
