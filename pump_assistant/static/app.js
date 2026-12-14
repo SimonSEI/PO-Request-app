@@ -296,6 +296,39 @@ function stopSpeech() {
   sayTurn += 1;
   try { ttsAudio.pause(); } catch (_err) { /* nothing playing */ }
   if (window.speechSynthesis) window.speechSynthesis.cancel();
+  // Cut off (the tech tapped the mic, or a newer answer): the mic may listen again at once.
+  clearTimeout(speakTail);
+  if (speaking) { speaking = false; micTracks(true); }
+}
+
+/** While Pump Manager's voice plays the mic stays off (Dec 2026: with AirPods in, an open mic drops them into
+ *  call-quality audio - the raspy voice). Long answers play in parts, and in the gap between two parts the mic
+ *  could start listening again; `speaking` holds it off from the first word until 300 ms after the last, so the
+ *  reply's own echo isn't heard either. Tapping the mic still interrupts (stopSpeech) and listens at once. */
+let speaking = false;
+let speakTail = null;
+const SPEAK_TAIL_MS = 300;
+function micTracks(on) {
+  const src = typeof audioSource !== "undefined" ? audioSource : null;
+  const stream = src && src.stream;
+  if (stream) stream.getAudioTracks().forEach((track) => { track.enabled = on; });
+  const ctx = src && src.ctx;
+  if (ctx) { try { if (on) ctx.resume(); else ctx.suspend(); } catch (_err) { /* closed */ } }
+}
+function speakingStart() {
+  clearTimeout(speakTail);
+  if (!speaking) trace("mic-off-for-voice");
+  speaking = true;
+  micTracks(false);
+}
+function speakingEnd(then) {
+  clearTimeout(speakTail);
+  speakTail = setTimeout(() => {
+    speaking = false;
+    micTracks(true);
+    trace("mic-back-after-voice");
+    if (then) then();
+  }, SPEAK_TAIL_MS);
 }
 
 /** iPhone keeps audio in "call" mode (built-in mic + loudspeaker) after the mic has listened, so answers came
@@ -372,24 +405,27 @@ async function say(text, onDone) {
   stopSpeech();
   audioMode("playback");
   const turn = sayTurn;
+  speakingStart();
+  // Done (not cut off): the mic comes back after the tail, then whatever was waiting (listening again).
+  const finish = () => { if (turn === sayTurn) speakingEnd(onDone); };
   const natural = naturalChoice();
-  if (!natural || !token()) { phoneSay(text, onDone); return; }
+  if (!natural || !token()) { phoneSay(text, finish); return; }
   const words = String(text).replace(/\s+/g, " ").trim().slice(0, 4000);
   const clipUrl = (part) => "/api/speech/stream?voice=" + encodeURIComponent(natural) + "&text=" + encodeURIComponent(part);
   trace("say", words.slice(0, 60));
   const parts = speechParts(words);
-  if (parts.length > 1) { await sayParts(parts, clipUrl, turn, onDone); return; }
+  if (parts.length > 1) { await sayParts(parts, clipUrl, turn, finish); return; }
   try {
     await playUrl(clipUrl(words));
   } catch (err) {
     // Cut off by something newer (another answer, the tech talking) is not a failure.
     if (turn !== sayTurn) { trace("say-interrupted"); return; }
     trace("say-failed", (err && err.message) || "play refused");
-    phoneSay(words, onDone);
+    phoneSay(words, finish);
     return;
   }
   trace("said");
-  if (turn === sayTurn && onDone) onDone();
+  finish();
 }
 
 /** A long answer (Pump Manager's steps, a briefing) in pieces: a short first sentence, so the voice starts in about
@@ -1964,6 +2000,7 @@ function keepTalking() {
 
 function listen() {
   if (!talking || !micWanted || !photoConfirmed || recognizer || asking) return;
+  if (speaking) { trace("mic-wait", "voice playing"); return; }  // it listens again once the reply ends
   if (document.activeElement === $("caption")) { trace("mic-skip", "text box focused"); showMic(); return; }
   if (!Recognizer) {
     talking = false;

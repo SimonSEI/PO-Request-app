@@ -72,7 +72,24 @@ def test_clean_reads_words_not_markup():
 
 def test_phone_plays_the_natural_voice_and_falls_back():
     js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
-    assert '"/api/speech/stream?voice="' in js and "phoneSay(words, onDone);" in js and "SILENT_CLIP" in js
+    assert '"/api/speech/stream?voice="' in js and "phoneSay(words, finish);" in js and "SILENT_CLIP" in js
+
+
+def test_mic_stays_off_while_the_voice_plays():
+    """Dec 2026: the voice sounded raspy with AirPods in - an open mic drops them into call-quality audio. Long
+    answers play in parts, and in the gap between parts the mic could listen again. The mic stays off from the first
+    word until 300 ms after the last (no echo), then listening resumes; tapping the mic still interrupts at once."""
+    js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
+    listen = js[js.index("function listen() {"):]
+    assert 'if (speaking) { trace("mic-wait", "voice playing"); return; }' in listen[:400]
+    say = js[js.index("async function say(text, onDone) {"):js.index("function speechParts(")]
+    assert "speakingStart();" in say and "speakingEnd(onDone)" in say
+    assert "onDone()" not in say  # listening resumes only through speakingEnd, after the tail
+    assert "const SPEAK_TAIL_MS = 300;" in js
+    tracks = js[js.index("function micTracks(on) {"):js.index("function speakingStart()")]
+    assert "track.enabled = on" in tracks and "ctx.suspend()" in tracks and "ctx.resume()" in tracks
+    stop = js[js.index("function stopSpeech() {"):js.index("let speaking = false;")]
+    assert "speaking = false; micTracks(true);" in stop  # interrupting gives the mic back at once
 
 
 def test_andrew_streams_with_the_sign_in_cookie(settings):
