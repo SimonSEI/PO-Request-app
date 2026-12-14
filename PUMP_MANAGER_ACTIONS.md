@@ -107,7 +107,7 @@ already on the item answers success (`"already": true`) and adds nothing to its 
 | `upload_photo` | `case_id`, `content_base64`, `source` (`interval`, `tap`, or `upload`), `caption`, `device_name`, `lat`, `lng` | Saves a still on the job. An interval frame that matches the previous one is skipped. Never deletes |
 | `set_photo_flags` | `photo_id`, `relevant`, `hidden`, `for_invoice`, `reviewed`, `note` | Marks a still. Hidden stays on the job. There is no delete |
 | `request_review` | `case_id`, `request_type` (`ask`, `visit_done`, `followup`), `question`, `photo_ids` | Opens a turn on the job thread. If `PUMP_MANAGER_REVIEW_WEBHOOK_URL` is set, a small JSON POST goes there |
-| `reply_to_tech` | `case_id`, `text`, `request_id` (optional), `steps` (optional list) | Pump Manager's answer. Numbered lines become a checklist. Also a note on the job |
+| `reply_to_tech` | `case_id`, `text`, `request_id` (optional), `steps` (optional list) | Pump Manager's answer. Numbered lines become a checklist. Also a note on the job. Never ask the tech to take or send a photo - the camera is already on: say "Point the camera at the gauge and let me see it" |
 | `tick_steps` | `case_id`, `message_id`, `done` (step numbers) | The tech ticks a step. The step stays |
 | `confirm_pump_location` | `case_id`, `lat`, `lng` | Saves the GPS point the tech confirmed onto that pump (one pin, updated in place — not a trail) |
 

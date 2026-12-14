@@ -76,6 +76,8 @@ What the counts mean:
 
 For each real problem in the report, pick the best fix, or none:
 
+- **House rules** come first in `GET /pumps/api/agent/assistant-rules` (negative ids), set by the office: never ask the
+  tech to take or send a photo - say "Point the camera at <the thing> and let me see it" (Dec 2026).
 - **A rule for the fast model** (`kind: "qwen_rule"`): one sentence under 300 characters, written as an instruction
   to it. Example: "Once the tech says the box is locked out, never remind them to lock out again on that visit."
   Most problems are fixed this way or with a lesson.
