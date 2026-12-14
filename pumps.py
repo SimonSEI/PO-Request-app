@@ -2085,6 +2085,9 @@ def _regex_extract(text, sender='', subject='', filename=''):
     m = re.search(r'(?:\bP\.\s?O\.|\bPO\b)\s*(?:No\.?|#|Number)?[^\n]*\n\s*([^\n]+)', text)
     if m:
         val = m.group(1).strip().split('  ')[0].strip()
+        # The next columns run on in the text ("Warm Springs Due upon Receipt 12/14/2026" - Naples Electric #28724).
+        val = re.split(r'\s+(?:Due\s+(?:upon|on)\s+Receipt|Net\s*\d+|COD\b|Upon\s+Receipt|\d{1,2}/\d{1,2}/\d{2,4})', val,
+                       flags=re.I)[0].strip()
         if re.search(r'\d', val):
             out['po_number'] = val[:20]
         elif re.match(r'^[A-Za-z][A-Za-z .\'-]{1,30}$', val):
@@ -2099,18 +2102,27 @@ def _regex_extract(text, sender='', subject='', filename=''):
         s = l.strip()
         if not s:
             continue
-        if re.match(r'^(total|w/?o|we accept|balance|payments)', s, re.I):
-            break
+        if re.match(r'^(total|w/?o|we accept|balance|payments)', s, re.I) or \
+                re.search(r'\b(?:total|balance\s+due|amount\s+due)\s*:?\s*\$?\s*[\d,]+\.\d{2}\s*$', s, re.I):
+            break   # the invoice's total ("Phone # Total $2,543.29" - Naples Electric's footer) ends the lines
         tax = re.match(r'^sales\s+tax.*?([\d,]+\.\d{2})\s*$', s, re.I)
         if tax:
             out['tax'] = _money(tax.group(1))
             current = None
             continue
         m = re.match(r'^(?:(\d+(?:\.\d+)?)\s+)?(.+?)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})(T?)\s*$', s)
+        one = None if m else re.match(r'^(.*?[A-Za-z].*?)\s+\$?([\d,]+\.\d{2})(T?)\s*$', s)
         if m:
             current = {'name': '', 'description': m.group(2).strip(), 'quantity': float(m.group(1) or 1),
                        'unit_price': _money(m.group(3)), 'amount': _money(m.group(4)),
                        'taxable': bool(m.group(5)), 'is_tax': False}
+            items.append(current)
+        elif one:
+            # One amount per line (Naples Electric #28724: "...self cleaning lake 1,597.44T", "Installation 750.00"):
+            # the work, its amount, and the lines under it are the rest of its description.
+            current = {'name': '', 'description': one.group(1).strip(), 'quantity': 1.0,
+                       'unit_price': _money(one.group(2)), 'amount': _money(one.group(2)),
+                       'taxable': bool(one.group(3)), 'is_tax': False}
             items.append(current)
         elif current is not None:
             current['description'] += ' ' + s
@@ -2136,6 +2148,10 @@ def _regex_extract(text, sender='', subject='', filename=''):
         _gulfshore_fields(text, subject, filename, out)
     if (out['vendor'] or '') == 'SiteOne':
         _siteone_fields(text, out)
+    if (out['vendor'] or '') == 'Naples Electric' and out.get('ordered_by') and not out.get('client_name'):
+        # Naples Electric puts the site in its P.O. box ("Warm Springs", #28724) - it's who the work is for.
+        out['client_name'] = out['site'] = out['ordered_by']
+        out['ordered_by'] = ''
     return out
 
 
