@@ -126,11 +126,48 @@ class LocalVoice:
         await self._client.aclose()
 
 
+class XaiVoice:
+    """xAI's text-to-speech (POST /v1/tts): a clean, studio-quality voice, about a second for a short answer.
+    Same key as the photo model; the key is never logged. Any failure falls back to the Mac's voice."""
+
+    FALLBACK_VOICE = "eve"  # the voice xAI documents as its default
+
+    def __init__(self, base_url: str, key: str, voice: str = "rex", *, timeout_s: float = 8.0,
+                 transport: httpx.AsyncBaseTransport | None = None):
+        self.url = (base_url or "https://api.x.ai").rstrip("/") + "/v1/tts"
+        self.voice = (voice or self.FALLBACK_VOICE).strip().lower()
+        self._key = key
+        self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=4.0))
+
+    async def _post(self, text: str, voice: str) -> httpx.Response:
+        return await self._client.post(self.url, headers={
+            "Authorization": "Bearer " + self._key, "Content-Type": "application/json",
+        }, json={"text": text, "voice_id": voice, "language": "en"})
+
+    async def mp3(self, text: str) -> bytes:
+        response = await self._post(text, self.voice)
+        if response.status_code in (400, 404, 422) and self.voice != self.FALLBACK_VOICE:
+            # A voice name xAI doesn't know: use its default from now on rather than losing the clear voice.
+            log.warning("xAI voice %r refused (%d); using %r", self.voice, response.status_code, self.FALLBACK_VOICE)
+            self.voice = self.FALLBACK_VOICE
+            response = await self._post(text, self.voice)
+        if response.status_code != 200:
+            raise SpeechError("xAI voice answered %d" % response.status_code)
+        if not response.content or response.headers.get("content-type", "").startswith("application/json"):
+            raise SpeechError("xAI voice returned no audio")
+        return response.content
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
 class Speech:
     def __init__(self, *, enabled: bool = True, default: str = DEFAULT_VOICE, synth: Synth | None = None,
-                 timeout_s: float = 30.0, cache_size: int = 48, local: LocalVoice | None = None):
+                 timeout_s: float = 30.0, cache_size: int = 48, local: LocalVoice | None = None,
+                 premium: XaiVoice | None = None):
         self.enabled = enabled
         self.local = local
+        self.premium = premium
         self.default = voice_id(default)
         self._synth = synth or edge_synth
         self._streams = synth is None  # a test's stand-in synth is played whole
@@ -140,7 +177,9 @@ class Speech:
         self._pending: dict[tuple[str, str], asyncio.Task] = {}
 
     def voices(self) -> list[dict]:
-        """The voice the tech hears, by name: the Mac mini's when it is set up (am_michael -> Michael)."""
+        """The voice the tech hears, by name: xAI's (rex -> Rex), else the Mac mini's (am_michael -> Michael)."""
+        if self.premium:
+            return [{"id": DEFAULT_VOICE, "name": self.premium.voice.title()}]
         if self.local:
             name = self.local.voice.split("_", 1)[-1].split("-")[-1].replace("MultilingualNeural", "")
             name = name.replace("Neural", "").strip().title() or "Andrew"
@@ -173,7 +212,7 @@ class Speech:
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # failures are logged in mp3
 
     async def _make(self, key: tuple[str, str], words: str, vid: str) -> bytes:
-        audio = await self._local_mp3(words)
+        audio = await self._premium_mp3(words) or await self._local_mp3(words)
         if audio:
             self._keep(key, audio)
             return audio
@@ -190,6 +229,21 @@ class Speech:
             raise SpeechError("The voice returned no audio")
         log.info("Voice: %d characters in %d ms (Microsoft)", len(words), (time.monotonic() - started) * 1000)
         self._keep(key, audio)
+        return audio
+
+    async def _premium_mp3(self, words: str) -> bytes | None:
+        """xAI's clear voice, or None (then the Mac's) if it isn't set up or doesn't answer."""
+        if not self.premium:
+            return None
+        started = time.monotonic()
+        try:
+            audio = await self.premium.mp3(words)
+        except Exception as exc:  # timeout, outage, bad key: fall back, never fail the answer
+            log.warning("xAI voice failed after %d ms (%s); using the Mac's",
+                        (time.monotonic() - started) * 1000, type(exc).__name__)
+            return None
+        log.info("Voice: %d characters in %d ms (xAI %s)", len(words), (time.monotonic() - started) * 1000,
+                 self.premium.voice)
         return audio
 
     async def _local_mp3(self, words: str) -> bytes | None:
@@ -224,7 +278,7 @@ class Speech:
             raise SpeechError("Nothing to read")
         vid = voice_id(voice, self.default)
         key = (vid, words)
-        if key in self._cache or key in self._pending or not self._streams or self.local:
+        if key in self._cache or key in self._pending or not self._streams or self.local or self.premium:
             yield await self.mp3(words, vid)
             return
         parts: list[bytes] = []

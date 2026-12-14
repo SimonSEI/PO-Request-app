@@ -45,6 +45,10 @@ class Settings:
     local_scada_url: str = ""
     local_scada_key: str = ""
     local_tts_speed: float = 1.0
+    # The clearest voice: xAI's text-to-speech (same key as the photo model). "" = off (tests); from_env turns it
+    # on whenever XAI_API_KEY is set, unless PREMIUM_TTS=off. The Mac's Kokoro voice is the fallback.
+    premium_tts: str = ""
+    xai_tts_voice: str = "rex"
     xai_base_url: str = "https://api.x.ai"
     realtime_model: str = "grok-voice-latest"
     voice: str = "eve"
@@ -95,6 +99,9 @@ class Settings:
             local_scada_key=(os.environ.get("LOCAL_SCADA_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
             local_tts_format=os.environ.get("LOCAL_TTS_FORMAT", "").strip().lower() or "mp3",
             local_tts_speed=max(0.7, min(_float("LOCAL_TTS_SPEED", 1.0), 1.4)),
+            premium_tts=("" if os.environ.get("PREMIUM_TTS", "xai").strip().lower() in ("0", "false", "no", "off", "")
+                         else "xai"),
+            xai_tts_voice=os.environ.get("XAI_TTS_VOICE", "").strip().lower() or "rex",
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),
             realtime_model=os.environ.get("XAI_REALTIME_MODEL", "grok-voice-latest").strip(),
             voice=os.environ.get("XAI_VOICE", "eve").strip() or "eve",

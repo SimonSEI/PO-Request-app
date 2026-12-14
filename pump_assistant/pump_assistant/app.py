@@ -28,7 +28,7 @@ from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAICon
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, StationWatcher, build_scada, stations_for
 from pump_assistant.session import VoiceSession
-from pump_assistant.speech import LocalVoice, Speech, SpeechError, clean as clean_speech, media_type
+from pump_assistant.speech import LocalVoice, Speech, XaiVoice, SpeechError, clean as clean_speech, media_type
 from pump_assistant.vision import build_vision
 
 log = logging.getLogger("pump_assistant")
@@ -58,6 +58,7 @@ def create_app(
     realtime_factory=None,
     speech_synth=None,
     local_tts_transport=None,
+    premium_tts_transport=None,
     local_scada_transport=None,
     local_ai_transport=None,
 ) -> FastAPI:
@@ -72,6 +73,8 @@ def create_app(
         await app.state.local_ai.aclose()
         if app.state.speech.local:
             await app.state.speech.local.aclose()
+        if app.state.speech.premium:
+            await app.state.speech.premium.aclose()
         await app.state.scada_watch.aclose()
         closer = getattr(app.state.vision, "aclose", None)
         if closer:
@@ -102,8 +105,11 @@ def create_app(
     local_voice = (LocalVoice(settings.local_tts_url, settings.local_tts_key, settings.local_tts_voice,
                               audio_format=settings.local_tts_format, speed=settings.local_tts_speed,
                               transport=local_tts_transport) if settings.local_tts_url else None)
+    premium_voice = (XaiVoice(settings.xai_base_url, settings.xai_api_key, settings.xai_tts_voice,
+                              transport=premium_tts_transport)
+                     if settings.premium_tts == "xai" and settings.xai_api_key else None)
     app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth,
-                                       local=local_voice)
+                                       local=local_voice, premium=premium_voice)
     app.state.scada_watch = scada_watch = StationWatcher(settings.local_scada_url, settings.local_scada_key,
                                                          transport=local_scada_transport)
     job_stations: dict[int, tuple[float, list[str]]] = {}  # case_id -> (when, SCADA stations it matched)
@@ -154,6 +160,7 @@ def create_app(
             "local_ai_configured": local_ai.configured,
             "local_ai_model": local_ai.model if local_ai.configured else "",
             "local_voice_configured": bool(app.state.speech.local),
+            "premium_voice_configured": bool(app.state.speech.premium),
             "local_scada_configured": bool(settings.local_scada_url and settings.local_scada_key),
             "scada_provider": app.state.scada.name,
             "scada_read_only": True,

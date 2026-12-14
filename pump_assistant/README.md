@@ -156,6 +156,8 @@ Variables:
 | `LOCAL_SCADA_URL` | Optional. Our Mac mini's SCADA watcher. While a tech is on a job that matches a SCADA station, Pump Assistant sends `POST /scada/watch {"station", "ttl_seconds": 300}` (again every 2 minutes from the phone) and `POST /scada/unwatch {"station"}` when they leave. The watcher keeps that station's Argos snapshot fresh (about every 15 s) by posting to the Office App, where answers already read it. Only these two notices are ever sent; jobs with no station send nothing; failures are logged and ignored (3 s timeout) |
 | `LOCAL_SCADA_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY`. Never logged |
 | `LOCAL_TTS_SPEED` | Reading speed, 0.7 to 1.4 (default 1.0) |
+| `PREMIUM_TTS` | `xai` (default when `XAI_API_KEY` is set): answers are read by xAI's clear voice first, the Mac's Kokoro voice if xAI fails. `off` to use the Mac first |
+| `XAI_TTS_VOICE` | xAI voice name (default `rex`; an unknown name switches to `eve`) |
 | `PRE_ARRIVAL_BRIEFING` | `true` (default): picking a job asks Pump Manager for a pre-arrival briefing. `false`: never asked |
 | `LOCAL_AI_PRIME` | `true` (default): when the tech starts talking or typing, the Mac starts reading the job and the newest photo (one token out), and the question then only reads its own words. Needs Ollama to reuse its cache (one model slot, `OLLAMA_NUM_PARALLEL=1`). Set `false` if the log's "prompt tokens read" doesn't drop on primed questions |
 | `LOCAL_AI_IMAGE_EDGE` | Long side of the photo sent to the local model, in pixels (default 1024: sharp enough to tell a heater from a speaker) |

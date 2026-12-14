@@ -182,3 +182,89 @@ def test_photo_numbers_are_never_read_out():
     assert clean("Thanks. Photos 282 to 285 show the trash can.") == "Thanks. The latest photos show the trash can."
     assert clean("The gauge reads 58 psi (photo #276).") == "The gauge reads 58 psi."
     assert clean("Step 2. Take one photo of the nameplate at 3 feet.") == "Step 2. Take one photo of the nameplate at 3 feet."
+
+
+def _xai_settings(settings, **extra):
+    return dataclasses.replace(_mac_settings(settings), premium_tts="xai", xai_tts_voice="rex", **extra)
+
+
+def test_the_clear_xai_voice_reads_first_and_the_mac_is_not_asked(settings, caplog):
+    import json
+    import logging
+
+    import httpx
+
+    seen = []
+
+    def xai(request):
+        seen.append(request)
+        return httpx.Response(200, content=b"ID3-xai", headers={"content-type": "audio/mpeg"})
+
+    def mac(_request):
+        raise AssertionError("The Mac must not be asked when xAI answers")
+
+    caplog.set_level(logging.INFO)
+    application = create_app(_xai_settings(settings), local_tts_transport=httpx.MockTransport(mac),
+                             premium_tts_transport=httpx.MockTransport(xai))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        assert client.get("/health").json().get("premium_voice_configured") is True
+        assert client.get("/api/config").json()["tts"]["voices"][0]["name"] == "Rex"
+        client.get("/api/me", headers={"Authorization": "Bearer " + token})
+        r = client.get("/api/speech/stream", params={"text": "Check the **intake**.", "voice": "andrew"})
+        assert r.status_code == 200 and r.content == b"ID3-xai"
+    request = seen[0]
+    assert str(request.url) == "https://api.x.ai/v1/tts"
+    assert request.headers["authorization"] == "Bearer xai-test-key"
+    body = json.loads(request.content)
+    assert body["voice_id"] == "rex" and body["language"] == "en"
+    assert "intake" in body["text"] and "*" not in body["text"]
+    assert "xai-test-key" not in caplog.text and "(xAI rex)" in caplog.text
+
+
+def test_an_unknown_xai_voice_switches_to_eve_once(settings, caplog):
+    import json
+
+    import httpx
+
+    voices = []
+
+    def xai(request):
+        voice = json.loads(request.content)["voice_id"]
+        voices.append(voice)
+        return httpx.Response(400 if voice == "rex" else 200, content=b"ID3-" + voice.encode())
+
+    application = create_app(_xai_settings(settings), premium_tts_transport=httpx.MockTransport(xai))
+    token = application.state.auth.mint("Tech phone")
+    auth = {"Authorization": "Bearer " + token}
+    with TestClient(application) as client:
+        assert client.post("/api/speech", json={"text": "One"}, headers=auth).content == b"ID3-eve"
+        assert client.post("/api/speech", json={"text": "Two"}, headers=auth).content == b"ID3-eve"
+    assert voices == ["rex", "eve", "eve"]
+
+
+def test_the_mac_reads_it_when_xai_is_down(settings, caplog):
+    import httpx
+
+    def xai(_request):
+        return httpx.Response(503, json={"error": "busy"})
+
+    def mac(_request):
+        return httpx.Response(200, content=b"ID3-mac")
+
+    application = create_app(_xai_settings(settings), local_tts_transport=httpx.MockTransport(mac),
+                             premium_tts_transport=httpx.MockTransport(xai))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        r = client.post("/api/speech", json={"text": "Hello"}, headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 200 and r.content == b"ID3-mac"
+    assert "xAI voice failed" in caplog.text and "xai-test-key" not in caplog.text
+
+
+def test_the_xai_voice_is_on_by_default_when_the_key_is_set(monkeypatch):
+    from pump_assistant.config import Settings
+    monkeypatch.setenv("XAI_API_KEY", "k")
+    monkeypatch.delenv("PREMIUM_TTS", raising=False)
+    assert Settings.from_env().premium_tts == "xai"
+    monkeypatch.setenv("PREMIUM_TTS", "off")
+    assert Settings.from_env().premium_tts == ""
