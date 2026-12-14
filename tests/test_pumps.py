@@ -4572,6 +4572,39 @@ SiteOne Landscape Supply, LLC
 PO Box 123
 """
 
+    NAPLES_ELECTRIC_28724 = """Naples Electric Motor Works, Inc. Invoice
+2088 J&C Blvd. Date Invoice #
+Naples Fl. 34109 12/14/2026 28724
+239-591-1313
+Bill To
+Stahlman/England Irrigation, Inc.
+2063 Trade Center Way
+Naples, FL 34109
+P.O. No. Terms Due Date Project
+Warm Springs Due upon Receipt 12/14/2026
+Description Material Total Labor Total Amount
+Naples Electric Motor Works installed (1) one 6" self cleaning lake 1,597.44T
+intake screen at the Warm Springs irrigation pump station as per
+approved proposal 232310.
+Installation 750.00
+Shipping 100.00
+Sales Tax 6% 95.85
+Phone # Total $2,543.29
+(239) 591-1313
+"""
+
+    def test_naples_electric_bill_read_without_claude(self):
+        """Dec 14 2026, Naples Electric #28724 (read without Claude): one amount per line, so no line items were read,
+        the description was blank and a line of it became the client. Now: the work as the description (its lines
+        together), Installation and Shipping as lines, Warm Springs (its P.O. box) as the site, the total."""
+        x = P._regex_extract(self.NAPLES_ELECTRIC_28724, 'office@nemwinc.com', 'Invoice 28724', 'Inv_28724.pdf')
+        self.assertEqual((x['vendor'], x['doc_number'], x['kind']), ('Naples Electric', '28724', 'bill'))
+        self.assertEqual(x['description'], 'Naples Electric Motor Works installed (1) one 6" self cleaning lake intake '
+                                           'screen at the Warm Springs irrigation pump station as per approved proposal 232310.')
+        self.assertEqual([(li['description'][:12], li['amount'], li['taxable']) for li in x['line_items']],
+                         [('Naples Elect', 1597.44, True), ('Installation', 750.0, False), ('Shipping', 100.0, False)])
+        self.assertEqual((x['client_name'], x['po_number'], x['tax'], x['total']), ('Warm Springs', '', 95.85, 2543.29))
+
     def test_siteone_bill_read_without_claude(self):
         """Nov 2026, SiteOne #172852774-001 ($675) was filed with vendor "" and no total when Claude was down: the
         simple reader gets SiteOne, the total, its invoice #, the PO and the site; an unknown vendor comes from
