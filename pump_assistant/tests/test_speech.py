@@ -285,3 +285,26 @@ def test_the_xai_voice_is_on_by_default_when_the_key_is_set(monkeypatch):
     assert Settings.from_env().premium_tts == "xai"
     monkeypatch.setenv("PREMIUM_TTS", "off")
     assert Settings.from_env().premium_tts == ""
+
+
+def test_no_xai_credit_rests_the_xai_voice_and_the_mac_reads(settings, caplog):
+    import httpx
+
+    calls = []
+
+    def xai(_request):
+        calls.append(1)
+        return httpx.Response(402, json={"error": "no credits"})
+
+    def mac(_request):
+        return httpx.Response(200, content=b"ID3-mac")
+
+    application = create_app(_xai_settings(settings), local_tts_transport=httpx.MockTransport(mac),
+                             premium_tts_transport=httpx.MockTransport(xai))
+    token = application.state.auth.mint("Tech phone")
+    auth = {"Authorization": "Bearer " + token}
+    with TestClient(application) as client:
+        assert client.post("/api/speech", json={"text": "One"}, headers=auth).content == b"ID3-mac"
+        assert client.post("/api/speech", json={"text": "Two"}, headers=auth).content == b"ID3-mac"
+    assert calls == [1]  # the second answer didn't wait on another refusal
+    assert "no credit on the xAI account" in caplog.text and "xai-test-key" not in caplog.text

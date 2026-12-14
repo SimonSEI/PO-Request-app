@@ -138,19 +138,28 @@ class XaiVoice:
         self.voice = (voice or self.FALLBACK_VOICE).strip().lower()
         self._key = key
         self._client = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(timeout_s, connect=4.0))
+        self._resting_until = 0.0  # after "no credit" or a bad key, don't make every answer wait on a refusal
 
     async def _post(self, text: str, voice: str) -> httpx.Response:
         return await self._client.post(self.url, headers={
             "Authorization": "Bearer " + self._key, "Content-Type": "application/json",
         }, json={"text": text, "voice_id": voice, "language": "en"})
 
+    REST_S = 600.0
+
     async def mp3(self, text: str) -> bytes:
+        if time.monotonic() < self._resting_until:
+            raise SpeechError("xAI voice resting after a refusal")
         response = await self._post(text, self.voice)
         if response.status_code in (400, 404, 422) and self.voice != self.FALLBACK_VOICE:
             # A voice name xAI doesn't know: use its default from now on rather than losing the clear voice.
             log.warning("xAI voice %r refused (%d); using %r", self.voice, response.status_code, self.FALLBACK_VOICE)
             self.voice = self.FALLBACK_VOICE
             response = await self._post(text, self.voice)
+        if response.status_code in (401, 402, 403):
+            self._resting_until = time.monotonic() + self.REST_S
+            reason = "no credit on the xAI account" if response.status_code == 402 else "key refused"
+            raise SpeechError("xAI voice answered %d (%s); trying again in 10 minutes" % (response.status_code, reason))
         if response.status_code != 200:
             raise SpeechError("xAI voice answered %d" % response.status_code)
         if not response.content or response.headers.get("content-type", "").startswith("application/json"):
@@ -239,8 +248,8 @@ class Speech:
         try:
             audio = await self.premium.mp3(words)
         except Exception as exc:  # timeout, outage, bad key: fall back, never fail the answer
-            log.warning("xAI voice failed after %d ms (%s); using the Mac's",
-                        (time.monotonic() - started) * 1000, type(exc).__name__)
+            log.warning("xAI voice failed after %d ms (%s); using the Mac's", (time.monotonic() - started) * 1000,
+                        exc if isinstance(exc, SpeechError) else type(exc).__name__)
             return None
         log.info("Voice: %d characters in %d ms (xAI %s)", len(words), (time.monotonic() - started) * 1000,
                  self.premium.voice)
