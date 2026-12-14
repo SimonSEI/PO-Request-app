@@ -68,7 +68,7 @@ the app sends with questions; find its value in Railway → Office App → Varia
 | `/pumps/api/agent/jobs/<id>` | One job, plus its description, suggested quote matches and the last 50 history entries |
 | `/pumps/api/agent/bills` | Vendor bills to pay and bills paid lately (read only) |
 | `/pumps/api/agent/maintenance?month=YYYY-MM` | The month's maintenance visits: told, visit done, the vendor's invoice in, our invoice # (from Jobber or typed) |
-| `/pumps/api/agent/scada` | SCADA rows: state (incl. Awaiting payment), years, renewal quote/job/invoice, a renewal found in Jobber to confirm |
+| `/pumps/api/agent/scada` | SCADA rows: state (incl. Awaiting payment), years, renewal quote/job/invoice, a renewal found in Jobber to confirm. Each row's latest Argos reading (`live`, `captured_at`) and `systems` - every Argos station at that site (Turn Leaf has two). Argos names match by site ("Lely - Pump System" -> LELY) or by `ARGOS_NAMES` in pumps.py (Corsa/Estero Crossing, Community School of Naples, The Reserve); stations not on the renewal list come after as `snapshot_only`, one row per site |
 | `/pumps/api/agent/todos` | Open to-dos |
 | `/pumps/api/agent/actions` | The action types and their params |
 | `/pumps/api/agent/jobs/<id>/photos` | Field stills on that job. `?for_invoice=1` keeps only photos flagged for an invoice. Each row has metadata and `url` (same Bearer token). `GET` that url for the JPEG; add `?format=json` for base64 and `?thumb=1` for the thumbnail |
@@ -107,7 +107,7 @@ already on the item answers success (`"already": true`) and adds nothing to its 
 | `upload_photo` | `case_id`, `content_base64`, `source` (`interval`, `tap`, or `upload`), `caption`, `device_name`, `lat`, `lng` | Saves a still on the job. An interval frame that matches the previous one is skipped. Never deletes |
 | `set_photo_flags` | `photo_id`, `relevant`, `hidden`, `for_invoice`, `reviewed`, `note` | Marks a still. Hidden stays on the job. There is no delete |
 | `request_review` | `case_id`, `request_type` (`ask`, `visit_done`, `followup`), `question`, `photo_ids` | Opens a turn on the job thread. If `PUMP_MANAGER_REVIEW_WEBHOOK_URL` is set, a small JSON POST goes there |
-| `reply_to_tech` | `case_id`, `text`, `request_id` (optional), `steps` (optional list) | Pump Manager's answer. Numbered lines become a checklist. Also a note on the job |
+| `reply_to_tech` | `case_id`, `text`, `request_id` (optional), `steps` (optional list) | Pump Manager's answer. Numbered lines become a checklist. Also a note on the job. Never ask the tech to take or send a photo - the camera is already on: say "Point the camera at the gauge and let me see it" |
 | `tick_steps` | `case_id`, `message_id`, `done` (step numbers) | The tech ticks a step. The step stays |
 | `confirm_pump_location` | `case_id`, `lat`, `lng` | Saves the GPS point the tech confirmed onto that pump (one pin, updated in place — not a trail) |
 

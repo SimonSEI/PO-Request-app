@@ -103,13 +103,23 @@ class FixTest(unittest.TestCase):
         rule = L.save_fix(self.conn, {'kind': 'qwen_rule', 'title': "Don't repeat lockout",
                                       'change': 'Once the tech says it is locked out, do not remind them again. ' * 20})
         self.assertLessEqual(len(rule['change']), L.RULE_CHARS)
-        self.assertEqual(L.assistant_rules(self.conn), [])
+        approved = lambda: [r for r in L.assistant_rules(self.conn) if r['id'] > 0]
+        self.assertEqual(approved(), [])
         L.decide_fix(self.conn, rule['id'], 'approved', 'Simon')
-        self.assertEqual([r['title'] for r in L.assistant_rules(self.conn)], ["Don't repeat lockout"])
+        self.assertEqual([r['title'] for r in approved()], ["Don't repeat lockout"])
         L.decide_fix(self.conn, rule['id'], 'dismissed', 'Simon')
-        self.assertEqual(L.assistant_rules(self.conn), [])
+        self.assertEqual(approved(), [])
         with self.assertRaises(ValueError):
             L.decide_fix(self.conn, rule['id'], 'deleted', 'Simon')
+
+    def test_house_rule_point_the_camera_not_ask_for_a_photo(self):
+        """Dec 2026, the office: don't have it ask the tech to send a photo - say "point me at X and let me see it".
+        Always first in the rules the fast model gets, approved or not."""
+        rules = L.assistant_rules(self.conn)
+        self.assertEqual(rules[0]['id'], -1)
+        self.assertIn('Never ask the tech to take or send a photo', rules[0]['rule'])
+        self.assertIn('Point the camera at', rules[0]['rule'])
+        self.assertLessEqual(len(rules[0]['rule']), L.RULE_CHARS)
 
     def test_coding_prompts_always_carry_the_standing_rules(self):
         fix = L.save_fix(self.conn, {'kind': 'code', 'title': 'Stop repeated hand-offs', 'problem': 'Loops',

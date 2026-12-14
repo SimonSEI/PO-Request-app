@@ -19602,7 +19602,9 @@ PM_AGENT_ACTIONS = {
                        {'case_id': 'the job', 'request_type': 'ask | visit_done | followup | brief (pre-arrival briefing: one per job per 12 h; the question is filled in)', 'question': 'what the tech said',
                         'photo_ids': 'optional ids (last distinct frames plus tapped photos)', 'device_name': 'which phone',
                         'notify': 'optional; false skips the Pump Manager webhook (the Pump Assistant is answering it)'}),
-    'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job.",
+    'reply_to_tech': ("Pump Manager's answer on the job thread. Numbered lines or steps become a checklist. Also a note on the job. "
+                      "Never ask the tech to take or send a photo - the camera is already on: say \"Point the camera at <the thing> "
+                      "and let me see it\".",
                       {'case_id': 'the job', 'text': 'the reply', 'request_id': 'optional review id',
                        'steps': 'optional list of step strings',
                        'source': "optional; 'local_ollama' when the office's own fast model wrote it",
@@ -20193,18 +20195,30 @@ def agent_scada():
         rows = scada_rows(conn)
         snaps = scada_snapshots(conn)
         used = set()
+        system = lambda k, sn: {'station': sn['station'], 'live': sn['live'], 'captured_at': sn['captured_at'],
+                                'source': sn['source']}
         for d in rows:
-            key = next((k for k in _scada_station_keys(d) if k in snaps), None)
-            snap = snaps.get(key) if key else None
-            if key:
-                used.add(key)
+            keys = set(_scada_station_keys(d))
+            # Every Argos system at the site (Turn Leaf has two): the first exact match leads, the rest in systems.
+            mine = sorted((k for k, sn in snaps.items() if k not in used and _snap_keys(k, sn) & keys),
+                          key=lambda k: (k not in keys, snaps[k]['station'].lower()))
+            used.update(mine)
+            snap = snaps[mine[0]] if mine else None
             d['live'] = snap['live'] if snap else None
             d['captured_at'] = snap['captured_at'] if snap else None
             d['source'] = snap['source'] if snap else None
-        for key, snap in sorted(snaps.items()):
+            d['systems'] = [system(k, snaps[k]) for k in mine]
+        # Monitored but not on the renewal list: one row per site, its systems together.
+        extra = {}
+        for key, snap in sorted(snaps.items(), key=lambda kv: kv[1]['station'].lower()):
             if key not in used:
-                rows.append({'client': snap['station'], 'site': '', 'state': 'snapshot_only', 'active': None,
-                             'live': snap['live'], 'captured_at': snap['captured_at'], 'source': snap['source']})
+                extra.setdefault(_norm_name(argos_site(snap['station'])) or key, []).append((key, snap))
+        for group in extra.values():
+            snap = group[0][1]
+            rows.append({'client': argos_site(snap['station']) if len(group) > 1 else snap['station'], 'site': '',
+                         'state': 'snapshot_only', 'active': None, 'live': snap['live'],
+                         'captured_at': snap['captured_at'], 'source': snap['source'],
+                         'systems': [system(k, sn) for k, sn in group]})
         return {'scada': rows}
     finally:
         conn.close()
@@ -20224,10 +20238,34 @@ SCADA_SNAPSHOT_COMMANDS = frozenset({
 SCADA_SNAPSHOT_MAX = 200
 
 
+# What Argos calls a renewal row's station, where the name alone doesn't say it (Dec 2026, the Mac mini watcher's
+# list of 30). Names like "Lely - Pump System" or "Autumn Woods - Irrigation System 2" match by the site name.
+ARGOS_NAMES = {
+    'CORSA (formerly Estero Crossing)': 'Corsa/Estero Crossing - Pump System',
+    'COMMUNITY SCHOOL': 'Community School of Naples',
+    'RESERVE AT ESTERO': 'The Reserve - RSV Pump System',
+}
+_ARGOS_SYSTEM = re.compile(r'\s*\(\s*(?:offline|suspended|online)\s*\)\s*$|\s*-\s*(?:RSV\s+)?(?:pump|irrigation)\s+system\b.*$', re.I)
+
+
+def argos_site(station):
+    """'Turn Leaf - Pump System 2' -> 'Turn Leaf'; 'Autumn Woods - Irrigation System' -> 'Autumn Woods'."""
+    name = ' '.join(str(station or '').split())
+    for _ in range(2):
+        name = _ARGOS_SYSTEM.sub('', name).strip()
+    return name
+
+
 def _scada_station_keys(d):
-    """Every name a renewal row's station goes by, normalized: client, site, and its Jobber names."""
-    names = [d.get('client'), d.get('site')] + (SCADA_JOBBER_NAMES.get(d.get('client') or '') or '').split(';')
+    """Every name a renewal row's station goes by, normalized: client, site, its Jobber names and its Argos names."""
+    names = [d.get('client'), d.get('site')] + (SCADA_JOBBER_NAMES.get(d.get('client') or '') or '').split(';') + \
+        (ARGOS_NAMES.get(d.get('client') or '') or '').split(';')
     return [k for k in dict.fromkeys(_norm_name(n) for n in names) if k]
+
+
+def _snap_keys(snap_key, snap):
+    """The names one Argos station can match a row by: itself, and its site without '- Pump System 2'."""
+    return {snap_key, _norm_name(argos_site(snap['station']))}
 
 
 def _scada_snapshot_time(v):
