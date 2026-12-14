@@ -1,0 +1,46 @@
+id: past-0196
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 196
+  type: irrigation
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is cycling off shortly after startup. Controller shows normal operation but system loses prime. Suction line
+  cap appears blown out, and pump takes over 10 minutes to re-prime.
+opening: I'm at the pump. Pump is cycling off shortly after startup.
+truth:
+  fault: A failed check valve on the suction line is allowing water to backflow, causing loss of prime and repeated cycling.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - cap blew out
+  - 1/2" cap blown
+  - check valve
+  - drain back
+  - foot valve
+  see: Suction line cap is damaged, indicating pressure release from backflow.
+- match:
+  - pump takes 10 mins to prime
+  see: Extended priming time indicates air ingress due to failed check valve.
+- match:
+  - shutting off 30 feet away
+  - cycling after startup
+  see: System shuts down shortly after starting, consistent with loss of prime.
+- match:
+  - controller programmed daily
+  see: Controller is set correctly; issue is mechanical, not electrical or control-related.
+- match:
+  - bad check valve
+  - found bad check valve
+  see: Service report confirms failed check valve as root cause.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

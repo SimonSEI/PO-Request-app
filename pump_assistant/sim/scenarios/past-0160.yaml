@@ -1,0 +1,48 @@
+id: past-0160
+title: Pump won't run
+category: wont_run
+source: past_call
+site:
+  name: Sim Past Site 160
+  type: irrigation
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is installed and runs for two minutes before shutting off due to overheating. The motor appears hot.
+opening: I'm at the pump. The pump is installed and runs for two minutes before shutting off due to overheating.
+truth:
+  fault: A damaged wire splice was shorting, causing an overload that led to motor overheating and shutdown.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - burning smell
+  - hot motor
+  see: Motor is overheating and tripping after short run time.
+- match:
+  - old wire splices
+  - touching wires
+  - connections
+  - splice
+  - wiring
+  see: Exposed splices are in contact, creating a direct short.
+- match:
+  - 230 volts
+  - conduit
+  - junction box
+  see: New wiring and proper enclosure installed to prevent future issues.
+- match:
+  - pump runs
+  - shuts off after 2 mins
+  see: Pump starts but shuts down due to thermal overload from electrical fault.
+- match:
+  - existing check valve
+  - fittings reused
+  see: Existing components were retained, reducing cost and installation time.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

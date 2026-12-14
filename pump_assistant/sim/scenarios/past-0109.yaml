@@ -1,0 +1,54 @@
+id: past-0109
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 109
+  type: above_ground
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is primed but loses prime within minutes.
+opening: I'm at the pump. Pump is primed but loses prime within minutes.
+truth:
+  fault: A suction leak in the piping system at the intake and discharge sides caused the pump to lose prime shortly after
+    priming.
+  diagnosis_any:
+  - (suction|intake)[^.]{0,40}(leak|hole|crack|air|loose|disconnect|compromised)|air (leak|ingress|is getting in|getting in|in
+    the (suction|line))|vacuum leak|(leak|hole|crack)[^.]{0,30}(suction|intake)|sucking air|loose[^.]{0,25}(fitting|nipple)|disconnect[^.]{0,30}suction|crack(ed)?[^.]{0,20}(fitting|adapter|pipe)
+reveals:
+- match:
+  - primed
+  - loses prime
+  see: Pump loses prime within minutes of being primed
+- match:
+  - intake
+  - discharge
+  - air leak
+  - fittings
+  - joints
+  - suction
+  see: Leak detected at both intake and discharge connections
+- match:
+  - sch80 nipples
+  - fittings
+  see: Worn or improperly sealed fittings on suction side
+- match:
+  - check valve
+  - view flow filter
+  see: Old components likely contributing to air entry
+- match:
+  - ball valve
+  - reducer
+  see: Potential leak points at connection joints
+- match:
+  - piping
+  - connections
+  see: Multiple fittings need replacement due to age or damage
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

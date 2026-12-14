@@ -1,0 +1,50 @@
+id: past-0178
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 178
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Check valve replacement. Repeated attempts to prime have failed.
+opening: I'm at the pump. Check valve replacement.
+truth:
+  fault: The well is likely producing insufficient water or the well screen is clogged, preventing the pump from maintaining
+    a prime despite component replacements.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - can't get the prime back
+  - takes hours to prime
+  - still can't get prime
+  see: Pump fails to re-prime after multiple attempts and component changes.
+- match:
+  - cleaned vo flow filter
+  - new disk in cuclomatic valve
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Filter and valve were serviced, but the issue persists.
+- match:
+  - spent a lot of time trying
+  - hard time getting prime
+  see: Extended priming attempts indicate a systemic flow problem.
+- match:
+  - last year it took 4 hours to prime
+  - today still can't get prime
+  see: Declining well performance over time suggests reduced water availability.
+- match:
+  - suggest client contact troubleshooting
+  - make sure the well still produces water
+  see: Technician suspects well output is compromised.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

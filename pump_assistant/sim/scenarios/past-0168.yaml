@@ -1,0 +1,45 @@
+id: past-0168
+title: Pump noisy and running rough
+category: pump_wear
+source: past_call
+site:
+  name: Sim Past Site 168
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump system not operating. Homeowner reported noise from injection pump and no water pressure.
+opening: I'm at the pump. Pump system not operating.
+truth:
+  fault: The submersible pump failed due to running dry, causing the injection pump to run without water and create excessive
+    noise.
+  diagnosis_any:
+  - low (water|lake|well)|water level|(ran|run|running) dry|drawdown|well (is )?(weak|dry|low)|not enough water|out of water
+reveals:
+- match:
+  - noise from injection pump
+  see: the site pump running without water, indicating dry conditions.
+- match:
+  - breaker turned off
+  see: Breaker was manually shut off to stop the noisy system.
+- match:
+  - no water pressure
+  see: No water flow from the well, confirming pump failure.
+- match:
+  - submersible pump not working
+  see: Submersible pump was non-functional and likely failed due to dry operation.
+- match:
+  - wires disconnected
+  see: Wires removed from pressure switch, indicating system shutdown.
+- match:
+  - lake level
+  - water level
+  - well level
+  see: The submersible pump failed due to running dry.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

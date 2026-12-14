@@ -1,0 +1,49 @@
+id: past-0016
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 16
+  type: commercial
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: System reset but still showing issues.
+opening: I'm at the pump. System reset but still showing issues.
+truth:
+  fault: The pressure transducer is faulty and causing the VFD to trip.
+  diagnosis_any:
+  - transducer|transmitter|sensor|calibrat
+reveals:
+- match:
+  - VFD
+  - tripped
+  - sensor
+  - transducer
+  see: VFD control panel shows transducer fault error
+- match:
+  - transducer
+  - pressure
+  see: Pressure reading on VFD is erratic or zero
+- match:
+  - reset
+  see: System resets but fault reappears shortly after
+- match:
+  - transducer
+  - replace
+  see: Transducer wiring appears intact but output signal is invalid
+- match:
+  - pressure
+  - reading
+  see: No valid pressure reading from transducer during test
+- match:
+  - fountains
+  - water features
+  see: Water features not operating due to pump shutdown
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

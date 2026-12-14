@@ -1,0 +1,42 @@
+id: past-0097
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 97
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is not starting, and the system shows no water flow.
+opening: I'm at the pump. The pump is not starting, and the system shows no water flow.
+truth:
+  fault: The pressure switch is missing electrical contacts, preventing the pump from receiving a signal to start.
+  diagnosis_any:
+  - pressure switch
+reveals:
+- match:
+  - pressure switch
+  - missing contacts
+  see: The pressure switch has no electrical continuity and is not making contact.
+- match:
+  - no water flow
+  see: No water movement despite the controller being active.
+- match:
+  - not starting
+  see: Pump remains off even after system activation.
+- match:
+  - wiring
+  - tone test
+  see: Wire from timer to valve shows continuity, indicating wiring is intact.
+- match:
+  - valves
+  - solenoids
+  see: Solenoids were replaced but still not functioning properly.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

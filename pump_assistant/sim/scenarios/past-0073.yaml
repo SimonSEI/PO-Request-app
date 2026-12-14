@@ -1,0 +1,46 @@
+id: past-0073
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 73
+  type: well
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives at site. Pump is not running, no water flow observed. Visual inspection shows signs of moisture around
+  the wellhead and a wet area near the pipe connection.
+opening: I'm at the pump. Tech arrives at site.
+truth:
+  fault: A cracked fitting in the well pipe caused a leak, leading to loss of prime and pump failure.
+  diagnosis_any:
+  - (suction|intake)[^.]{0,40}(leak|hole|crack|air|loose|disconnect|compromised)|air (leak|ingress|is getting in|getting in|in
+    the (suction|line))|vacuum leak|(leak|hole|crack)[^.]{0,30}(suction|intake)|sucking air|loose[^.]{0,25}(fitting|nipple)|disconnect[^.]{0,30}suction|crack(ed)?[^.]{0,20}(fitting|adapter|pipe)
+reveals:
+- match:
+  - wet area
+  - moisture
+  see: Moisture around the wellhead indicates a leak in the pipe system.
+- match:
+  - no water flow
+  see: Pump is not delivering water, suggesting loss of prime or blockage.
+- match:
+  - visual inspection
+  - air leak
+  - fittings
+  - joints
+  - suction
+  see: Cracked fitting observed at the pipe connection near the surface.
+- match:
+  - pump not running
+  see: Motor and pump are off; no signs of electrical activity detected.
+- match:
+  - pipe inspection
+  see: Cable and pipe assembly show damage at a joint, consistent with a cracked fitting.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

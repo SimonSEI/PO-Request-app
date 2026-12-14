@@ -1,0 +1,48 @@
+id: past-0192
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 192
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump installed but not delivering water. Small amount of water discharging from well head line.
+opening: I'm at the pump. Pump installed but not delivering water.
+truth:
+  fault: The pump intake was clogged with muddy sludge sediment, preventing proper water flow.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - water discharge
+  - small amount
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Water coming from well head line but at low volume, indicating restricted flow.
+- match:
+  - well collapse
+  - discharge
+  see: Initial assumption of collapsed well due to minimal water output.
+- match:
+  - pump pull
+  - intake inspection
+  see: Pump removed and intake found clogged with sludge sediment.
+- match:
+  - flushed
+  - reinstalled
+  see: After cleaning, pump operated normally during testing.
+- match:
+  - zone operation
+  - no issues
+  see: System ran through all zones without problems after reinstallation.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

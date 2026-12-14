@@ -1,0 +1,43 @@
+id: past-0019
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 19
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump was not running, and the breaker had tripped.
+opening: I'm at the pump. The pump was not running, and the breaker had tripped.
+truth:
+  fault: Water ingress into the motor housing caused a short circuit in the capacitor, leading to repeated breaker trips and
+    pump failure.
+  diagnosis_any:
+  - capacitor|start cap|\bcap\b
+reveals:
+- match:
+  - water inside pump
+  - capacitor area
+  see: Moisture present in motor compartment, confirming water intrusion.
+- match:
+  - breaker trips on power-up
+  see: Breaker immediately trips when power is applied with the pump connected.
+- match:
+  - no fault after disconnecting pump
+  see: System operates normally once the pump is disconnected, isolating the issue to the pump.
+- match:
+  - capacitor location
+  - motor housing
+  - capacitor
+  see: Visual inspection confirms water inside motor casing near capacitor compartment.
+- match:
+  - pump not running
+  see: Pump is completely non-operational despite power being restored to the system.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

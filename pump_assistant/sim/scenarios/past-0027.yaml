@@ -1,0 +1,45 @@
+id: past-0027
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 27
+  type: pump_station
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Technician arrives at pump station, observes that the VFD is not operating and the motor does not start. The control
+  panel shows no power to the drive.
+opening: I'm at the pump. Technician arrives at pump station, observes that the VFD is not operating and the motor does not
+  start.
+truth:
+  fault: The VFD was found to be defective and unable to energize the motor, causing the pump to fail to start.
+  diagnosis_any:
+  - (vfd|drive|keypad|keyboard|fan)[^.]{0,40}(bad|fail|faulty|defective|damag|blown|replace|dead|short)|replace the (vfd|drive)|blown|cooling
+    fan
+reveals:
+- match:
+  - VFD not operating
+  - no motor startup
+  see: No indication of VFD activity or motor engagement on control panel.
+- match:
+  - ohm test
+  - meggered motor
+  see: Motor tested good, no electrical fault found in windings; motor is not seized.
+- match:
+  - motor seized
+  see: Motor was initially suspected to be seized but testing showed it was electrically sound.
+- match:
+  - VFD
+  - defective
+  - drive
+  - keypad
+  - vfd
+  see: Technician confirms VFD is not responding and requires replacement.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

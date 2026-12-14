@@ -1,0 +1,52 @@
+id: past-0044
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 44
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives at pump station. Pump is making air sounds during priming attempt. Suction line is inaccessible due
+  to weather conditions.
+opening: I'm at the pump. Tech arrives at pump station.
+truth:
+  fault: The pump lost prime due to a failed shaft seal and clogged intake filters, exacerbated by murky water quality and
+    a leaky coupling at the lake edge.
+  diagnosis_any:
+  - \bseal
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - air sound from pump
+  - filter
+  - intake
+  - screen
+  - seal
+  - shaft
+  - strainer
+  see: Indicates air entering the system, likely due to a failed shaft seal.
+- match:
+  - suction line
+  - lake edge
+  see: Coupling at lake edge shows moisture, indicating a leaky joint.
+- match:
+  - filter screens
+  - dirty
+  see: Existing filters were heavily clogged, restricting water flow.
+- match:
+  - murky water
+  - water quality
+  see: Poor water clarity contributed to rapid filter fouling and prime loss.
+- match:
+  - 60’ suction line
+  - 4” diameter
+  see: Long, narrow intake path increases risk of clogging in poor water conditions.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

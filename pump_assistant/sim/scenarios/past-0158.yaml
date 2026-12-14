@@ -1,0 +1,45 @@
+id: past-0158
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 158
+  type: industrial
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump motor removed. New motor installed but breaker continues to trip on startup.
+opening: I'm at the pump. Pump motor removed.
+truth:
+  fault: The new motor has an internal short causing excessive current draw, tripping the breaker during startup.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - breaker trips on start-up
+  see: Breaker immediately trips when power is applied to the motor.
+- match:
+  - new motor installed
+  see: Motor was replaced with a 7.5 HP, 230V, 1PH unit.
+- match:
+  - motor shorted
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: Motor resistance readings show near-zero ohms on windings, indicating internal short.
+- match:
+  - wiring check
+  see: Wiring connections are secure and correct; no damage observed.
+- match:
+  - mechanical seal
+  - gasket
+  see: Seal and gasket replaced, but not related to electrical issue.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

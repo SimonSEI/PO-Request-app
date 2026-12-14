@@ -1,0 +1,54 @@
+id: past-0022
+title: Irrigation Pump Overheating and Electrical Surge at Fountain
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 22
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump breaker tripped, pump runs for 7 seconds then trips again. Low water flow from hose bib. Signs of electrical
+  damage at adjacent fountain panel.
+opening: I'm at the pump. Pump breaker tripped, pump runs for 7 seconds then trips again.
+truth:
+  fault: The pump tripped the breaker due to a clogged intake filter restricting suction, causing motor overload and overheating.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - breaker tripped
+  - reset breaker
+  see: Breaker trips immediately after reset, indicating a fault in the circuit.
+- match:
+  - pump runs 7 seconds
+  - motor overheats
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Short runtime suggests motor is drawing excessive current due to restricted flow.
+- match:
+  - no water from hose bib
+  - suction line issue
+  see: No proper water delivery at pump head indicates a suction-side blockage.
+- match:
+  - intake filters
+  - clogged intake
+  see: Filters are likely dirty or obstructed, restricting flow to the pump.
+- match:
+  - burnt odor
+  - electrical surge
+  - disconnected wires
+  see: Fountain panel shows signs of electrical damage and improper wiring.
+- match:
+  - coiled wires
+  - tape connections
+  see: Improper wire handling in junction box suggests unsafe electrical work.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

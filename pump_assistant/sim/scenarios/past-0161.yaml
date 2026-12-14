@@ -1,0 +1,43 @@
+id: past-0161
+title: Pump Lost Prime After Wet Check
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 161
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump station was found with no water flow, and the system had lost prime.
+opening: I'm at the pump. The pump station was found with no water flow, and the system had lost prime.
+truth:
+  fault: The 4” check valve failed, allowing water to drain back into the well and causing the pump to lose prime.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - lost prime
+  see: Pump failed to re-prime after shutdown.
+- match:
+  - check valve
+  - drain back
+  - foot valve
+  see: 4” check valve on suction line was not sealing.
+- match:
+  - no water flow
+  - dry pump
+  see: Pump ran dry with no water entering the system.
+- match:
+  - backflow
+  - drained back
+  see: Water drained from the suction line after shutdown.
+- match:
+  - suction side
+  see: Check valve located on the intake side of pump was defective.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

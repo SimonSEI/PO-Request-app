@@ -1,0 +1,49 @@
+id: past-0058
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 58
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The system had been losing prime multiple times.
+opening: I'm at the pump. The system had been losing prime multiple times.
+truth:
+  fault: The pump motor seized due to repeated loss of prime caused by an inefficient suction line path.
+  diagnosis_any:
+  - bearing|seiz|bind|locked|won'?t turn|stiff|grind
+reveals:
+- match:
+  - locked up
+  see: Motor is not turning, no power draw detected.
+- match:
+  - loss of prime
+  - suction line path
+  see: Client reported prior issues with suction line routing and frequent priming failures.
+- match:
+  - pump not starting
+  - no flow
+  see: No water movement observed at pump outlet despite power being on.
+- match:
+  - suction line
+  - rerouting
+  see: Suction line is long and convoluted, likely causing air ingress during operation.
+- match:
+  - check valve
+  - flow filter
+  see: Existing check valve may be failing; flow filter was present but not inspected.
+- match:
+  - bearing
+  - noise
+  - shaft
+  - spin
+  see: The pump motor seized due to repeated loss of prime caused by an inefficient suction line path.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

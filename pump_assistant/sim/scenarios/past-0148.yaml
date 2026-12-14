@@ -1,0 +1,47 @@
+id: past-0148
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 148
+  type: commercial
+  drive: Yaskawa P1000
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station is off with no alarms. VFD keyboard intermittently displays operator error and prevents access to settings.
+opening: I'm at the pump. Pump station is off with no alarms.
+truth:
+  fault: The VFD keyboard is failing intermittently, preventing access to parameters and causing operational issues.
+  diagnosis_any:
+  - (vfd|drive|keypad|keyboard|fan)[^.]{0,40}(bad|fail|faulty|defective|damag|blown|replace|dead|short)|replace the (vfd|drive)|blown|cooling
+    fan
+reveals:
+- match:
+  - no alarms
+  - 'off'
+  see: Pump station is powered but not operating.
+- match:
+  - auto power run
+  - parameter
+  see: Parameter for automatic restart after power loss was not set.
+- match:
+  - keyboard
+  - operator error
+  see: VFD keyboard intermittently shows operator error and blocks parameter access.
+- match:
+  - intermittent
+  - not working correctly
+  - drive
+  - keypad
+  - vfd
+  see: Keyboard input fails during operation, preventing control adjustments.
+- match:
+  - recommend replacing VFD
+  see: Tech recommends replacement due to worsening reliability of the current unit.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

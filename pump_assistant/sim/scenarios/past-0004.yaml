@@ -1,0 +1,53 @@
+id: past-0004
+title: Breaker or drive keeps tripping
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 4
+  type: residential
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: 'Pump stations 1 and 2 are offline. Pump #3 is running alone. Pump #1 shows under-volt error on drive, pump #2 shows
+  over-volt error on drive. Electrical panel has signs of overheating near breaker for pump #1.'
+opening: I'm at the pump. Pump stations 1 and 2 are offline.
+truth:
+  fault: 'Pump #1''s under-volt message is caused by a faulty breaker with a bad connection in the electrical panel, while
+    pump #2''s over-volt message results from a locked motor requiring replacement.'
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - under volt
+  - breaker
+  - connections
+  - splice
+  - wiring
+  see: Ohms test shows high resistance at breaker connection; visual inspection reveals discoloration and heat damage.
+- match:
+  - over volt
+  - locked motor
+  see: Motor draws excessive current during startup attempt; drive displays over-volt alarm immediately after power-on.
+- match:
+  - VFD error
+  - drive
+  see: Drive communication is stable but fails to initiate pump start due to fault codes.
+- match:
+  - electrical panel
+  - overheating
+  see: 'Panel shows signs of thermal stress near pump #1 circuit breaker.'
+- match:
+  - pump cycling
+  - mainline leak
+  see: Pumps cycle frequently despite no active irrigation; pressure drops suggest possible underground leakage.
+- match:
+  - timer programming
+  - scheduling
+  see: Multiple timers are set to run simultaneously, but only one zone can operate at a time due to limited pump capacity.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

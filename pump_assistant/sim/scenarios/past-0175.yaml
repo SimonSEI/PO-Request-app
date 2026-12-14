@@ -1,0 +1,52 @@
+id: past-0175
+title: Irrigation System Renovation - Pump Cycling Issue
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 175
+  type: residential
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is unplugged. System shows erratic cycling. Multiple zones need repair, and the well line has a leak. The pump
+  was pulled up for inspection.
+opening: I'm at the pump. Pump is unplugged.
+truth:
+  fault: The pump is cycling excessively because of a worn-out pressure switch and an undersized, leaking well line that causes
+    frequent low-pressure events.
+  diagnosis_any:
+  - pressure switch
+reveals:
+- match:
+  - unplugged pump
+  - cycling on and off
+  see: Pump was manually turned off due to erratic operation.
+- match:
+  - pressure gauge reading only to 60psi
+  see: Gauge is not accurate; indicates system may be operating beyond its rated pressure range.
+- match:
+  - leaking well line
+  - recent repair
+  see: Leak in the re-done well line causes intermittent low water pressure and pump cycling.
+- match:
+  - pressure tank 20 gallons
+  - 40/60psi switch
+  see: Tank is undersized for system demand; contributes to frequent pump starts.
+- match:
+  - worn valves
+  - multiple zone repairs
+  see: System has multiple failing components, increasing strain on the pump and contributing to cycling.
+- match:
+  - cycle stop valve not installed
+  see: No cycle stop valve present; allows continuous pump cycling during short irrigation cycles.
+- match:
+  - pressure switch
+  see: The pump is cycling excessively because of a worn-out pressure switch and an undersized, leaking well line that causes
+    frequent low-pressure events.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

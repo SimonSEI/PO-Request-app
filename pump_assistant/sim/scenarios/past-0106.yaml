@@ -1,0 +1,49 @@
+id: past-0106
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 106
+  type: lake
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump located in lake, control box near irrigation timer, breaker tripping on startup.
+opening: I'm at the pump. Pump located in lake, control box near irrigation timer, breaker tripping on startup.
+truth:
+  fault: The submersible pump motor is shorting internally, causing the circuit breaker to trip during startup.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - breaker trips on start
+  see: Breaker immediately trips when pump is energized.
+- match:
+  - pump in lake
+  see: Pump located submersibly in water, no visible damage above surface.
+- match:
+  - control box near timer
+  see: Control box is dry and shows no signs of moisture or corrosion.
+- match:
+  - wiring to pump
+  see: Pump wiring appears intact, conduit runs properly to lake edge.
+- match:
+  - no power at motor
+  see: No voltage detected at motor terminals after breaker trip.
+- match:
+  - motor hums then trips
+  see: Motor attempts to start with a humming sound before tripping breaker.
+- match:
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: The submersible pump motor is shorting internally.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

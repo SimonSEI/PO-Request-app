@@ -1,0 +1,50 @@
+id: past-0046
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 46
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Client reported pump would not hold prime.
+opening: I'm at the pump. Client reported pump would not hold prime.
+truth:
+  fault: The pump failed due to worn bearings and loss of prime caused by missing check valve.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+  - bearing|seiz|bind|locked|won'?t turn|stiff|grind
+reveals:
+- match:
+  - motor noisy
+  - bearing
+  - check valve
+  - drain back
+  - foot valve
+  - noise
+  - shaft
+  - spin
+  see: Noisy motor indicates bearing wear.
+- match:
+  - lose prime immediately
+  see: Pump loses prime quickly, indicating no check valve or seal failure.
+- match:
+  - no check valve installed
+  see: System lacks a check valve, allowing water to drain back into well.
+- match:
+  - 2 inch well
+  see: Shallow well limits pump performance and increases risk of loss of prime.
+- match:
+  - primed the pump
+  see: Pump could be primed but lost prime immediately after shutdown.
+- match:
+  - recent breaker replacement
+  see: Breaker tripped during installation, possibly due to motor load or wiring issue.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

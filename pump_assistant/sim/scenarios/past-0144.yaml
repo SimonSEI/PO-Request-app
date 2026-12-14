@@ -1,0 +1,43 @@
+id: past-0144
+title: Pump noisy and running rough
+category: pump_wear
+source: past_call
+site:
+  name: Sim Past Site 144
+  type: irrigation
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives to find a noisy motor running with visible vibration. The pump is operational.
+opening: I'm at the pump. Tech arrives to find a noisy motor running with visible vibration.
+truth:
+  fault: The motor bearings are worn out, causing excessive noise and vibration during operation.
+  diagnosis_any:
+  - bearing|seiz|bind|locked|won'?t turn|stiff|grind
+reveals:
+- match:
+  - noise
+  - grinding
+  - bearing
+  - shaft
+  - spin
+  see: Loud grinding sound coming from the motor housing
+- match:
+  - vibration
+  see: Visible shaking of the motor base and surrounding equipment
+- match:
+  - bearing
+  see: Motor runs but shows signs of mechanical wear on rotating components
+- match:
+  - motor
+  see: No visible damage to wiring or connections, but motor is hot to touch
+- match:
+  - operation
+  see: Pump continues to run but with reduced efficiency and increased energy draw
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

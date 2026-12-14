@@ -1,0 +1,48 @@
+id: past-0048
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 48
+  type: well_pump
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is not operating, but after resetting the control box and tightening connections, it starts working again. Amps
+  are normal (31-32A), voltage is stable at 240V, and pump is in auto mode.
+opening: I'm at the pump. Pump is not operating, but after resetting the control box and tightening connections, it starts
+  working again.
+truth:
+  fault: The pressure switch contacts are corroded, causing intermittent operation and cycling failures.
+  diagnosis_any:
+  - pressure switch
+reveals:
+- match:
+  - pressure switch needs to be replaced
+  - two of the contacts are corroded
+  - corroded and need to be replaced
+  - pressure switch
+  see: The pressure switch shows visible corrosion on internal contacts.
+- match:
+  - pump starts after resetting box
+  - not operating initially
+  see: Resetting the control box temporarily restores function, indicating a fault in the control circuit.
+- match:
+  - amps 31-32A
+  - voltage 240V
+  see: Electrical readings are normal, ruling out motor or power issues.
+- match:
+  - pump in auto mode
+  - operating normally
+  see: Pump runs correctly once the switch functions properly.
+- match:
+  - discharge pump working
+  - amps 32.6A
+  see: When operational, the system performs as expected with stable readings.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

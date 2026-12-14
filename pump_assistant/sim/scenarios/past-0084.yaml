@@ -1,0 +1,48 @@
+id: past-0084
+title: Pump not working right
+category: other_past_call
+source: past_call
+site:
+  name: Sim Past Site 84
+  type: well
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump has been removed from the well.
+opening: I'm at the pump. The pump has been removed from the well.
+truth:
+  fault: The motor was wired for single-phase operation instead of three-phase, causing damage and requiring replacement.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+  - volt|single.?phas|phase|power supply|utility|no power|lost power
+reveals:
+- match:
+  - wiring
+  - connections
+  - power supply
+  - splice
+  - voltage
+  - volts
+  see: Single wire connected to the pump motor terminal
+- match:
+  - motor
+  see: Motor shows signs of overheating and burn marks on windings
+- match:
+  - starter
+  see: Starter is rated for three-phase operation but only single-phase power is supplied
+- match:
+  - power supply
+  see: Panel has three-phase input, but the pump receives only one phase
+- match:
+  - pump specs
+  see: Pump motor nameplate specifies 3 HP, 208V, 3 PH operation
+- match:
+  - installation
+  see: Existing drop cable is a single conductor instead of three conductors
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

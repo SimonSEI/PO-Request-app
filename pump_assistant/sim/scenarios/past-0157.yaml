@@ -1,0 +1,44 @@
+id: past-0157
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 157
+  type: lake
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station with VFD tripping.
+opening: I'm at the pump. Pump station with VFD tripping.
+truth:
+  fault: The 25HP submersible motor is shorted due to internal insulation failure.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - VFD tripping
+  see: Trip occurred on overcurrent protection
+- match:
+  - excavation
+  see: Motor removed from lake bank
+- match:
+  - motor inspection
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: Internal windings show signs of burnout
+- match:
+  - electrical test
+  see: Low resistance between phases and ground
+- match:
+  - pump end
+  see: Existing pump housing intact, no damage noted
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

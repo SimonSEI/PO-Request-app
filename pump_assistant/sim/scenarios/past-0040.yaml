@@ -1,0 +1,46 @@
+id: past-0040
+title: Pump Station with No Power and Ruptured Pressure Tank
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 40
+  type: commercial
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: View flow heavily built up with algae growth, pressure tank ruptured.
+opening: I'm at the pump. View flow heavily built up with algae growth, pressure tank ruptured.
+truth:
+  fault: The motor failed due to overheating caused by a clogged view flow restricting water intake and cooling.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - plug pulled out of disconnect
+  see: No power to the system
+- match:
+  - view flow heavily built up with algae growth
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Restricted water flow into pump
+- match:
+  - pressure tank ruptured
+  see: Excessive pressure or mechanical failure
+- match:
+  - high ohm readings on motor
+  see: Motor winding damage
+- match:
+  - main start resets trip
+  see: Short circuit or overload in motor
+- match:
+  - no power to pump
+  see: Power supply interrupted at disconnect
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,49 @@
+id: past-0129
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 129
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is holding prime, but the homeowner reported it lost prime earlier.
+opening: I'm at the pump. Pump is holding prime, but the homeowner reported it lost prime earlier.
+truth:
+  fault: A clogged intake filter and a snail blockage in the check valve prevented proper suction, causing loss of prime.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - filter
+  - check valve
+  - drain back
+  - foot valve
+  - intake
+  - screen
+  - strainer
+  see: 50% of veins clogged, debris removed
+- match:
+  - check valve
+  see: snail trapped in seal, obstructing flow
+- match:
+  - suction line
+  see: debris and snails found near lake intake
+- match:
+  - pump prime
+  see: holds after cleaning and re-prime
+- match:
+  - lake source
+  see: organic debris common in raw water sources
+- match:
+  - follow-up
+  see: prime maintained after 10 minutes, no loss detected
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

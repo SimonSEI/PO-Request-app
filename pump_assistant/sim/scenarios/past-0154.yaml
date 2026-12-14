@@ -1,0 +1,45 @@
+id: past-0154
+title: Irrigation Pump Motor Failure After Storm Flooding
+category: leak
+source: past_call
+site:
+  name: Sim Past Site 154
+  type: irrigation
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station with flooded area around the motor enclosure. Wet ground and standing water nearby.
+opening: I'm at the pump. Pump station with flooded area around the motor enclosure.
+truth:
+  fault: The motor was submerged in floodwater during the storm, causing a short circuit and failure.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - wet ground
+  - standing water
+  see: Water present around pump station
+- match:
+  - motor enclosure
+  see: Wet, damaged motor housing with signs of submersion
+- match:
+  - electrical connections
+  see: Corrosion and moisture on wiring terminals
+- match:
+  - motor insulation
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: Low resistance reading indicating short circuit
+- match:
+  - pump operation
+  see: Pump not starting or tripping immediately
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,53 @@
+id: past-0066
+title: Irrigation System Alarms and Periodic Pump Activation
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 66
+  type: park
+  drive: two_wire
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: 'Pump station in full shutdown due to high current readings. System intermittently activating zone #5, causing pump
+  cycling. Control panel reset button was pressed and needed resetting.'
+opening: I'm at the pump. Pump station in full shutdown due to high current readings.
+truth:
+  fault: A faulty connection at a buried splice box near the walkway caused intermittent high current draw, triggering alarms
+    and periodic pump startup.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - high current
+  - decoder module
+  see: High current readings displayed at timer screen, indicating electrical anomaly in field circuit.
+- match:
+  - reset button
+  - pump station
+  see: Control panel reset button was pressed and needed resetting, suggesting repeated fault triggering.
+- match:
+  - 'zone #5'
+  - periodic activation
+  see: 'Zone #5 activated intermittently, causing pump to turn on without scheduled irrigation.'
+- match:
+  - wire tracking
+  - splice box
+  - connections
+  - splice
+  - wiring
+  see: Wire path traced to buried splice box near bench at circular plant bed; faulty connection found.
+- match:
+  - disconnected wires
+  - current readings
+  see: Disconnecting two-wire paths at splice box eliminated high current, confirming fault location.
+- match:
+  - zone valves
+  - decoder readings
+  see: 90% of zone decoders showed higher than normal milliamp readings across system.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

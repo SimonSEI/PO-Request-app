@@ -1,0 +1,48 @@
+id: past-0132
+title: Pump not working right
+category: other_past_call
+source: past_call
+site:
+  name: Sim Past Site 132
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: No movement when power applied.
+opening: I'm at the pump. No movement when power applied.
+truth:
+  fault: The pump motor was seized due to prolonged inactivity and moisture exposure after recent rains.
+  diagnosis_any:
+  - bearing|seiz|bind|locked|won'?t turn|stiff|grind
+reveals:
+- match:
+  - motor
+  - seized
+  see: Motor does not turn when power is applied
+- match:
+  - not working
+  see: No pump operation despite power being on
+- match:
+  - recent rains
+  - shutdown
+  see: System was off for an extended period after heavy rain
+- match:
+  - no movement
+  see: Pump shaft does not rotate manually or electrically
+- match:
+  - power
+  - applied
+  see: Power is present at the pump but no motor response
+- match:
+  - bearing
+  - noise
+  - shaft
+  - spin
+  see: The pump motor was seized due to prolonged inactivity and moisture exposure after recent rains.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

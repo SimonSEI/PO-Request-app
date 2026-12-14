@@ -1,0 +1,52 @@
+id: past-0031
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 31
+  type: residential
+  drive: irrigation
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump running but not sucking water. Suction line fitting repaired, pump still not priming.
+opening: I'm at the pump. Pump running but not sucking water.
+truth:
+  fault: The pump is unable to prime because the intake is clogged with weeds and debris from the lake filters.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - suction line
+  - weeds
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Diver found significant weed buildup around lake filters and screens dislodged
+- match:
+  - pump running
+  - no water flow
+  see: Pump operating but not moving water, indicating no suction
+- match:
+  - filters
+  - clogged
+  see: Lake filter screens are coming off and clogged with vegetation
+- match:
+  - pressure switch
+  - stuck
+  see: Pressure switch may be stuck due to lack of flow from blocked intake
+- match:
+  - no floats
+  - suction line
+  see: No float installed at end of suction line, increasing risk of dry running
+- match:
+  - pump damage
+  - dry run
+  see: Pump likely damaged from prolonged operation without water due to clogged intake
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

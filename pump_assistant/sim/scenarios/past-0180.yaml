@@ -1,0 +1,62 @@
+id: past-0180
+title: Pump won't run
+category: wont_run
+source: past_call
+site:
+  name: Sim Past Site 180
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is not running, and the discharge pipe shows signs of overheating. The suction line is partially submerged.
+opening: I'm at the pump. The pump is not running, and the discharge pipe shows signs of overheating.
+truth:
+  fault: The discharge side pipe overheated due to prolonged operation without proper priming caused by a clogged intake and
+    improper check valve placement allowing air ingress.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+  - (suction|intake)[^.]{0,40}(leak|hole|crack|air|loose|disconnect|compromised)|air (leak|ingress|is getting in|getting in|in
+    the (suction|line))|vacuum leak|(leak|hole|crack)[^.]{0,30}(suction|intake)|sucking air|loose[^.]{0,25}(fitting|nipple)|disconnect[^.]{0,30}suction|crack(ed)?[^.]{0,20}(fitting|adapter|pipe)
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - discharge pipe
+  - overheated
+  see: The discharge pipe is discolored and warm to touch, indicating excessive friction or dry running.
+- match:
+  - suction line
+  - filters
+  - debris
+  - air leak
+  - check valve
+  - drain back
+  - filter
+  - fittings
+  - foot valve
+  - intake
+  - joints
+  - screen
+  see: The suction line has visible sediment and organic matter clogging the intake screen.
+- match:
+  - check valve
+  - relocated
+  see: The check valve is positioned too close to the pump, allowing air into the system during startup.
+- match:
+  - priming
+  - pump not starting
+  see: The pump fails to prime and cycles without building pressure.
+- match:
+  - suction line
+  - submerged
+  see: The suction line is partially out of water, reducing effective intake volume.
+- match:
+  - lake screens
+  - filters
+  see: No lake screens are installed at the intake point to prevent debris entry.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

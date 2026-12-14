@@ -1,0 +1,56 @@
+id: past-0149
+title: Breaker or drive keeps tripping
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 149
+  type: commercial
+  drive: Yaskawa IQ
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Burn marks, and the breaker trips immediately upon power-up. The unit emits a burning smell.
+opening: I'm at the pump. Burn marks, and the breaker trips immediately upon power-up.
+truth:
+  fault: The VFD internally shorted due to electrical failure, causing repeated breaker trips and arcing that resulted in
+    flame damage.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+  - (vfd|drive|keypad|keyboard|fan)[^.]{0,40}(bad|fail|faulty|defective|damag|blown|replace|dead|short)|replace the (vfd|drive)|blown|cooling
+    fan
+reveals:
+- match:
+  - flame
+  - burn marks
+  - smell of burning
+  - drive
+  - insulation
+  - keypad
+  - megger
+  - ohms
+  - vfd
+  - winding
+  see: The VFD control box shows physical damage and charring, indicating internal arcing.
+- match:
+  - breaker trips immediately
+  - no power to pump
+  see: Power is not sustained; the breaker trips as soon as it's closed.
+- match:
+  - replaced breaker/fuse
+  - same issue after replacement
+  see: The new breaker fails immediately, indicating a fault downstream in the system.
+- match:
+  - VFD control box
+  - electrical failure
+  see: The VFD is not responding and shows signs of catastrophic electrical failure.
+- match:
+  - pump service call
+  - no water in office buildings
+  see: Pump system is offline, causing loss of water supply to the building.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

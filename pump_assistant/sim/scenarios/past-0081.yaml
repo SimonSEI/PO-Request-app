@@ -1,0 +1,58 @@
+id: past-0081
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 81
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is not priming, vacuum pump pulls air but no water from the suction line. Suction and discharge lines appear
+  melted. No visible leak on surface.
+opening: I'm at the pump. The pump is not priming, vacuum pump pulls air but no water from the suction line.
+truth:
+  fault: A clogged intake due to a broken 1” pipe near the lake and missing check valve caused loss of prime and inability
+    to maintain suction.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - suction line
+  - vacuum pump pulling air
+  see: No water flow from suction line, indicating loss of prime.
+- match:
+  - melted lines
+  - pump area
+  see: Suction and discharge lines melted near the pump housing.
+- match:
+  - digging
+  - broken pipe
+  see: A 1” pipe broken near lake, likely source of air ingress.
+- match:
+  - no check valve
+  - pump cycling
+  - check valve
+  - drain back
+  - filter
+  - foot valve
+  - intake
+  - screen
+  - strainer
+  see: No check valve installed in suction line, allowing water to drain back.
+- match:
+  - tree removal
+  - invisible dog fence
+  see: Recent landscaping activity near lake area may have damaged underground pipe.
+- match:
+  - filter
+  - flow restriction
+  see: No filter present in suction line, increasing risk of debris clogging intake.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

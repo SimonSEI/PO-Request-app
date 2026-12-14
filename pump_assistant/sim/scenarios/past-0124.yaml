@@ -1,0 +1,47 @@
+id: past-0124
+title: Pump Overheating and Failure to Shut Off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 124
+  type: commercial
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is running but not shutting off. The suction and discharge lines were replumbed due to overheating. The
+  pump makes a strange noise, possibly from worn bearings.
+opening: I'm at the pump. The pump is running but not shutting off.
+truth:
+  fault: The pressure switch contacts are burned out, preventing the pump from shutting off, which caused overheating and
+    bearing wear due to rapid cycling.
+  diagnosis_any:
+  - pressure switch
+reveals:
+- match:
+  - pump running continuously
+  see: Pump does not shut off when pressure is reached
+- match:
+  - pressure switch replaced
+  see: New switch installed due to failure
+- match:
+  - unusual noise
+  see: Bearing wear observed in video, likely from prolonged operation
+- match:
+  - overheating
+  see: Suction and discharge lines replumbed after overheating
+- match:
+  - no cycling
+  see: No zone activation causes pump to cycle; system runs normally otherwise
+- match:
+  - hose bib removed
+  see: Hose used for fountain filling identified as a cause of misuse
+- match:
+  - pressure switch
+  see: The pressure switch contacts are burned out.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

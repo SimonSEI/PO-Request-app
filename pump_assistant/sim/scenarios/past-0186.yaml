@@ -1,0 +1,49 @@
+id: past-0186
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 186
+  type: commercial
+  drive: Yaskawa
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station no power to pump system.
+opening: I'm at the pump. Pump station no power to pump system.
+truth:
+  fault: A power surge caused blown resistors in the VFD, rendering it non-functional.
+  diagnosis_any:
+  - (vfd|drive|keypad|keyboard|fan)[^.]{0,40}(bad|fail|faulty|defective|damag|blown|replace|dead|short)|replace the (vfd|drive)|blown|cooling
+    fan
+  - surge|lightning|spike|storm|transient|utility
+reveals:
+- match:
+  - no power
+  - pump not starting
+  see: Pump station is unresponsive, no indication of VFD operation.
+- match:
+  - VFD inspection
+  - resistors
+  see: Visual check shows damaged components inside the VFD enclosure.
+- match:
+  - factory repair
+  - sent for evaluation
+  see: VFD was removed and sent to manufacturer; returned as beyond economical repair.
+- match:
+  - new VFD
+  - 69 AMP
+  see: Replacement unit ordered, including installation and programming.
+- match:
+  - drive
+  - keypad
+  - lightning
+  - surge
+  - vfd
+  see: A power surge caused blown resistors in the VFD.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

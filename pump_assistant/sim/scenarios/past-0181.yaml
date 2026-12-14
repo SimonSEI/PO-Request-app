@@ -1,0 +1,44 @@
+id: past-0181
+title: Low pressure or flow
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 181
+  type: residential
+  drive: manual
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives to find the injection pump not priming and no water flow from the system. Signs of burning.
+opening: I'm at the pump. Tech arrives to find the injection pump not priming and no water flow from the system.
+truth:
+  fault: The control box is burned out, preventing power delivery to the injection pump motor.
+  diagnosis_any:
+  - control box|relay
+reveals:
+- match:
+  - control box
+  - burned
+  - relay
+  see: Control box is visibly damaged with burn marks and no indicator lights.
+- match:
+  - not priming
+  see: No water flow from the injection pump despite system activation.
+- match:
+  - power
+  - breaker
+  see: Breaker is not tripped, but no power reaches the pump motor.
+- match:
+  - fuse
+  - 250V
+  see: Fuses were replaced previously; however, this did not resolve the issue.
+- match:
+  - chemical tank
+  - 7.5 gallons
+  see: Tank has correct chemical volume but no injection occurs.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

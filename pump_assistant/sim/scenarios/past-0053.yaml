@@ -1,0 +1,49 @@
+id: past-0053
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 53
+  type: school
+  drive: single phase
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump control panel is tripped, and the motor does not start. The site has a well system with a submersible pump.
+opening: I'm at the pump. The pump control panel is tripped, and the motor does not start.
+truth:
+  fault: The motor was found to be shorted due to internal winding failure.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - control panel
+  - tripped
+  see: Breaker is tripped and will not reset.
+- match:
+  - motor
+  - not starting
+  see: Motor does not turn on when power is applied.
+- match:
+  - voltage test
+  - motor terminals
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: No voltage detected at motor leads, indicating open or shorted circuit.
+- match:
+  - insulation resistance
+  - megger test
+  see: Low insulation reading between windings and ground.
+- match:
+  - visual inspection
+  - motor housing
+  see: No signs of external damage, but motor is hot to touch after brief power attempt.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

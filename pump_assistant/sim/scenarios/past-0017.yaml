@@ -1,0 +1,45 @@
+id: past-0017
+title: No Power After Replacing Franklin Electric Box
+category: wont_run
+source: past_call
+site:
+  name: Sim Past Site 17
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Control box shows no power. Voltage reading is 100V instead of 240V.
+opening: I'm at the pump. Control box shows no power.
+truth:
+  fault: The main breaker was tripped and only providing 100V due to a loose connection, preventing proper power delivery
+    to the pump control.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - no power at control box
+  see: Control box shows no operation.
+- match:
+  - 100v reading
+  see: Voltage is half of expected 240V.
+- match:
+  - breaker
+  - loose
+  - connections
+  - splice
+  - wiring
+  see: Homeowner reports breaker was loose and now fixed.
+- match:
+  - after replacement
+  see: Power issue occurred after new control box installation.
+- match:
+  - 240v
+  - expected
+  see: System requires 240V to operate properly.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

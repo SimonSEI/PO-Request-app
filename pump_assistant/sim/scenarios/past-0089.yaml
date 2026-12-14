@@ -1,0 +1,44 @@
+id: past-0089
+title: Pump Cycling and Pressure Drop Investigation
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 89
+  type: funeral_home
+  drive: 3hp_franklin_deluxe
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrived to find the pump system operating normally after replacement of control box, pressure tank, switch,
+  and gauge. System was tested with only 9 out of 19 zones activating. Pressure was observed dropping every 2.5 minutes.
+opening: I'm at the pump. Tech arrived to find the pump system operating normally after replacement of control box, pressure
+  tank, switch, and gauge.
+truth:
+  fault: A faulty check valve in the well is allowing water to backflow, causing pressure loss and pump cycling.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - pressure dropping every 2-1/2 minutes
+  - check valve
+  - drain back
+  - foot valve
+  see: Pressure decay indicates a leak or backflow in the system.
+- match:
+  - installed 2” pvc valve to isolate main line
+  see: Isolating the line stopped pressure loss, confirming the issue is downstream.
+- match:
+  - only 9 zones activated
+  see: Inconsistent zone activation suggests system instability due to cycling or low pressure.
+- match:
+  - some zones have good ohms reading and some not
+  see: Electrical issues may be secondary; primary issue is mechanical/pressure-related.
+- match:
+  - wet tech was working in the pump
+  see: Previous work focused on control components, but root cause lies deeper.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

@@ -1,0 +1,44 @@
+id: past-0024
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 24
+  type: residential
+  drive: electrical
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: System appears to be wired correctly but still trips.
+opening: I'm at the pump. System appears to be wired correctly but still trips.
+truth:
+  fault: The pump start relay is drawing excessive current, causing the breaker to trip due to an internal short or overload.
+  diagnosis_any:
+  - control box|relay
+reveals:
+- match:
+  - breaker trips
+  see: Breaker trips immediately when power is applied.
+- match:
+  - amps reading
+  see: Amps read 9 at startup, which is abnormally high for a 1HP pump.
+- match:
+  - relay wiring
+  see: Wiring appears correct and secure with no visible damage.
+- match:
+  - controller readings
+  see: Controller shows off readings but system not operating properly.
+- match:
+  - pump operation
+  see: Pump does not start, indicating a failure in the starting circuit.
+- match:
+  - relay condition
+  - control box
+  - relay
+  see: Relay appears to be physically intact with no signs of burn or damage.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

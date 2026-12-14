@@ -1,0 +1,51 @@
+id: past-0078
+title: Breaker or drive keeps tripping
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 78
+  type: residential
+  drive: 1-phase
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Found the pump was not running, pressure switch tripped, and there was a visible leak near the wellhead. The motor
+  appeared to be hot and smelled burnt.
+opening: I'm at the pump. Found the pump was not running, pressure switch tripped, and there was a visible leak near the wellhead.
+truth:
+  fault: The motor failed due to overheating caused by a combination of a leaking well casing and prolonged operation under
+    high load.
+  diagnosis_any:
+  - motor[^.]{0,30}(bad|fail|dead|burn|shot|gone|worn|damag|replace)|(bad|failed|dead|burn(ed|t)?|worn) [^.]{0,10}motor|replace
+    the motor|new motor
+reveals:
+- match:
+  - leak near wellhead
+  see: Water seepage around the well seal and pipe connection
+- match:
+  - burnt smell
+  see: Strong odor of overheated insulation on motor housing
+- match:
+  - motor hot to touch
+  see: Motor surface temperature exceeded normal operating range
+- match:
+  - pressure switch tripped
+  see: Switch in off position with no pressure build-up
+- match:
+  - no water flow
+  see: No output from pump despite power being supplied
+- match:
+  - pump cycling rapidly
+  see: Motor starts and stops repeatedly within seconds
+- match:
+  - amps
+  - megger
+  - motor
+  see: The motor failed due to overheating caused by a combination of a leaking well casing and prolonged operation under
+    high load.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

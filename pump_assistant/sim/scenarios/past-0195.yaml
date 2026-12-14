@@ -1,0 +1,50 @@
+id: past-0195
+title: Pump won't run
+category: wont_run
+source: past_call
+site:
+  name: Sim Past Site 195
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump station is offline, control box shows no power, and the well pit appears dry with no water level visible.
+opening: I'm at the pump. The pump station is offline, control box shows no power, and the well pit appears dry with no water
+  level visible.
+truth:
+  fault: The submersible pump and motor were found to be worn out and failed due to prolonged operation under high load.
+  diagnosis_any:
+  - motor[^.]{0,30}(bad|fail|dead|burn|shot|gone|worn|damag|replace)|(bad|failed|dead|burn(ed|t)?|worn) [^.]{0,10}motor|replace
+    the motor|new motor
+reveals:
+- match:
+  - control box
+  - no power
+  see: Control box shows no power input or output.
+- match:
+  - well pit
+  - dry
+  see: Well pit is dry with no water present, indicating pump failure to draw water.
+- match:
+  - pump station
+  - offline
+  see: Pump station remains offline despite power being available at the main panel.
+- match:
+  - motor
+  - worn
+  see: Motor shows signs of internal wear and overheating upon inspection.
+- match:
+  - failed
+  see: Pump impeller is damaged and unable to generate flow.
+- match:
+  - amps
+  - megger
+  - motor
+  see: The submersible pump and motor were found to be worn out and failed due to prolonged operation under high load.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

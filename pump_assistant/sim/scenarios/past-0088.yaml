@@ -1,0 +1,44 @@
+id: past-0088
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 88
+  type: well
+  drive: 1 PH
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Breaker replaced, control box swapped, and drawing over 100 amps.
+opening: I'm at the pump. Breaker replaced, control box swapped, and drawing over 100 amps.
+truth:
+  fault: The motor is grounded, causing excessive current draw and tripping the breaker.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - amperage over 100 amps
+  see: Motor draws excessive current during operation.
+- match:
+  - motor grounded
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: Insulation failure in motor windings to ground.
+- match:
+  - breaker tripped
+  see: Breaker trips under load due to high current draw.
+- match:
+  - control box swapped
+  see: Control system functional, but motor still draws excessive current.
+- match:
+  - no pump cycling issues
+  see: Pump runs continuously with high amperage, no mechanical cycling observed.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

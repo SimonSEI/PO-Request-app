@@ -1,0 +1,45 @@
+id: past-0118
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 118
+  type: commercial
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station not responding. Drive display not at Home Screen setting.
+opening: I'm at the pump. Pump station not responding.
+truth:
+  fault: The VFD drive was not in normal operating mode due to unauthorized button presses, preventing remote startup.
+  diagnosis_any:
+  - hand|manual|selector|auto|remote|local mode
+reveals:
+- match:
+  - drive display not at Home Screen
+  - hand
+  - mode
+  - selector
+  see: Drive was in a non-standard state, indicating manual intervention.
+- match:
+  - could not turn on remotely
+  see: Remote start failed due to incorrect drive configuration.
+- match:
+  - walked through drive settings
+  see: Tech confirmed the drive had been accessed and altered.
+- match:
+  - re-priming required
+  see: Pump needed priming after system was restored, indicating prior shutdown or loss of prime.
+- match:
+  - intake line floated
+  see: Initial concern about intake issue, but later ruled out as not the cause.
+- match:
+  - SCADA remote start attempt
+  see: Remote control system was used to diagnose and restart pump.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

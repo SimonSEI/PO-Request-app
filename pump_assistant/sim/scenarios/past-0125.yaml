@@ -1,0 +1,45 @@
+id: past-0125
+title: Pump Failure After Controller Power Restoration
+category: pump_wear
+source: past_call
+site:
+  name: Sim Past Site 125
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Controller cord unplugged, pump makes noise but does not spin, and connections are fried.
+opening: I'm at the pump. Controller cord unplugged, pump makes noise but does not spin, and connections are fried.
+truth:
+  fault: The motor burned out due to a failed capacitor after power was restored without proper startup procedures.
+  diagnosis_any:
+  - capacitor|start cap|\bcap\b
+reveals:
+- match:
+  - controller cord unplugged
+  see: Controller not powered
+- match:
+  - pump did not spin
+  see: No motor rotation
+- match:
+  - noise from motor
+  see: Motor attempting to start
+- match:
+  - capacitor and connections fried
+  see: Burnt components in pump control area
+- match:
+  - old and rusted controller
+  see: Potential electrical degradation
+- match:
+  - no test after repair
+  see: Cannot verify system function post-repair
+- match:
+  - capacitor
+  see: The motor burned out due to a failed capacitor after power was restored without proper startup procedures.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

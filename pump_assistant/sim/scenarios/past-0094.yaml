@@ -1,0 +1,43 @@
+id: past-0094
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 94
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is not running, no water pressure detected in the system.
+opening: I'm at the pump. Pump is not running, no water pressure detected in the system.
+truth:
+  fault: The motor failed due to mechanical wear shortly after being replaced under warranty.
+  diagnosis_any:
+  - motor[^.]{0,30}(bad|fail|dead|burn|shot|gone|worn|damag|replace)|(bad|failed|dead|burn(ed|t)?|worn) [^.]{0,10}motor|replace
+    the motor|new motor
+reveals:
+- match:
+  - amp reading of 100
+  see: Motor draws excessive current, indicating internal resistance or damage
+- match:
+  - new pump installed June 2023
+  - amps
+  - megger
+  - motor
+  see: Pump motor replaced less than six months ago
+- match:
+  - no water pressure
+  see: System shows no flow from the well
+- match:
+  - pump not running
+  see: No audible or visual signs of operation at the pump station
+- match:
+  - warranty work
+  see: Service request indicates this is a warranty claim for replacement parts
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

@@ -1,0 +1,50 @@
+id: past-0002
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 2
+  type: commercial
+  drive: VFD (Variable Frequency Drive)
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The new VFD was installed. The drive had to be removed and returned for evaluation after replacing fuses and capacitors.
+opening: I'm at the pump. The new VFD was installed.
+truth:
+  fault: The new VFD is defective and cannot maintain stable output voltage under load.
+  diagnosis_any:
+  - volt|single.?phas|phase|power supply|utility|no power|lost power
+reveals:
+- match:
+  - output voltage
+  - no power
+  - abnormal readings
+  - power supply
+  - voltage
+  - volts
+  see: Drive shows no stable output or erratic voltage levels.
+- match:
+  - fuses
+  - capacitors
+  - power supply
+  see: All external components tested and replaced; system is otherwise functional.
+- match:
+  - drive removed
+  - returned to manufacturer
+  see: Drive was taken out of service for factory evaluation due to persistent fault.
+- match:
+  - replaced components
+  - no improvement
+  see: No change in performance after replacing fuses and capacitors.
+- match:
+  - manufacturer
+  - evaluation
+  - repair center
+  see: Drive is under evaluation at manufacturer's facility for root cause analysis.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

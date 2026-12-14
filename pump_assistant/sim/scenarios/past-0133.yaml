@@ -1,0 +1,41 @@
+id: past-0133
+title: Water where it shouldn't be
+category: leak
+source: past_call
+site:
+  name: Sim Past Site 133
+  type: commercial
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station heated piping, and signs of recent replumbing work.
+opening: I'm at the pump. Pump station heated piping, and signs of recent replumbing work.
+truth:
+  fault: A worn mechanical seal is causing fluid leakage and overheating in the pump system.
+  diagnosis_any:
+  - \bseal
+reveals:
+- match:
+  - leaking seal
+  see: Fluid dripping from pump casing
+- match:
+  - heated piping
+  - seal
+  - shaft
+  see: Piping surface hot to touch, indicating friction or poor sealing
+- match:
+  - replumbing
+  see: Recent pipe modifications with visible joints and fittings
+- match:
+  - pump station
+  see: Stationary equipment with control panel and pump housing
+- match:
+  - concrete pad
+  see: Concrete base near well, slightly displaced
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

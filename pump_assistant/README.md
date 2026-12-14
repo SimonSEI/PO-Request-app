@@ -239,6 +239,12 @@ said that", stale/offline/suspended SCADA, bad readings, Argos name mismatch, tw
 `'NoneType' object is not subscriptable` error, SCADA write requests that must be refused) and anonymized past
 calls. `python sim/build_scenarios.py` regenerates the `gen-*` files; `python sim/import_past_calls.py export.json
 [--qwen]` scrubs a read-only Jobber export (names, phones, emails, addresses) into `sim/drafts/` for review.
+`python sim/review_drafts.py DRAFTS sim/scenarios --notes-dir PRIVATE_DIR` then checks every draft: names left in
+the notes (only staff who wrote note headers stay), a title/arrival that gives the cause away, answer patterns
+rebuilt from the root cause (never the symptom), the cause actually found in the job's notes (Qwen sometimes
+invents one for a routine visit), and the same job drafted twice. Kept scenarios go to `sim/scenarios` without
+their job notes, because this repository is public; full copies go to the private folder. Reviewer rulings are in
+`sim/review_overrides.yaml`. The `past-*` scenarios came from the first 200 drafts (96 kept).
 
 **API** (`Authorization: Bearer <SIM_API_KEY>`):
 

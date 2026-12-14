@@ -1,0 +1,44 @@
+id: past-0060
+title: Irrigation Pump Tripping Breaker
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 60
+  type: irrigation
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is running but tripping the breaker. Motor appears to be under load with unusual noise.
+opening: I'm at the pump. Pump is running but tripping the breaker.
+truth:
+  fault: Faulty bearings in the pump motor are causing excessive current draw, leading to breaker trips.
+  diagnosis_any:
+  - bearing|seiz|bind|locked|won'?t turn|stiff|grind
+reveals:
+- match:
+  - unusual noise
+  - grinding
+  - bearing
+  - noise
+  - shaft
+  - spin
+  see: Motor emits grinding sound during operation
+- match:
+  - breaker trip
+  see: Breaker trips immediately after startup
+- match:
+  - vibration
+  see: Pump shows excessive vibration when running
+- match:
+  - motor temperature
+  see: Motor housing is hot to touch after short run time
+- match:
+  - current draw
+  see: High amperage reading on motor during operation
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

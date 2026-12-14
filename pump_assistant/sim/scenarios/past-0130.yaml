@@ -1,0 +1,46 @@
+id: past-0130
+title: Pump System Breaker Tripping with Suspected Electrical Damage
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 130
+  type: residential
+  drive: irrigation
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: No one at home. System has no power to pump. Client rescheduled for later visit.
+opening: I'm at the pump. No one at home.
+truth:
+  fault: The junction box was submerged and wiring showed signs of overheating, causing breaker trips.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - junction box
+  - submerged
+  see: Box appeared to have been underwater, with damaged insulation and discoloration.
+- match:
+  - wiring connections
+  - heated up
+  - connections
+  - splice
+  - wiring
+  see: Wires showed signs of overheating; some were discolored and brittle.
+- match:
+  - voltage check
+  see: No voltage detected at pump location during inspection.
+- match:
+  - lightning strike
+  - history
+  see: Client mentioned a past lightning event in the area, possibly contributing to electrical damage.
+- match:
+  - breaker trip
+  - occasionally
+  see: Client reported breaker tripping intermittently before service call.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

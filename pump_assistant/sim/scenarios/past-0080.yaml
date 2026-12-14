@@ -1,0 +1,46 @@
+id: past-0080
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 80
+  type: lake
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Both pumps tripped, cycling, surging.
+opening: I'm at the pump. Both pumps tripped, cycling, surging.
+truth:
+  fault: The lake intake screen is severely undersized, causing restricted flow and pump cycling.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - intake screen
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: 2-inch plastic screen in 6-inch tube
+- match:
+  - pump cycling
+  see: cycling observed after reset
+- match:
+  - surging
+  see: pumps surging during operation
+- match:
+  - leaks
+  see: leaks in the field system
+- match:
+  - inspection
+  see: 'pump #1 pulled and inspected'
+- match:
+  - screen replacement
+  see: need to replace with 6-inch stainless steel screen
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

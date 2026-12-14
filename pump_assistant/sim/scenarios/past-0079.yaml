@@ -1,0 +1,56 @@
+id: past-0079
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 79
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump disconnected from wiring and piping. Switch installed. System tested and operational.
+opening: I'm at the pump. Pump disconnected from wiring and piping.
+truth:
+  fault: The original pump failed due to wear, accompanied by a corroded pressure switch and an aging pressure tank.
+  diagnosis_any:
+  - worn|wear|impeller|replace the pump|new pump|pump end|undersiz|oversiz|too (small|big)|wrong size
+  - pressure switch
+  - tank|air charge|pre-?charge|bladder|waterlog
+reveals:
+- match:
+  - power to pump
+  - pump doesn't respond
+  see: No motor activation despite power supply.
+- match:
+  - pressure switch
+  - corroded
+  - air charge
+  - amps
+  - impeller
+  - pump end
+  - tank
+  see: Visible corrosion on pressure switch contacts and housing.
+- match:
+  - pressure tank
+  - worn out
+  see: Tank shows signs of internal degradation and reduced capacity.
+- match:
+  - pump disconnected
+  - recover pump
+  see: Pump was removed from well due to failure, requiring full replacement.
+- match:
+  - zones 3 & 4
+  - zones 9 & 10
+  - don't cycle
+  see: Zones grouped to reduce cycling and extend system life.
+- match:
+  - tested
+  - all looks good
+  see: System pressure and operation confirmed functional post-installation.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

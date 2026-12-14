@@ -1,0 +1,48 @@
+id: past-0055
+title: Pump not working right
+category: other_past_call
+source: past_call
+site:
+  name: Sim Past Site 55
+  type: commercial
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump 1 is removed and inspected. Bolt deterioration, motor shaft sleeve damage, and housing corrosion. Pump cannot
+  be repaired in place.
+opening: I'm at the pump. Pump 1 is removed and inspected.
+truth:
+  fault: The pump’s impeller, shaft sleeve, and cast iron housings are severely worn, making repair impractical and replacement
+    necessary.
+  diagnosis_any:
+  - worn|wear|impeller|replace the pump|new pump|pump end|undersiz|oversiz|too (small|big)|wrong size
+reveals:
+- match:
+  - impeller
+  - wear rings
+  - amps
+  - pump end
+  see: Excessive clearance in impeller wear rings indicates significant degradation.
+- match:
+  - bolt
+  - deteriorated
+  see: Impeller bolt is corroded and requires machine tools to remove.
+- match:
+  - motor shaft
+  - sleeve
+  see: Shaft sleeve shows wear, requiring replacement.
+- match:
+  - housings
+  - cast iron
+  see: Cast iron housings exhibit structural degradation and pitting.
+- match:
+  - motor
+  - longevity
+  see: Motor age and condition suggest reduced operational lifespan.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

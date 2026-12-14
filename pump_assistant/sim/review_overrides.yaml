@@ -1,0 +1,48 @@
+# Reviewer rulings for sim/review_drafts.py, by draft id. Read by hand-review of each kept draft.
+# Staff who appear in the notes but never author a note header are passed with --staff (not kept here: this
+# repository is public).
+
+# Drafts that can't be a fair test, and why. "cause not found in the notes" = read against the job notes, the
+# drafted cause is only a plan, a parts list, a checklist or a guess there, never a finding (Qwen's invention).
+reject:
+  past-0010: "the cause is a guess in the notes (wear or blockage)"
+  past-0077: "a stuck-pump retrieval, not a diagnosis"
+  past-0098: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0110: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0114: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0116: "the visit is the end of an install: nothing to diagnose"
+  past-0121: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0134: "the arrival already says to replace the motor"
+  past-0150: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0151: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0155: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0156: "the tech arrives to install an already-chosen replacement: nothing to diagnose"
+  past-0167: "a design gap (no cycle-stop valve), not a fault the tech can find"
+  past-0190: "the cause is a guess in the notes (VFD and timer 'not synchronizing')"
+  past-0197: "the arrival is the answer (pump detached from the pipe)"
+  past-0005: "cause not found in the notes: the notes only plan to check the filters"
+  past-0009: "cause not found in the notes: the notes only say the pump was replaced"
+  past-0013: "cause not found in the notes: no wiring fault in the notes"
+  past-0039: "cause not found in the notes: the transmitter is only in a parts list"
+  past-0059: "cause not found in the notes: the notes only say pump and motor were replaced"
+  past-0061: "cause not found in the notes: 'grease motor bearings' is a maintenance checklist, not a finding"
+  past-0085: "cause not found in the notes: the GFI trips but no ground fault was found"
+  past-0086: "cause not found in the notes: no binding or debris in the notes"
+  past-0092: "cause not found in the notes: the notes only propose surge protection"
+  past-0096: "cause not found in the notes: no winding fault in the notes"
+  past-0102: "cause not found in the notes: the timer was only corroded on the outside; the cause stayed a guess"
+  past-0112: "cause not found in the notes: the notes are a parts list"
+  past-0139: "cause not found in the notes: 'check hydro-pneumatic tanks' is a maintenance checklist, not a finding"
+  past-0177: "cause not found in the notes: the notes only list the new filter"
+  past-0179: "cause not found in the notes: the notes only list new parts"
+  past-0189: "cause not found in the notes: the notes only list new parts"
+  past-0200: "cause not found in the notes: no casing piece in the notes"
+
+# The cause, where the fault's wording would pick the wrong one.
+causes:
+  past-0033: [breaker]          # a tripped breaker inside the starter cabinet, not the contactor
+  past-0038: [contactor]        # the stuck contactor held the pressure switch contacts open
+  past-0046: [check_valve, bearing]
+  past-0105: [winding]          # the relay bypass is context, the windings failed
+  past-0124: [pressure_switch]  # burned contacts in the switch, not the motor
+  past-0181: [control_box]      # the control box burned out, not the motor

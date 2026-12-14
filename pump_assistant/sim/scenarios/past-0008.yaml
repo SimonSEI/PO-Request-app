@@ -1,0 +1,57 @@
+id: past-0008
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 8
+  type: residential
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Both pump stations are offline. First station has a non-tripped but faulty breaker. Second station shows signs of
+  rapid cycling and increasing amperage before failure.
+opening: I'm at the pump. Both pump stations are offline.
+truth:
+  fault: The first pump motor has failed due to bad windings, and the second pump's control box is faulty causing rapid cycling
+    and system instability.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+  - control box|relay
+reveals:
+- match:
+  - breaker not tripped
+  - reset required
+  see: Breaker is functional but power loss indicates a downstream issue.
+- match:
+  - pump not activating
+  - control box no response
+  see: No pump activation after power restoration suggests motor or control failure.
+- match:
+  - increasing amperage
+  - rapid cycling
+  - control box
+  - insulation
+  - megger
+  - ohms
+  - relay
+  - winding
+  see: Amperage rise before shutdown indicates control box malfunction.
+- match:
+  - pressure tank replacement needed
+  see: Pressure tank condition is deteriorating, affecting system performance.
+- match:
+  - plumbing needs redo
+  - conduit installation required
+  see: Current wiring and plumbing are exposed to damage in high-traffic areas.
+- match:
+  - motor installed 2/22/2023
+  - under warranty
+  see: Motor is within warranty period, suggesting manufacturer responsibility for replacement.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

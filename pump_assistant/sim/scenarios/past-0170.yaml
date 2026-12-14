@@ -1,0 +1,53 @@
+id: past-0170
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 170
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is not priming, and the well has been relocated. The old 2" metal suction pipe was cut out and replaced
+  with new piping.
+opening: I'm at the pump. The pump is not priming, and the well has been relocated.
+truth:
+  fault: A cracked suction line caused the pump to lose prime, requiring a complete replacement of the intake piping.
+  diagnosis_any:
+  - (suction|intake)[^.]{0,40}(leak|hole|crack|air|loose|disconnect|compromised)|air (leak|ingress|is getting in|getting in|in
+    the (suction|line))|vacuum leak|(leak|hole|crack)[^.]{0,30}(suction|intake)|sucking air|loose[^.]{0,25}(fitting|nipple)|disconnect[^.]{0,30}suction|crack(ed)?[^.]{0,20}(fitting|adapter|pipe)
+reveals:
+- match:
+  - suction line
+  - crack
+  - air leak
+  - fittings
+  - joints
+  - suction
+  see: The existing metal pipe had a visible crack in the suction line.
+- match:
+  - well relocation
+  see: The well was relocated to install new piping directly from the source.
+- match:
+  - drip pipe
+  - 1" pvc
+  see: A 20-foot section of 1" drip pipe was installed inside the well.
+- match:
+  - pump intake
+  - straight run
+  see: New 1.5" PVC piping was routed straight from the well head to the pump.
+- match:
+  - check valve
+  - flow filter
+  see: A new 2" check valve and 1.5" flow filter were installed in the system.
+- match:
+  - pump running
+  - working
+  see: The pump is now operating correctly after repairs.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

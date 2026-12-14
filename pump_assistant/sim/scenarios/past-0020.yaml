@@ -1,0 +1,62 @@
+id: past-0020
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 20
+  type: residential
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives to find a newly installed pump system that is not operating, despite recent replacement of the pressure
+  tank, control box, and cycle stop valve.
+opening: I'm at the pump. Tech arrives to find a newly installed pump system that is not operating, despite recent replacement
+  of the pressure tank, control box, and cycle stop valve.
+truth:
+  fault: The submersible motor failed due to internal damage, preventing the pump from starting even after replacing other
+    components.
+  diagnosis_any:
+  - motor[^.]{0,30}(bad|fail|dead|burn|shot|gone|worn|damag|replace)|(bad|failed|dead|burn(ed|t)?|worn) [^.]{0,10}motor|replace
+    the motor|new motor
+reveals:
+- match:
+  - control box
+  - power
+  - voltage
+  see: Control box shows no output voltage at the motor leads
+- match:
+  - motor
+  - noise
+  see: No humming or vibration from the pump during attempted startup
+- match:
+  - pressure tank
+  - tank pressure
+  see: Tank pressure is within normal range, indicating system not pressurizing
+- match:
+  - cycle stop valve
+  - valve operation
+  see: Valve operates mechanically but no water flow detected
+- match:
+  - wiring
+  - connections
+  see: All wiring connections are secure and intact at the wellhead
+- match:
+  - breaker
+  - trip
+  see: Breaker is not tripped; power is present to the system
+- match:
+  - submersible
+  - cable
+  see: Pump cable shows no signs of damage or water ingress
+- match:
+  - amps
+  - megger
+  - motor
+  see: The submersible motor failed due to internal damage.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

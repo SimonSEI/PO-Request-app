@@ -1,0 +1,50 @@
+id: past-0184
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 184
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is not priming. One 2" PVC check valve installed on the suction line.
+opening: I'm at the pump. Pump is not priming.
+truth:
+  fault: The pump lost prime due to a compromised suction line allowing debris into the system and possibly air ingress, exacerbated
+    by inadequate filtration.
+  diagnosis_any:
+  - (suction|intake)[^.]{0,40}(leak|hole|crack|air|loose|disconnect|compromised)|air (leak|ingress|is getting in|getting in|in
+    the (suction|line))|vacuum leak|(leak|hole|crack)[^.]{0,30}(suction|intake)|sucking air|loose[^.]{0,25}(fitting|nipple)|disconnect[^.]{0,30}suction|crack(ed)?[^.]{0,20}(fitting|adapter|pipe)
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - suction line
+  - air leak
+  - filter
+  - fittings
+  - intake
+  - joints
+  - screen
+  - strainer
+  - suction
+  see: Suction line is dirty with organic debris; no visible cracks but may be porous or damaged at joints
+- match:
+  - lake filters
+  see: Filters are clogged and not properly capturing large particles
+- match:
+  - check valve
+  see: Check valve installed, but system still loses prime—may not be sealing correctly
+- match:
+  - pump operation
+  see: Pump cycles on and off with low flow; air is being drawn in during startup
+- match:
+  - intake area
+  see: Debris visible at lake intake point, indicating poor filtration upstream
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

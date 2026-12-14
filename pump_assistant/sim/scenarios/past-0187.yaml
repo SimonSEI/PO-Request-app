@@ -1,0 +1,48 @@
+id: past-0187
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 187
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is running but system pressure is low.
+opening: I'm at the pump. Pump is running but system pressure is low.
+truth:
+  fault: Stuck underground valves are restricting flow and causing low system pressure.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+  - stuck[^.]{0,20}valve|valves?[^.]{0,20}stuck
+reveals:
+- match:
+  - valves
+  - stuck
+  see: Valves are not opening fully during operation.
+- match:
+  - pressure
+  - low
+  see: System pressure is below normal operating range under load.
+- match:
+  - flow
+  - restricted
+  see: Water flow rate is reduced despite pump running.
+- match:
+  - valve
+  - underground
+  see: All six underground valves are old and show signs of corrosion or binding.
+- match:
+  - filter
+  - intake
+  - screen
+  - strainer
+  - valves
+  see: Stuck underground valves are restricting flow and.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

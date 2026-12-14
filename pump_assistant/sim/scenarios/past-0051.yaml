@@ -1,0 +1,52 @@
+id: past-0051
+title: Pump not working right
+category: other_past_call
+source: past_call
+site:
+  name: Sim Past Site 51
+  type: lake
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is not priming properly.
+opening: I'm at the pump. The pump is not priming properly.
+truth:
+  fault: The lake floor has settled under the submerged equipment due to soft sediment, causing low water levels at the intake.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+  - low (water|lake|well)|water level|(ran|run|running) dry|drawdown|well (is )?(weak|dry|low)|not enough water|out of water
+reveals:
+- match:
+  - equipment sinking
+  - soft sediment
+  see: Submerged equipment is partially buried in the lake floor.
+- match:
+  - not priming
+  - no flow
+  see: Pump fails to start and no water is being drawn from intake.
+- match:
+  - intake depth
+  - water level
+  see: Intake is below the current water surface due to sinking equipment.
+- match:
+  - filter access
+  - maintenance
+  - filter
+  - intake
+  - lake level
+  - screen
+  - strainer
+  - water level
+  - well level
+  see: Filters are difficult to reach and may be clogged from sediment buildup.
+- match:
+  - control lines
+  - valves
+  see: Control valves and tubing show signs of restricted flow due to debris.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

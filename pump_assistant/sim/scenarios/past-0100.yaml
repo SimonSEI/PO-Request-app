@@ -1,0 +1,47 @@
+id: past-0100
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 100
+  type: irrigation
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is cycling rapidly, and the pressure tank shows signs of water loss. The suction line has been removed,
+  revealing a cracked 2x1.5" male adapter.
+opening: I'm at the pump. The pump is cycling rapidly, and the pressure tank shows signs of water loss.
+truth:
+  fault: A cracked 2x1.5" male adapter and a failed check valve caused water to leak from the suction line, leading to pump
+    cycling.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - cracked fitting
+  - leak
+  see: The 2x1.5" male adapter was cracked and leaking water when pressure was applied.
+- match:
+  - cycling pump
+  - pressure loss
+  see: The pressure tank lost pressure quickly, indicating a leak in the suction line.
+- match:
+  - check valve
+  - no flow
+  - drain back
+  - foot valve
+  see: The check valve failed to hold back water, allowing reverse flow and causing cycling.
+- match:
+  - suction line
+  - removed
+  see: After removing the suction line, the source of the leak was identified as a damaged fitting and faulty check valve.
+- match:
+  - no more leaks
+  see: After replacing the cracked adapter and installing a new check valve, the system no longer cycles.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

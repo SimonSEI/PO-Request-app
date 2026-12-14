@@ -1,0 +1,50 @@
+id: past-0023
+title: Pump cycling on and off
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 23
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump station running continuously, irrigation breaker off at well. Motor disconnected from controls. System unable
+  to cycle.
+opening: I'm at the pump. Pump station running continuously, irrigation breaker off at well.
+truth:
+  fault: The system remains on due to a failed irrigation timer and electrical issues preventing proper control signals to
+    the pump.
+  diagnosis_any:
+  - timer|clock|controller
+reveals:
+- match:
+  - pump runs continuously
+  - irrigation breaker off
+  - clock
+  - timer
+  see: Pump is energized but not controlled by a functioning timer.
+- match:
+  - motor unwired from controls
+  see: Motor disconnected, indicating loss of control circuitry.
+- match:
+  - system held pressure
+  - no leaks found
+  see: Pump and well system mechanically sound under static conditions.
+- match:
+  - zone valves
+  - ohm readings
+  see: Four out of eight zone valves show abnormal resistance, indicating electrical degradation.
+- match:
+  - irrigation clock does not operate
+  see: Control unit is non-functional, preventing system cycling.
+- match:
+  - faulty transducer
+  - check valve failure
+  see: Potential secondary issues affecting pressure feedback and flow control.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

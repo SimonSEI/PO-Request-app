@@ -1,0 +1,50 @@
+id: past-0052
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 52
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Timer display not working, no power to timer, pump panel showed incoming voltage.
+opening: I'm at the pump. Timer display not working, no power to timer, pump panel showed incoming voltage.
+truth:
+  fault: A faulty GFI outlet in the pump storage box was supplying only 40 volts, preventing the timer from operating properly.
+  diagnosis_any:
+  - gfc?i|outlet
+reveals:
+- match:
+  - no display
+  - no power
+  see: Timer screen is dark, no indication of operation.
+- match:
+  - incoming voltage
+  - pump panel
+  see: Voltage present at pump box incoming supply.
+- match:
+  - GFI outlet
+  - 40 volts
+  - gfi
+  - outlet
+  see: Only 40V measured at GFI inside drive box, indicating a failed or faulty outlet.
+- match:
+  - lock
+  - key needed
+  see: Access to pump housing required key; delayed inspection until management arrived.
+- match:
+  - electrician
+  - replace GFI
+  see: Manager confirmed electrician will replace the faulty GFI outlet.
+- match:
+  - landscaping
+  - cut lines
+  see: Recent landscaping work may have damaged underground electrical lines, though not directly linked to this fault.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

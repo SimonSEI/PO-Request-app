@@ -1,0 +1,51 @@
+id: past-0038
+title: Pump Pressure Loss and Electrical Failure Follow-Up
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 38
+  type: residential
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump was not running. The breaker at the pump had been turned off. A leaking 2” schedule 80 nipple on the discharge
+  side was found, and the pipe showed signs of overheating. After repairs were made to the discharge line, the system remained
+  offline until electrical issues were resolved.
+opening: I'm at the pump. The pump was not running.
+truth:
+  fault: The pressure switch contacts were open due to a stuck contactor in the starter, preventing the pump from shutting
+    off properly after repairs.
+  diagnosis_any:
+  - contactor|starter
+reveals:
+- match:
+  - leaking nipple
+  - overheated pipe
+  see: The discharge pipe was leaking and showed signs of overheating, indicating possible system stress or flow issues.
+- match:
+  - breaker off
+  see: The breaker at the pump was tripped, suggesting a power issue or overload.
+- match:
+  - pump not shutting off
+  see: After repairs, the pump continued running and did not shut down when the zone turned off.
+- match:
+  - contacts open
+  - electrical box
+  - contactor
+  - starter
+  see: The pressure switch contacts were observed to be open; inside the electrical box, the contactor was stuck in the closed
+    position.
+- match:
+  - contactor stuck
+  see: The pol contactor was physically stuck, preventing normal operation of the pump circuit.
+- match:
+  - replaced contactor
+  - pump shuts down
+  see: After replacing the contactor, the pump now cycles correctly and shuts off as expected.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

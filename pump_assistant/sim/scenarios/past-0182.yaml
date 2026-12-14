@@ -1,0 +1,48 @@
+id: past-0182
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 182
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is running, but the system has been experiencing reduced flow.
+opening: I'm at the pump. The pump is running, but the system has been experiencing reduced flow.
+truth:
+  fault: The VO flow filter was installed on the suction side of the pump, causing frequent clogging and reduced water flow.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - suction line
+  - clogged filter
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Debris buildup in the VO flow filter on the suction side of the pump
+- match:
+  - discharge side
+  - filter location
+  see: The VO flow filter is incorrectly installed on the suction side instead of the discharge side
+- match:
+  - pump performance
+  - reduced flow
+  see: System flow rate is below normal due to restricted intake
+- match:
+  - cleaning
+  - debris removal
+  see: Filter was removed and cleaned, restoring partial system function
+- match:
+  - filter relocation
+  - discharge side
+  see: The VO flow filter needs to be moved to the discharge side of the pump for proper operation
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

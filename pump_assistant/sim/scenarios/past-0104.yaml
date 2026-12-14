@@ -1,0 +1,51 @@
+id: past-0104
+title: Pump Service Call - Recharge Well Pump Off
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 104
+  type: recharge_well
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is off, incoming power present at 488V, motor not running. No visible damage or tripped breakers observed.
+opening: I'm at the pump. Pump is off, incoming power present at 488V, motor not running.
+truth:
+  fault: The pump is not starting due to a failed intermatic timer causing loss of control signal despite proper incoming
+    voltage and no tripped breakers.
+  diagnosis_any:
+  - timer|clock|controller
+reveals:
+- match:
+  - incoming volts
+  - 488V
+  see: Voltage is within normal range, indicating power supply is active.
+- match:
+  - current amps
+  - 10.2 AMPS
+  see: No current draw from motor—confirms pump is not running.
+- match:
+  - flow meter gallons
+  - 616398 GALLONS
+  see: Meter reading shows no recent flow, consistent with pump being off.
+- match:
+  - intermatic timer
+  - corrosion
+  - clock
+  - timer
+  see: External corrosion observed on the timer—likely contributing to failure.
+- match:
+  - schedule operating hours
+  - 12 hours
+  see: Timer is set for 12-hour cycle, but pump not starting during scheduled time.
+- match:
+  - turn off power
+  - tighten wires
+  see: Wires are secure and no loose connections found—ruling out wiring issue.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

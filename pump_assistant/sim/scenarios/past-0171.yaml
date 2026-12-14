@@ -1,0 +1,44 @@
+id: past-0171
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 171
+  type: irrigation
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump losing prime, suction line inspected.
+opening: I'm at the pump. Pump losing prime, suction line inspected.
+truth:
+  fault: A faulty 2-inch brass check valve was causing the pump to lose prime.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - pump losing prime
+  see: Pump unable to maintain suction
+- match:
+  - replaced check valve
+  see: Prime restored after replacement
+- match:
+  - 2" brass
+  see: Material and size of faulty component identified
+- match:
+  - suction line
+  see: Inspection focused on intake system
+- match:
+  - tested
+  see: System tested post-repair
+- match:
+  - check valve
+  - drain back
+  - foot valve
+  see: A faulty 2-inch brass check valve was.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,50 @@
+id: past-0037
+title: Breaker or drive keeps tripping
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 37
+  type: commercial
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump control panel with VFD tripped, generator running, no visible damage or alarms on site.
+opening: I'm at the pump. Pump control panel with VFD tripped, generator running, no visible damage or alarms on site.
+truth:
+  fault: Transient voltage spikes from the utility supply are causing the VFD to trip intermittently.
+  diagnosis_any:
+  - surge|lightning|spike|storm|transient|utility
+  - volt|single.?phas|phase|power supply|utility|no power|lost power
+reveals:
+- match:
+  - VFD tripped
+  - generator running
+  - lightning
+  - power supply
+  - surge
+  - voltage
+  - volts
+  see: Generator is active, indicating utility power instability.
+- match:
+  - transient voltage
+  - input line reactor
+  see: Proposal includes input line conditioner to mitigate transient issues.
+- match:
+  - buck booster
+  - 240-208-volt
+  see: Alternative solution involves buck boost transformer for voltage stabilization.
+- match:
+  - 100 AMP breaker
+  - 3 Pole
+  see: New breaker specified, suggesting power quality upgrade needed.
+- match:
+  - shipping from Wisconsin
+  - input line reactor
+  see: Part is en route, confirming planned mitigation for voltage transients.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

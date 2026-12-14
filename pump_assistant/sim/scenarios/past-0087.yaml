@@ -1,0 +1,54 @@
+id: past-0087
+title: Pump won't run
+category: wont_run
+source: past_call
+site:
+  name: Sim Past Site 87
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump panel knob was in the off position.
+opening: I'm at the pump. The pump panel knob was in the off position.
+truth:
+  fault: The pump was operating in hand mode due to the selector knob being set to manual, preventing automatic operation.
+  diagnosis_any:
+  - hand|manual|selector|auto|remote|local mode
+reveals:
+- match:
+  - knob on pump panel
+  - off setting
+  - hand
+  - mode
+  - selector
+  see: The selector knob was in the off position, indicating manual operation.
+- match:
+  - pushing contactor
+  - relay
+  see: The client could only start the pump by manually engaging the contactor, suggesting auto mode failure.
+- match:
+  - no fault reported
+  - only able to run with manual push
+  see: Client confirmed no electrical faults but required manual intervention to operate the pump.
+- match:
+  - checked connections
+  - incoming voltage
+  see: All electrical connections and incoming voltage were normal.
+- match:
+  - tested leads
+  - meger readings
+  see: Meger test showed 0.5 ohms on all pump leads, indicating no wiring issues.
+- match:
+  - ran through zones
+  - pump amperage
+  see: Pump amperage was normal during zone testing; no load or motor issues detected.
+- match:
+  - disconnected hand mode wire
+  see: Hand mode wire was disconnected to prevent deadheading, confirming the system was in manual control.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

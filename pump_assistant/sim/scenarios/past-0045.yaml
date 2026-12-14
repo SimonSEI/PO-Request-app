@@ -1,0 +1,48 @@
+id: past-0045
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 45
+  type: irrigation
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump was not priming. Suction line in lake was floating.
+opening: I'm at the pump. Pump was not priming.
+truth:
+  fault: The lake filter was clogged and failed, causing the suction line to float and the system to lose prime.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - suction line floating
+  - no water flow
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Suction line was not submerged, indicating lack of prime due to blocked intake.
+- match:
+  - filter in lake
+  - faulty filter
+  see: Filter was visibly damaged and clogged with debris, preventing proper water intake.
+- match:
+  - pump fittings
+  - overheating
+  see: Pump components showed signs of overheating from dry running due to lack of water.
+- match:
+  - no prime after priming
+  - repeated cycling
+  see: System failed to maintain prime, indicating persistent intake obstruction.
+- match:
+  - plumbing at pump
+  - fittings replacement
+  see: Several fittings were worn and discolored from heat stress due to dry operation.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

@@ -463,3 +463,83 @@ def test_past_calls_are_scrubbed_and_the_best_mix_is_picked():
     assert len(calls) == 2  # "Weekly: ok" isn't a pump call
     best = mod.pick_best(calls, 2)
     assert {mod.family_of(c["text"]) for c in best} == {"motor", "leak"}  # megger 0.2 = motor insulation, not the drive
+
+
+def _review_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("review_drafts", ROOT / "sim" / "review_drafts.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _draft(n, fault, notes, arrival="Pump keeps losing prime.", title="Pump trouble", reveals=None):
+    return {"id": f"past-{n:04d}", "title": title, "category": "loss_of_prime", "source": "past_call",
+            "site": {"name": f"Sim Past Site {n}", "type": "lake"}, "persona": {"name": "Sam"},
+            "arrival": arrival, "opening": "I'm here to fix the suction line hole.",
+            "truth": {"fault": fault, "diagnosis_any": ["loss\\ of\\ prime"], "notes_scrubbed": notes},
+            "reveals": reveals or [{"match": ["pump"], "see": "Pump is off."},
+                                   {"match": ["suction line"], "see": "Small hole in the suction line."}],
+            "default_see": "Nothing out of the ordinary there.", "scada": None, "pass": {"max_turns": 8}}
+
+
+def test_review_keeps_only_grounded_fair_private_drafts(tmp_path):
+    import yaml
+    mod = _review_module()
+    drafts, out, full, existing = (tmp_path / d for d in ("drafts", "out", "full", "existing"))
+    drafts.mkdir(), existing.mkdir()
+    job = ("[2024-01-02 Ramon Flores] Spoke with Karen Smith at Naples Walk, 1234 Oak Street. Emailed TOM about it. "
+           "Found a small hole in the suction line letting air in, pump kept losing prime. Subject: 28421 highgate "
+           "User Address: 99 Elm Ct. Between 5876/5880. Replaced 2 fittings, all zones tested and the pump primed fine.")
+    rows = [
+        _draft(1, "A small hole in the suction line allowed air in, causing the pump to lose prime.", job,
+               arrival="Pump keeps losing prime. Found a hole in the suction line.", title="Suction Line Hole Repair"),
+        _draft(2, "A failed pressure switch is causing the pump to cycle.",  # Qwen's invention: not in the notes
+               "[2024-02-02 Oli Lopez] Quarterly maintenance. Grease motor bearings. Check tanks. Clean filters."),
+        _draft(3, "A small hole in the suction line allowed air in, causing the pump to lose prime.", job),  # same job
+        _draft(4, "No actual fault detected; preventive maintenance.", "[2024-03-03 Oli Lopez] All good, pump fine."),
+    ]
+    for row in rows:
+        (drafts / f"{row['id']}.yaml").write_text(yaml.safe_dump(row))
+    report = mod.review(drafts, out, {"extra_staff": []}, existing, full)
+    assert report["kept"] == ["past-0001"]
+    assert "made it up" in report["rejected"]["past-0002.yaml"]
+    assert "same Jobber job as past-0001" in report["rejected"]["past-0003.yaml"]
+    assert "not a pump fault" in report["rejected"]["past-0004.yaml"]
+    kept = yaml.safe_load((full / "past-0001.yaml").read_text())
+    notes = kept["truth"]["notes_scrubbed"]
+    assert "Ramon Flores" in notes and "suction line" in notes  # staff and the finding stay
+    for secret in ("Karen", "Smith", "Naples Walk", "1234 Oak", "TOM", "28421", "highgate", "Elm", "5876"):
+        assert secret not in notes, secret
+    published = yaml.safe_load((out / "past-0001.yaml").read_text())
+    assert "notes_scrubbed" not in published["truth"]  # sim/scenarios is public
+    scenario = parse(published)
+    public = " ".join([scenario.title, scenario.arrival, scenario.opening])
+    assert "hole" not in public.lower() and "suction" not in public.lower()  # the cause isn't given away
+    found = lambda text: any(re.search(p, text, re.I) for p in scenario.diagnosis_any)  # noqa: E731
+    assert found("Sounds like an air leak on the suction side, check the joints.")
+    assert not found("The pump is losing prime.")  # repeating the symptom isn't a diagnosis
+    assert all("pump" not in r.match for r in scenario.reveals)  # a generic word can't pull up a check
+    assert found(best_reveal(scenario, "check the suction line").see)
+
+
+def test_every_past_call_scenario_is_a_fair_test():
+    past = [s for s in load_dir(SCENARIOS).values() if s.id.startswith("past-")]
+    for s in past:
+        assert "notes_scrubbed" not in s.truth, s.id
+        found = lambda text: any(re.search(p, text, re.I) for p in s.diagnosis_any)  # noqa: E731
+        assert not found(" ".join([s.title, s.arrival, s.opening])), f"{s.id}: the tech is told the cause"
+        solving = [r for r in s.reveals if found(r.see)]
+        assert solving, f"{s.id}: no check reveals the cause"
+        assert best_reveal(s, "check the " + solving[0].match[0]) is solving[0], s.id
+        assert not found("Sounds like: " + s.arrival), f"{s.id}: repeating the symptom counts as a diagnosis"
+
+
+def test_a_past_call_plays_through_the_real_assistant(settings, tmp_path):
+    case = load_dir(SCENARIOS)["past-0174"]
+    app, _ = make(settings, tmp_path, Mac("Lock out first. Sounds like an air leak on the suction line, check the joints."),
+                  world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, case.id, case.opening, acts=("check the suction line",))
+    assert replies[0]["outcome"] == "answered"
+    assert ended["score"]["diagnosed"] is True and ended["score"]["solved"] is True and not ended["score"]["rule_breaks"]

@@ -1,0 +1,58 @@
+id: past-0001
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 1
+  type: irrigation
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is not running properly, tripping the overload in the control box after a few zones. The suction line appears
+  dirty.
+opening: I'm at the pump. The pump is not running properly, tripping the overload in the control box after a few zones.
+truth:
+  fault: The pump failed due to prolonged operation under high amperage caused by clogged filters from poor water quality,
+    leading to motor overload.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - amperage readings
+  - yellow wire- 15.43 amps
+  - black wire- 14.1 amps
+  see: Amperage exceeds recommended range, indicating motor strain.
+- match:
+  - suction line
+  - slimy and dirty
+  - rotting vegetation
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Intake filter is heavily clogged with organic debris.
+- match:
+  - water quality
+  - cloudy water
+  - high iron content
+  see: Poor pond conditions contribute to rapid filter fouling.
+- match:
+  - breaker size
+  - 15amp breaker
+  - recommended 30 amp
+  see: Incorrect breaker rating increases risk of tripping and damage.
+- match:
+  - motor overload trips
+  - only runs a few zones
+  see: System shuts down under load, indicating motor stress.
+- match:
+  - no filter maintenance
+  - quarterly cleaning recommended
+  see: Lack of routine upkeep led to system failure.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

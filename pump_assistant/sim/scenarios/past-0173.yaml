@@ -1,0 +1,48 @@
+id: past-0173
+title: Pump won't run
+category: wont_run
+source: past_call
+site:
+  name: Sim Past Site 173
+  type: residential
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Found the pump system not running. No power or movement.
+opening: I'm at the pump. Found the pump system not running.
+truth:
+  fault: The motor was defective and failed to start, causing the pump to stop operating.
+  diagnosis_any:
+  - motor[^.]{0,30}(bad|fail|dead|burn|shot|gone|worn|damag|replace)|(bad|failed|dead|burn(ed|t)?|worn) [^.]{0,10}motor|replace
+    the motor|new motor
+reveals:
+- match:
+  - no power
+  - no movement
+  see: Motor did not respond when powered on
+- match:
+  - burnt smell
+  - overheated
+  - amps
+  - megger
+  - motor
+  see: Signs of motor overheating and possible burnout
+- match:
+  - voltage check
+  see: Voltage present at control panel but no current to motor
+- match:
+  - motor insulation test
+  see: Low resistance reading indicating internal short in motor windings
+- match:
+  - wiring inspection
+  see: Wiring and connections were intact with no damage
+- match:
+  - pump priming
+  see: System could be primed but pump would not start
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

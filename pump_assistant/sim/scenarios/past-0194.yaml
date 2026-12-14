@@ -1,0 +1,46 @@
+id: past-0194
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 194
+  type: residential
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Client reports loud noise from pump. Neighbors complaining. Pump is cycling rapidly, and the unit is unplugged.
+opening: I'm at the pump. Client reports loud noise from pump.
+truth:
+  fault: A defective pressure tank with a ruptured bladder is causing rapid pump cycling due to loss of air charge.
+  diagnosis_any:
+  - tank|air charge|pre-?charge|bladder|waterlog
+reveals:
+- match:
+  - pump cycling rapidly
+  see: Pump turns on and off frequently, indicating unstable system pressure.
+- match:
+  - noisy operation
+  see: Loud humming or rattling from the pump during cycles.
+- match:
+  - pressure tank
+  - bladder rupture
+  - air charge
+  - tank
+  see: Tank is waterlogged; no air charge detected when tested with a pressure gauge.
+- match:
+  - pressure switch
+  - gauge
+  see: Switch and gauge readings are normal but cycling too often for the system's demand.
+- match:
+  - air charge test
+  see: No air present in tank, confirming bladder failure.
+- match:
+  - system pressure
+  see: Pressure drops quickly after pump shuts off, indicating loss of cushioning from tank.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

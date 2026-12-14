@@ -1,0 +1,47 @@
+id: past-0068
+title: VFD and Pump Maintenance Service
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 68
+  type: residential
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The main 15HP pump is cycling on and off rapidly, the VFD control box shows error code E04, and the pressure tank
+  air charge is low. The filter housing appears clean but has a slight leak at the drain port.
+opening: I'm at the pump. The main 15HP pump is cycling on and off rapidly, the VFD control box shows error code E04, and
+  the pressure tank air charge is low.
+truth:
+  fault: The pump is cycling due to incorrect VFD programming, causing rapid on/off cycles that prevent stable pressure buildup.
+  diagnosis_any:
+  - program|parameter|setting|configur
+reveals:
+- match:
+  - error code E04
+  see: The VFD control panel displays an error indicating a fault in the motor frequency or current regulation.
+- match:
+  - cycling on and off
+  see: The pump starts, builds pressure briefly, then shuts down repeatedly within 30 seconds of operation.
+- match:
+  - pressure tank air charge
+  see: Using a gauge, the air pressure in the tank is measured at 25 PSI, while the start pressure is set to 45 PSI—too low
+    for proper function.
+- match:
+  - VFD parameters
+  - parameters
+  - settings
+  see: The VFD settings show motor frequency and acceleration time are not optimized for a 15HP pump under load.
+- match:
+  - no leaks in mainline
+  see: Visual inspection of the mainline shows no visible fluid seepage or moisture around connections.
+- match:
+  - filter leak
+  see: A small drip is observed at the drain port of the 4” self-cleaning filter, but it's not affecting system pressure.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

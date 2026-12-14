@@ -1,0 +1,53 @@
+id: past-0091
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 91
+  type: commercial
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump system not energized, no power to VFD or control panel. Electrician has already reset main breaker and replaced
+  GFI. Fuse is burnt out. No water present at site.
+opening: I'm at the pump. Pump system not energized, no power to VFD or control panel.
+truth:
+  fault: The transformer supplying power to the VFD is faulty, causing loss of control power and preventing the pump from
+    starting.
+  diagnosis_any:
+  - transformer
+reveals:
+- match:
+  - main breaker
+  - reset
+  see: Breaker reset successfully, but no power to pump circuit.
+- match:
+  - GFI
+  - timer
+  - no power
+  see: GFI replaced; timer still has no power, indicating upstream issue.
+- match:
+  - fuse
+  - burnt out
+  see: Fuse is blown, confirming overcurrent condition in control circuit.
+- match:
+  - transformer
+  - VFD
+  - no water
+  - control power
+  see: Electrician suspects transformer failure due to lack of water and no power downstream.
+- match:
+  - coil
+  - malfunctioning
+  see: One coil in the current transformer is defective, confirming internal fault.
+- match:
+  - bypass
+  - estimate
+  see: Proposal includes bypassing faulty transformer to restore pump operation temporarily.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

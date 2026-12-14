@@ -1,0 +1,49 @@
+id: past-0043
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 43
+  type: well
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump is not working. Breaker trips immediately upon power-up. Pump located on NW side of main building.
+opening: I'm at the pump. Pump is not working.
+truth:
+  fault: The motor has shorted out due to excessive cycling, causing the breaker to trip.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - breaker trips
+  see: Breaker trips immediately when power is applied
+- match:
+  - pump not working
+  see: Pump does not run at all
+- match:
+  - no water flow
+  see: No water output from pump system
+- match:
+  - motor hums
+  see: Motor makes a humming sound but doesn't start
+- match:
+  - wiring inspection
+  see: Wiring appears intact, no signs of damage or loose connections
+- match:
+  - pump removal
+  see: Pump removed from well shows motor is burnt and failed
+- match:
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: The motor has shorted out due to excessive cycling.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

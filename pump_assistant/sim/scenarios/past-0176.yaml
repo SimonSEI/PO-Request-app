@@ -1,0 +1,47 @@
+id: past-0176
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 176
+  type: lake
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump running but not moving water, suction line fitting loose, pressure switch stuck open.
+opening: I'm at the pump. Pump running but not moving water, suction line fitting loose, pressure switch stuck open.
+truth:
+  fault: The lake filter intake was clogged with aquatic weeds, causing the pump to run dry and lose prime.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - pump running without pumping water
+  see: Pump motor operating but no water movement detected.
+- match:
+  - suction line fitting loss
+  see: Loose fitting on suction line causing air ingress and loss of prime.
+- match:
+  - pressure switch stuck
+  see: Pressure switch unable to close due to lack of water flow.
+- match:
+  - aquatic weeds
+  - lake filter intake
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Diver reports significant aquatic weed buildup around the lake intake.
+- match:
+  - check valve installation
+  see: New check valve installed at waters edge, not at pump.
+- match:
+  - suction line inspection
+  see: Suction line appears obstructed; requires diver access for full assessment.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

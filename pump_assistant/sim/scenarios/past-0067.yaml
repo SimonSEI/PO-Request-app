@@ -1,0 +1,51 @@
+id: past-0067
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 67
+  type: irrigation
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Client reports no water. Pump station located at southeast side of property. Pump appears to have lost prime with
+  no visible leaks.
+opening: I'm at the pump. Client reports no water.
+truth:
+  fault: The 3" plastic check valve is intermittently failing, allowing water to drain back and causing the pump to lose prime.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - no water
+  - pump station
+  see: Client reports no water; pump located at southeast side of property
+- match:
+  - inspected system
+  - re-primed pump
+  see: Pump was re-primed and tested successfully after initial inspection
+- match:
+  - no visual leaks
+  - fittings
+  see: No visible signs of leakage on fittings or connections
+- match:
+  - suspect check valve
+  - 3" plastic
+  - check valve
+  - drain back
+  - foot valve
+  see: Check valve identified as likely cause due to intermittent failure
+- match:
+  - client contact
+  - history
+  see: Client provided system history and confirmed understanding of issue
+- match:
+  - revised proposal
+  see: Client requested replacement of check valve with new one
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

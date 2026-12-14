@@ -1,0 +1,44 @@
+id: past-0137
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 137
+  type: commercial
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The motor appears damaged with signs of overheating.
+opening: I'm at the pump. The motor appears damaged with signs of overheating.
+truth:
+  fault: The motor has failed due to an internal short circuit, causing the VFD to trip on overcurrent.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - VFD fault
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: Trip on short circuit indication
+- match:
+  - motor inspection
+  see: Burnt windings and discolored insulation
+- match:
+  - megger test
+  see: Low resistance reading between phases
+- match:
+  - visual check
+  see: Smoke residue near motor terminals
+- match:
+  - power supply
+  see: No voltage drop or phase imbalance detected
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

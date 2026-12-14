@@ -1,0 +1,48 @@
+id: past-0003
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 3
+  type: residential
+  drive: electric
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Both pump stations were down. First pump station had a tripped breaker that needed resetting, second pump station
+  showed no power.
+opening: I'm at the pump. Both pump stations were down.
+truth:
+  fault: The motor at the second pump station was damaged internally, with broken plastic components in the wet end, causing
+    failure to operate.
+  diagnosis_any:
+  - motor[^.]{0,30}(bad|fail|dead|burn|shot|gone|worn|damag|replace)|(bad|failed|dead|burn(ed|t)?|worn) [^.]{0,10}motor|replace
+    the motor|new motor
+reveals:
+- match:
+  - breaker reset
+  see: Breaker required resetting but no power after reset at first pump station
+- match:
+  - no power
+  see: Second pump station showed no power despite breaker being in correct position
+- match:
+  - motor failure
+  - amps
+  - megger
+  - motor
+  see: Motor at second pump station failed to start and had internal damage
+- match:
+  - wet end
+  see: Broken plastic pieces found inside the wet end of the motor
+- match:
+  - pressure switch
+  see: Faulty pressure switch replaced at first pump station
+- match:
+  - pump stations
+  see: Both pump stations were down initially, only one restored after repairs
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

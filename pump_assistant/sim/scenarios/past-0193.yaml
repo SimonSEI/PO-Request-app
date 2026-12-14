@@ -1,0 +1,50 @@
+id: past-0193
+title: Low pressure or flow
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 193
+  type: residential
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives to find both pumps not priming after recent fitting replacements and filter relocation.
+opening: I'm at the pump. Tech arrives to find both pumps not priming after recent fitting replacements and filter relocation.
+truth:
+  fault: Two extra check valves were installed in the suction line, preventing proper priming by restricting flow into the
+    pump.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - suction line
+  - tracing
+  - check valve
+  - drain back
+  - foot valve
+  see: Found two additional check valves buried in the suction line
+- match:
+  - pump test
+  - 30 min
+  see: Pump failed to prime despite multiple attempts
+- match:
+  - filter relocation
+  see: Filter moved from suction side to discharge side, correct action
+- match:
+  - new fittings
+  see: All new fittings installed per service request
+- match:
+  - pump cycling
+  - no prime
+  see: Pumps cycle but cannot maintain suction priming
+- match:
+  - check valve
+  - suction line
+  see: Two check valves in suction path create backpressure and block flow
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

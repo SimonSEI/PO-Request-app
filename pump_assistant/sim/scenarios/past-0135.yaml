@@ -1,0 +1,54 @@
+id: past-0135
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 135
+  type: irrigation
+  drive: none
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Tech arrives at the irrigation site, finds pump losing prime, and observes that the suction line is disconnected
+  from the lake. Exposing a hole in the 2-inch pipe.
+opening: I'm at the pump. Tech arrives at the irrigation site, finds pump losing prime, and observes that the suction line
+  is disconnected from the lake.
+truth:
+  fault: The pump loses prime because the lake filter is damaged with no screen, allowing debris and snails to enter the system
+    and keep the check valve open.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - suction line disconnected
+  - lake filter missing screen
+  see: The intake is exposed, allowing water to enter but not seal properly.
+- match:
+  - check valve open
+  - snails present
+  - check valve
+  - drain back
+  - filter
+  - foot valve
+  - intake
+  - screen
+  - strainer
+  see: Snails are found in the suction line and check valve, indicating a breach in the system's integrity.
+- match:
+  - no screen on filter
+  see: The lake filter is just an open hole, allowing debris to enter the pump.
+- match:
+  - pump losing prime
+  - suction line disconnected
+  see: Pump cannot maintain vacuum due to air ingress at intake.
+- match:
+  - 2 inch pipe
+  - 1.5 inch pipe
+  see: Different pipe sizes suggest a mismatch in replacement parts or improper installation.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

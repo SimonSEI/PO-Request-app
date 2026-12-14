@@ -1,0 +1,51 @@
+id: past-0119
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 119
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Found abandoned irrigation suction line in lake. Discovered old 2” well supplying system, located 10 feet from pump
+  on right side of home. Low pressure observed.
+opening: I'm at the pump. Found abandoned irrigation suction line in lake.
+truth:
+  fault: Low pressure was caused by a pitted 2” well pipe acting as a suction line, restricting flow.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - abandoned irrigation line
+  - lake intake
+  see: No active suction line found in lake; confirmed as abandoned.
+- match:
+  - old well
+  - 2” pipe
+  see: Well located 10 feet from pump, with visible pitting on pipe surface.
+- match:
+  - low pressure
+  - suction issue
+  see: Reduced flow observed at pump intake during testing.
+- match:
+  - pump priming
+  - test run
+  see: Pump successfully primed and tested after new suction line installed.
+- match:
+  - plumbing changes
+  - check valve removal
+  see: One unnecessary check valve removed from intake side of pump.
+- match:
+  - filter
+  - intake
+  - screen
+  - strainer
+  see: Low pressure was caused by a pitted 2” well pipe acting as a suction line, restricting flow.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

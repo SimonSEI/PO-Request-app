@@ -1,0 +1,48 @@
+id: past-0082
+title: Breaker or drive keeps tripping
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 82
+  type: residential
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump system tripping on VFD output phase loss. Pump found with holes in it.
+opening: I'm at the pump. Pump system tripping on VFD output phase loss.
+truth:
+  fault: The VFD is tripping due to an open circuit in the motor leads, compounded by physical damage to the submersible pump.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - VFD tripping
+  - output phase loss
+  see: VFD is shutting down due to imbalance in output phases.
+- match:
+  - motor leads open
+  - connections
+  - splice
+  - wiring
+  see: Multimeter test shows no continuity on one or more motor lead connections.
+- match:
+  - pump pulled from lake
+  - holes in pump
+  see: Physical inspection reveals structural damage to the submersible pump housing.
+- match:
+  - new wiring run through lake
+  see: All new wiring installed between drive and motor, including underwater routing.
+- match:
+  - install new 30 HP motor
+  - stainless steel pump
+  see: Replacement with upgraded components confirmed during service visit.
+- match:
+  - pump skid upgrade
+  see: Pump skid being replaced and reinforced as part of the repair scope.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

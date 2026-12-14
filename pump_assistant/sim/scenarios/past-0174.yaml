@@ -1,0 +1,46 @@
+id: past-0174
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 174
+  type: residential
+  drive: well
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The system is not working, and the controller displays an error message. The pump has lost prime.
+opening: I'm at the pump. The system is not working, and the controller displays an error message.
+truth:
+  fault: A small hole in the suction line allowed air into the system, causing the pump to lose prime.
+  diagnosis_any:
+  - (suction|intake)[^.]{0,40}(leak|hole|crack|air|loose|disconnect|compromised)|air (leak|ingress|is getting in|getting in|in
+    the (suction|line))|vacuum leak|(leak|hole|crack)[^.]{0,30}(suction|intake)|sucking air|loose[^.]{0,25}(fitting|nipple)|disconnect[^.]{0,30}suction|crack(ed)?[^.]{0,20}(fitting|adapter|pipe)
+reveals:
+- match:
+  - error message
+  - controller
+  see: System not operating
+- match:
+  - suction line
+  - leak
+  - air leak
+  - fittings
+  - joints
+  - suction
+  see: Small hole in suction line observed
+- match:
+  - air ingress
+  see: Air entering system during operation
+- match:
+  - fittings
+  see: Fittings replaced but leak remains
+- match:
+  - suction line
+  see: 60 feet of new 1 1/4" sch 40 pipe installed
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

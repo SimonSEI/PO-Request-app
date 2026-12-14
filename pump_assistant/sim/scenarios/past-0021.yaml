@@ -1,0 +1,51 @@
+id: past-0021
+title: Low pressure or flow
+category: low_pressure
+source: past_call
+site:
+  name: Sim Past Site 21
+  type: lake
+  drive: submersible
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump removed from lake.
+opening: I'm at the pump. Pump removed from lake.
+truth:
+  fault: The pump failed due to a clogged intake caused by lake slime buildup restricting flow.
+  diagnosis_any:
+  - clog|plug|debris|weed|slim(e|y)|sludge|sediment|snail|screen|strainer|filter|block|restrict
+reveals:
+- match:
+  - pump removed
+  - intake
+  - filter
+  - screen
+  - strainer
+  see: Intake covered in slimy organic debris.
+- match:
+  - filter position
+  - submerged
+  see: Filter partially buried, with 1/3 submerged and offset from pipe.
+- match:
+  - pipe depth
+  - soft ground
+  see: Pipe fully submerged in soft lakebed material.
+- match:
+  - diver findings
+  - T junction
+  see: Possible second filter or T-junction at end of submerged pipe.
+- match:
+  - filter location
+  - weed edge
+  see: Filter 12-15 feet from weed line, indicating poor placement.
+- match:
+  - pump depth
+  - vertical filter
+  see: Vertical filter with only 2/3 exposed, suggesting improper installation.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

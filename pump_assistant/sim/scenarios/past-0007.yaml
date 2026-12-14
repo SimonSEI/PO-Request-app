@@ -1,0 +1,50 @@
+id: past-0007
+title: Breaker or drive keeps tripping
+category: breaker_trip
+source: past_call
+site:
+  name: Sim Past Site 7
+  type: residential
+  drive: VFD
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump is off, the VFD is tripping on output phase loss, and the motor has been removed for inspection.
+opening: I'm at the pump. The pump is off, the VFD is tripping on output phase loss, and the motor has been removed for inspection.
+truth:
+  fault: The motor windings are damaged, causing the VFD to trip on output phase loss.
+  diagnosis_any:
+  - \bshort(ed|ing)?\b(?![- ]?cycl)|short circuit|ground(ed)? fault|grounded|to ground|winding|insulation|megg?(er|ed)|burn(ed|t)?
+    ?out|open (winding|circuit|leg)
+reveals:
+- match:
+  - VFD tripping
+  - output phase loss
+  see: VFD is shutting down due to imbalance in motor output
+- match:
+  - pump cycling
+  see: Pump was running intermittently before failure
+- match:
+  - motor removed
+  see: Motor has been pulled for inspection and shows signs of internal damage
+- match:
+  - broken valve
+  see: A broken valve near the dog park is causing water loss, but not directly related to pump failure
+- match:
+  - no repairs made
+  see: Client was waiting for approval before repair work could begin
+- match:
+  - approved replacement
+  see: Client approved motor replacement after evaluation
+- match:
+  - insulation
+  - megger
+  - ohms
+  - winding
+  see: The motor windings are damaged.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,41 @@
+id: past-0071
+title: Breaker or drive keeps tripping
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 71
+  type: industrial
+  drive: Yaskawa
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: 'Pump #3 tripped at main breaker. Burn marks on input SRDs. Flow meter display damaged with discoloration.'
+opening: 'I''m at the pump. Pump #3 tripped at main breaker.'
+truth:
+  fault: 'A power surge caused damage to VFD #3 and the flow sensor display, resulting in failure of both units.'
+  diagnosis_any:
+  - surge|lightning|spike|storm|transient|utility
+reveals:
+- match:
+  - burn marks on input SRDs
+  see: Evidence of electrical arcing or overcurrent event.
+- match:
+  - discoloration on circuit board
+  - lightning
+  - surge
+  see: Signs of heat damage consistent with surge exposure.
+- match:
+  - pump tripped at main breaker
+  see: Breaker opened due to fault condition, likely caused by VFD failure.
+- match:
+  - flow meter display malfunction
+  see: Visual damage indicates surge-related component failure.
+- match:
+  - 'VFD #3 replaced'
+  see: New unit installed and tested, confirming replacement was necessary.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

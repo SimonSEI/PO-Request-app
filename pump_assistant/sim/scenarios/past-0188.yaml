@@ -1,0 +1,53 @@
+id: past-0188
+title: Pump not working right
+category: other_past_call
+source: past_call
+site:
+  name: Sim Past Site 188
+  type: irrigation
+  drive: centrifugal
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: 'All four centrifugal pumps have been installed and tested. Pump #4 is running, but the original defective pump was
+  replaced with a new 2 HP unit. The system includes new controllers, and all components are operational.'
+opening: I'm at the pump. All four centrifugal pumps have been installed and tested.
+truth:
+  fault: The original pump failed due to electrical connection issues; pumps were not directly wired to power by electrician.
+  diagnosis_any:
+  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+reveals:
+- match:
+  - junction boxes
+  - 220 power
+  - connections
+  - splice
+  - wiring
+  see: 'Pumps #2-4 now have direct wiring to 220V, bypassing faulty connections.'
+- match:
+  - centrifugal pumps
+  - tested
+  see: All four new centrifugal pumps are operational and primed.
+- match:
+  - irrigation controllers
+  - new
+  see: New 12-station Hunter controllers installed and functioning.
+- match:
+  - vu-flow filter
+  - 2"
+  see: 2" VU-flow filter replaced as part of service.
+- match:
+  - rain sensor
+  - wireless
+  see: Wireless rain sensor installed and tested.
+- match:
+  - 'pump #5'
+  - submersible
+  - wet end
+  see: 'Pump #5 not yet operational; wet end missing, awaiting parts.'
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

@@ -1,0 +1,45 @@
+id: past-0074
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 74
+  type: outdoor
+  drive: vfd
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: VFD displaying fault messages, system shut down, pump over temperature error present.
+opening: I'm at the pump. VFD displaying fault messages, system shut down, pump over temperature error present.
+truth:
+  fault: A mainline break caused a loss of flow, leading to pump overheating and triggering the VFD's over-temperature protection.
+  diagnosis_any:
+  - leak|main ?line|\bbreak(s|ing)?\b|broken|crack|coupling|valve|casing|pitted|disconnect|came (off|apart)|separat
+reveals:
+- match:
+  - pump over temp
+  - VFD fault
+  see: VFD displayed pump over-temperature fault on arrival.
+- match:
+  - mainline break
+  - leak
+  - main line
+  - pipe
+  see: System shut down due to loss of flow; physical inspection revealed a mainline leak.
+- match:
+  - system shutdown
+  - no water flow
+  see: Pump was not circulating fluid, indicating a system integrity issue.
+- match:
+  - leak repaired
+  - system restored
+  see: After repair, the system was re-pressurized and tested with no further faults.
+- match:
+  - no trip after restart
+  see: System ran normally during post-repair testing; VFD did not trip again.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

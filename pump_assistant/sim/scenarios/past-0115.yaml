@@ -1,0 +1,46 @@
+id: past-0115
+title: Pump keeps losing prime
+category: loss_of_prime
+source: past_call
+site:
+  name: Sim Past Site 115
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump was not priming, and the irrigation system had no pressure. The client mentioned the pump was replaced about
+  two years ago and the system was shut off during summer months.
+opening: I'm at the pump. The pump was not priming, and the irrigation system had no pressure.
+truth:
+  fault: Failed check valves and deteriorating galvanized piping in the well are causing loss of prime and preventing proper
+    pump operation.
+  diagnosis_any:
+  - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
+reveals:
+- match:
+  - loss of prime
+  see: Pump not maintaining suction after shutdown
+- match:
+  - no pressure
+  see: Irrigation system has no water flow or pressure
+- match:
+  - recent pump replacement
+  see: New pump installed 2 years ago, but still experiencing issues
+- match:
+  - summer shutdown
+  see: System was off during dry season, leading to air ingress in suction line
+- match:
+  - galvanized well
+  see: Aging 2” galvanized pipe used as suction line shows signs of corrosion and failure
+- match:
+  - check valve
+  - drain back
+  - foot valve
+  see: Failed check valves allowing backflow and preventing prime retention
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

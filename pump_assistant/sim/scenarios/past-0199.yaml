@@ -1,0 +1,53 @@
+id: past-0199
+title: Drive showing a fault
+category: vfd_fault
+source: past_call
+site:
+  name: Sim Past Site 199
+  type: commercial
+  drive: variable frequency drive
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: The pump control panel is operational. The unit has shut down and requires a reset.
+opening: I'm at the pump. The pump control panel is operational.
+truth:
+  fault: The VFD cooling fans have failed, causing overheating and automatic shutdowns.
+  diagnosis_any:
+  - (vfd|drive|keypad|keyboard|fan)[^.]{0,40}(bad|fail|faulty|defective|damag|blown|replace|dead|short)|replace the (vfd|drive)|blown|cooling
+    fan
+reveals:
+- match:
+  - fans
+  see: No airflow from the VFD fan housing
+- match:
+  - temperature
+  - high
+  see: VFD temperature reading above normal operating range
+- match:
+  - reset
+  - frequent
+  see: Multiple reset events recorded in system logs
+- match:
+  - power
+  - surge
+  see: No evidence of power surge or voltage irregularities during inspection
+- match:
+  - vfd
+  - error
+  see: Error code E05 displayed on VFD panel indicating fan fault
+- match:
+  - wiring
+  - connections
+  see: All wiring connections to the fans are intact and secure
+- match:
+  - drive
+  - keypad
+  - vfd
+  see: The VFD cooling fans have failed.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

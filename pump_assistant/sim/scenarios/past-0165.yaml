@@ -1,0 +1,44 @@
+id: past-0165
+title: Pump cycling on and off
+category: pump_cycling
+source: past_call
+site:
+  name: Sim Past Site 165
+  type: residential
+  drive: pump
+persona:
+  name: Sam
+  experience: 5 years
+  style: plain
+arrival: Pump cycling on and off, no irrigation activity. Missing valves suspected.
+opening: I'm at the pump. Pump cycling on and off, no irrigation activity.
+truth:
+  fault: A corroded pressure switch caused inconsistent pump operation and false cycling.
+  diagnosis_any:
+  - pressure switch
+reveals:
+- match:
+  - pump cycling
+  - no irrigation
+  see: Pump turns on and off intermittently with no zones active.
+- match:
+  - pressure switch
+  - corroded
+  see: Pressure switch shows visible corrosion and signs of moisture damage.
+- match:
+  - missing valves
+  - leak
+  see: Two valves were missing; located after inspection, one was found with flow control issues.
+- match:
+  - flow control
+  - adjustment
+  see: Flow control adjusted on recovered valves to stabilize system pressure.
+- match:
+  - pressure setpoint
+  - 50-70 psi
+  see: System now holds steady at 50–70 psi with no cycling after adjustment.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true
