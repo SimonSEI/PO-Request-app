@@ -71,7 +71,10 @@ ALLOWED_WRITE_ACTIONS = frozenset({
     "confirm_pump_location",
     "reply_to_tech",  # only as source local_ollama: the office's own fast model, never as Pump Manager
     "flag_moment",  # a moment that went badly, for the weekly weak-spot report (Dec 2026)
+    # Files a request only: Pump Manager acts on Argos after Simon approves that one request (Dec 2026).
+    "request_argos_action",
 })
+ARGOS_ACTIONS = frozenset({"acknowledge_alarm", "reset", "start", "stop"})
 FLAG_KINDS = frozenset({"repeat", "correction", "handoff", "slow", "local_ai_failed", "error", "mic", "voice", "other"})
 CACHE_SECONDS = 300
 LOCAL_AI_SOURCE = "local_ollama"
@@ -146,6 +149,9 @@ class PumpsClient:
                 return
             if action == "flag_moment":
                 self._check_flag_moment(body)
+                return
+            if action == "request_argos_action":
+                self._check_request_argos_action(body)
                 return
             raise DisallowedAction(f"{action or 'empty'} is not an allowed write")
         raise DisallowedAction(f"{method} {path} is not allowed")
@@ -278,6 +284,26 @@ class PumpsClient:
             if not isinstance(value, str) or len(value) > limit:
                 raise DisallowedAction(f"{key} is too long")
 
+    def _check_request_argos_action(self, body):
+        extra = set(body) - {"type", "case_id", "station", "action", "device_name", "reason"}
+        if extra:
+            raise DisallowedAction("request_argos_action does not take " + ", ".join(sorted(extra)))
+        if body.get("type") != "request_argos_action":
+            raise DisallowedAction("request_argos_action needs its type")
+        if body.get("action") not in ARGOS_ACTIONS:
+            raise DisallowedAction("Only acknowledge_alarm, reset, start or stop can be requested. "
+                                   "Setpoint changes are not allowed.")
+        station = body.get("station")
+        if not isinstance(station, str) or not station.strip() or len(station) > 120:
+            raise DisallowedAction("station must be 1 to 120 characters")
+        if body.get("case_id") not in (None, "") and not (
+                str(body.get("case_id")).isdigit() and int(body["case_id"]) > 0):
+            raise DisallowedAction("case_id must be a job id")
+        for key, limit in (("device_name", 80), ("reason", 500)):
+            value = body.get(key, "")
+            if not isinstance(value, str) or len(value) > limit:
+                raise DisallowedAction(f"{key} is too long")
+
     async def _cached(self, key: tuple, fetch) -> Any:
         hit = self._cache.get(key)
         if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
@@ -395,6 +421,15 @@ class PumpsClient:
         }
         if not notify:
             body["notify"] = False  # the local model answers it, so the Pump Manager webhook isn't fired
+        return await self._request("POST", "/pumps/api/agent/actions", body=body)
+
+    async def request_argos_action(self, *, station: str, action: str, case_id: int | None = None,
+                                   device_name: str = "", reason: str = "") -> Any:
+        """File one acknowledge/reset/start/stop request for office approval. Nothing is done to a pump here."""
+        body = {"type": "request_argos_action", "station": (station or "").strip(), "action": action,
+                "device_name": device_name or "", "reason": (reason or "").strip()[:500]}
+        if case_id:
+            body["case_id"] = int(case_id)
         return await self._request("POST", "/pumps/api/agent/actions", body=body)
 
     async def reply_as_local_ai(self, *, case_id: int, review_id: int, text: str, interim: bool = False) -> Any:

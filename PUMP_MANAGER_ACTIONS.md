@@ -123,3 +123,13 @@ The answer is `{"success", "action", "case_id", "undo_id"}`, or `{"success": fal
   even if an action would lead to one of those routes.
 - Jobber is still only changed by a person's click. Routes that write to Jobber (drafting a quote or an
   invoice, adding a Jobber note) refuse Pump Manager the same way they refuse the mailbox scan.
+
+## Tech-requested Argos actions: approve each one (Dec 2026)
+
+A tech can ask, through the Pump Assistant, for one of `acknowledge_alarm`, `reset`, `start` or `stop` at one station. The Office App only stores the request and tells you on the review webhook (`{"request_type": "argos_action", "argos_request_id", "job_id", "station", "action", "tech"}`). Nothing in the Office App or the Pump Assistant talks to Argos. You act on Argos yourself, and only after Simon approves that one request. Setpoint, PID, override and every other change can't be requested: those are refused with a 400 and no row is made.
+
+- `GET /pumps/api/agent/argos-requests?status=pending|approved|denied|done|failed|expired|all&case_id=&log=1` lists requests, pending first. `log=1` adds each request's audit log.
+- `POST /pumps/api/agent/argos-requests/<id>/status` with `{"status", "note"}` moves one request on. You may set `approved`, `denied`, `done` or `failed`. A note is required for `denied` and `failed`. Allowed moves: pending → approved or denied; approved → done, failed or denied. A pending request can't go straight to done. Setting the same status again changes nothing. Any other move is a 409. Add `"tell_tech": true` when approving to also tell the tech it was approved; this is off by default.
+- A request still pending after 2 hours expires, and an expired request can't be approved. Approved requests don't expire; after 2 hours they show as "approved, not finished".
+- On done, failed, denied or expired, the tech gets a message on the job thread. Every change is kept in the audit log.
+- Only `PUMP_MANAGER_WEBHOOK_KEY` opens these routes. `SCADA_SNAPSHOT_KEY` does not.

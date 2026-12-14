@@ -50,7 +50,7 @@ def test_every_disallowed_write_is_blocked_before_http():
     assert "add_note" not in UPSTREAM_WRITE_ACTIONS
     assert ALLOWED_WRITE_ACTIONS == frozenset({
         "add_note", "upload_photo", "request_review", "tick_steps", "confirm_pump_location", "reply_to_tech",
-        "flag_moment",
+        "flag_moment", "request_argos_action",
     })
     # Lessons and suggested fixes are Pump Manager's; approving a fix is a person's, in the office.
     for blocked in ("set_photo_flags", "delete_photo", "delete", "save_lesson", "suggest_fix", "decide_fix"):

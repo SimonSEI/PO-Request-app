@@ -12,15 +12,16 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
+from pump_assistant.argos_request import SETPOINT_REPLY
 from pump_assistant.audio import choose_input_rate, prepare_input_audio
 from pump_assistant.confirm import Confirmation
 from pump_assistant.latency import ClockOffset, LatencyLog
 from pump_assistant.library_index import Library
 from pump_assistant.notes import NoteLedger
 from pump_assistant.prompt import build_instructions
-from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
+from pump_assistant.pumps_api import ARGOS_ACTIONS, DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import force_message, function_output, response_create, session_update, user_text
 from pump_assistant.property import load_property
 from pump_assistant.scada import ScadaProvider
@@ -56,6 +57,8 @@ class VoiceSession:
         mic_profile: str = "browser",
         resume_id: str | None = None,
         clock: Callable[[], float] | None = None,
+        argos_filer: Callable[..., Awaitable[dict]] | None = None,
+        device_name: str = "",
     ):
         self.settings = settings
         self.xai = xai
@@ -70,6 +73,8 @@ class VoiceSession:
         self.input_rate = choose_input_rate(self.declared_rate, self.mic_profile)
         self.resume_id = (resume_id or "").strip() or None
         self.clock = clock or time.time
+        self.argos_filer = argos_filer  # files an acknowledge/reset/start/stop for office approval; never acts
+        self.device_name = device_name
         self.conversation_id: str | None = None
         self.property_context = ""
         self.property_name = ""
@@ -500,6 +505,10 @@ class VoiceSession:
                 if name == "attach_photo":
                     await self._propose("photo", call_id, args)
                     continue
+                if name == "request_argos_action":
+                    outputs.append((call_id, await self._argos_request(args)))
+                    needs_reply = True
+                    continue
                 if name == "look":
                     payload = await self._look(args)
                     outputs.append((call_id, payload))
@@ -609,6 +618,22 @@ class VoiceSession:
             "inject_ms": (self.clock() - inject_at) * 1000.0,
         }
         await self.xai.send(response_create(WATCH_INSTRUCTIONS))
+
+    async def _argos_request(self, args: dict) -> dict:
+        """Files the request only. Setpoints and anything else are refused before the office is called."""
+        action = str(args.get("action") or "").strip().lower()
+        if action not in ARGOS_ACTIONS:
+            return {"filed": False, "say": SETPOINT_REPLY}
+        if self.argos_filer is None:
+            return {"filed": False, "say": "I can't send requests to the office from here. Call the office."}
+        try:
+            result = await self.argos_filer(action=action, station=str(args.get("station") or "")[:120],
+                                            case_id=int(self.case_id or 0), device_name=self.device_name,
+                                            reason=str(args.get("reason") or "")[:500])
+        except Exception as exc:  # never leave the model without an answer to say
+            log.warning("Argos request failed: %s", type(exc).__name__)
+            return {"filed": False, "say": "I couldn't reach the office to file that request. Call the office."}
+        return {"filed": bool(result.get("filed")), "say": str(result.get("say") or "")[:400]}
 
     async def _read_tool(self, name: str, args: dict) -> dict:
         try:
