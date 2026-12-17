@@ -931,6 +931,8 @@ function chaseLine(c){
 // Days since anything was done on a job, and what it was; amber after a week.
 function lastAction(c){
   const la = c.last_action; if (!la || la.days == null) return '';
+  const st = c.job_status || {};
+  if (la.action === 'note' && st.kind === 'note' && (la.detail || '').trim() === (st.text || '').trim()) return '';   // pinned above already
   const ago = la.days <= 0 ? 'today' : la.days === 1 ? 'yesterday' : la.days + ' days ago';
   const what = la.detail ? `${la.action} - ${la.detail}` : la.action;
   return `<div class="note" title="${esc((la.by ? la.by + ': ' : '') + what)}">Last action: <b class="${la.days >= 7 ? 'warn' : ''}">${ago}</b>${what ? ' · ' + esc(what.length > 70 ? what.slice(0, 70) + '…' : what) : ''}</div>`;

@@ -1520,6 +1520,18 @@ def update_case(conn, case_id, data, actor):
         _event(conn, actor, 'updated', ', '.join(changed), case_id=case_id)
     if data.get('note'):
         _event(conn, actor, 'note', str(data['note'])[:2000], case_id=case_id)
+        # The newest note is the one pinned on the job (Dec 2026: an older "Waiting on the vendor" stayed pinned
+        # above the note just written). The earlier status stays in the history; its follow-up date is kept.
+        text = str(data['note']).strip()[:1000]
+        prev = json.loads((conn.execute('SELECT job_status FROM pump_cases WHERE id=?', (case_id,)).fetchone()
+                           or {'job_status': ''})['job_status'] or '{}')
+        # What the job was waiting on before stays underneath (the lists still know it's in hand).
+        was = prev.get('was') if prev.get('kind') == 'note' else ({k: prev.get(k) for k in ('kind', 'on', 'at')}
+                                                                    if prev.get('kind') else None)
+        conn.execute('UPDATE pump_cases SET job_status=?, last_activity_at=? WHERE id=?',
+                     (json.dumps({'kind': 'note', 'label': JOB_STATUSES['note'], 'text': text, 'on': '',
+                                  'at': _now_text(), 'by': actor or '', **({'was': was} if was else {})}),
+                      _now_text(), case_id))
     return True
 
 
@@ -9310,6 +9322,8 @@ def _waiting_on_work(c):
     if ((c.get('vendor_follow') or {}).get('off_stage') or '') == c.get('stage'):
         return True
     st = c.get('job_status') or {}
+    if st.get('kind') == 'note' and st.get('was'):
+        st = st['was']   # a note pinned over a status: what the job waits on is still that status
     approved = (((c.get('steps') or {}).get('client_approved') or {}).get('at') or '')[:10]
     return st.get('kind') in ('parts_ordered', 'waiting_vendor', 'scheduled', 'in_progress', 'on_hold') and \
         (st.get('at') or '')[:10] >= approved
