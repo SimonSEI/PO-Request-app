@@ -1800,6 +1800,267 @@ class PumpsTest(unittest.TestCase):
         with P._FileLock('jobber_sync', blocking=False):
             self.assertEqual(P.jobber_sync_state()['state'], 'running')
 
+    # ── Dec 2026: one bad record stopped every Jobber sync for two weeks ─────────────────────────────────────
+    def _sync_item(self, jid, **kw):
+        it = {'jobber_id': jid, 'kind': 'quote', 'number': '', 'title': '', 'status': 'awaiting_response',
+              'job_type': '', 'client_id': 'C-SYNCT', 'client_name': 'Synctest Gardens', 'property_id': '',
+              'property_label': '', 'total': 100.0, 'created_at': '', 'updated_at': '2026-12-10T10:00:00Z',
+              'start_at': '', 'completed_at': '', 'approved_at': '', 'web_uri': '', 'category': '', 'po_number': '',
+              'client_company': 0}
+        it.update(kw)
+        return it
+
+    def _run_sync(self, items, prev=None, patches=None):
+        """_sync_jobber with Jobber stubbed: the searches return items, every other Jobber call fails."""
+        def no_jobber(q, v=None):
+            raise P.JobberError('offline in tests')
+        base = {'_sync_search': lambda name, spec, sf, term, full: (spec, {i['jobber_id']: i for i in items
+                                                                        if name.startswith(i['kind'])}, []),
+                '_sync_recent_quotes': lambda seen: [], 'jobber_gql': no_jobber,
+                'jobber_status': lambda: {'connected': False}}
+        base.update(patches or {})
+        saved = {k: getattr(P, k) for k in base}
+        for k, v in base.items():
+            setattr(P, k, v)
+        if prev is not None:
+            P._state_set('jobber_sync', prev)
+        try:
+            return P.sync_jobber()
+        finally:
+            for k, v in saved.items():
+                setattr(P, k, v)
+
+    def _cleanup_sync(self, *jids):
+        conn = P._conn()
+        conn.execute(f"DELETE FROM pump_jobber_items WHERE jobber_id IN ({','.join('?' * len(jids))})", jids)
+        conn.execute("DELETE FROM pump_scada WHERE jobber_client_id='C-SYNCT'")
+        conn.commit()
+        conn.close()
+        P._state_set('jobber_sync', {})
+        P._state_set('jobber_sync_log', [])
+
+    def test_rebuild_scada_open_quote_with_null_created_at(self):
+        conn = P._conn()
+        try:
+            conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, title, status, client_id, client_name, "
+                         "category, created_at, updated_at, web_uri) VALUES ('Q-SNULL', 'quote', '9901', "
+                         "'SCADA renewal', 'awaiting_response', 'C-SYNCT', 'Synctest Gardens', 'scada', NULL, NULL, '')")
+            P.rebuild_scada(conn)       # Dec 2026: 'NoneType' object is not subscriptable
+            row = conn.execute("SELECT open_quote FROM pump_scada WHERE jobber_client_id='C-SYNCT'").fetchone()
+            oq = json.loads(row['open_quote'])
+            self.assertEqual((oq['number'], oq['created']), ('9901', ''))
+        finally:
+            conn.rollback()
+            conn.close()
+            self._cleanup_sync('Q-SNULL')
+
+    def test_rebuild_scada_skips_ignored_rows(self):
+        conn = P._conn()
+        try:
+            conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, title, status, client_id, client_name, "
+                         "category, created_at, ignored) VALUES ('Q-SIGN', 'quote', '9902', 'SCADA renewal', "
+                         "'awaiting_response', 'C-SYNCT', 'Synctest Gardens', 'scada', '2026-12-01', 1)")
+            conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, title, status, client_id, client_name, "
+                         "category, created_at, ignored) VALUES ('I-SIGN', 'invoice', '39902', 'SCADA renewal', "
+                         "'awaiting_payment', 'C-SYNCT', 'Synctest Gardens', 'scada', '2026-11-01', 0)")
+            P.rebuild_scada(conn)
+            row = conn.execute("SELECT open_quote FROM pump_scada WHERE jobber_client_id='C-SYNCT'").fetchone()
+            self.assertEqual(row['open_quote'], '', 'a dropped (ignored) quote is not the open quote')
+        finally:
+            conn.rollback()
+            conn.close()
+            self._cleanup_sync('Q-SIGN', 'I-SIGN')
+
+    def test_sync_upsert_backfills_created_at(self):
+        conn = P._conn()
+        # As _refresh_linked_records used to write it: no date, no title, no category.
+        conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, status, total, updated_at, synced_at) "
+                     "VALUES ('Q-SFILL', 'quote', '9903', 'awaiting_response', 600, '', '2026-12-01 13:00:00')")
+        conn.execute("UPDATE pump_jobber_items SET created_at=NULL WHERE jobber_id='Q-SFILL'")
+        conn.commit()
+        conn.close()
+        try:
+            self._run_sync([self._sync_item('Q-SFILL', number='9903', title='SCADA system renewal',
+                                            created_at='2026-12-01T18:20:00Z', category='scada')])
+            conn = P._conn()
+            r = conn.execute("SELECT created_at, title, category FROM pump_jobber_items WHERE jobber_id='Q-SFILL'").fetchone()
+            conn.close()
+            self.assertEqual((r['created_at'], r['title'], r['category']),
+                             ('2026-12-01T18:20:00Z', 'SCADA system renewal', 'scada'))
+            # A later sync without them never wipes them.
+            self._run_sync([self._sync_item('Q-SFILL', number='9903', title='', created_at='', category='scada')])
+            conn = P._conn()
+            r = conn.execute("SELECT created_at, title FROM pump_jobber_items WHERE jobber_id='Q-SFILL'").fetchone()
+            conn.close()
+            self.assertEqual((r['created_at'], r['title']), ('2026-12-01T18:20:00Z', 'SCADA system renewal'))
+        finally:
+            self._cleanup_sync('Q-SFILL')
+
+    def test_one_failing_step_does_not_roll_back_the_sync(self):
+        ran = []
+
+        def boom(conn):
+            conn.execute("UPDATE pump_jobber_items SET title='rolled back' WHERE jobber_id='Q-SSTEP'")
+            raise TypeError("'NoneType' object is not subscriptable")
+        try:
+            st = self._run_sync([self._sync_item('Q-SSTEP', number='9904', title='Pump repair', created_at='2026-12-10')],
+                                prev={'state': 'done', 'finished_at': P._now_text()},
+                                patches={'rebuild_scada': boom, 'close_stale_todos': lambda conn: ran.append('before'),
+                                         'check_all_irrigation': lambda: ran.append('after')})
+            self.assertEqual(st['state'], 'done')
+            self.assertTrue(st['partial'])
+            self.assertEqual(st['fail_streak'], 0)
+            err = next(e for e in st['errors'] if e.startswith('SCADA list: TypeError'))
+            self.assertIn('test_pumps.py:', err)    # where it was raised
+            self.assertEqual(ran, ['before', 'after'], 'the steps before and after still ran')
+            conn = P._conn()
+            r = conn.execute("SELECT title FROM pump_jobber_items WHERE jobber_id='Q-SSTEP'").fetchone()
+            conn.close()
+            self.assertEqual(r['title'], 'Pump repair', "the new record is saved; the failed step's change is not")
+        finally:
+            self._cleanup_sync('Q-SSTEP')
+
+    def test_safe_logs_traceback(self):
+        import contextlib
+        def broken_job():
+            return [][0]
+        P._SAFE_SEEN.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            P._safe(broken_job)()
+            P._safe(broken_job)()   # the same error again within the hour: one line, no second traceback
+        text = out.getvalue()
+        self.assertIn('IndexError', text)
+        self.assertRegex(text, r'test_pumps\.py:\d+ in broken_job')
+        self.assertEqual(text.count('Traceback (most recent call last)'), 1)
+        self.assertIn('failed again', text)
+
+    def test_agent_sync_endpoint_is_read_only(self):
+        saved = (P.PUMP_MANAGER_WEBHOOK_KEY, P.start_jobber_sync, P.sync_jobber, P._sync_jobber)
+        P.PUMP_MANAGER_WEBHOOK_KEY = 'pm-key'
+        def never(*a, **k):
+            raise AssertionError('the agent endpoint must not start a sync')
+        P.start_jobber_sync = P.sync_jobber = P._sync_jobber = never
+        P._state_set('jobber_sync', {'state': 'failed', 'fail_streak': 3, 'where': 'TypeError: x (pumps.py:1 in f)',
+                                     'errors': ['x']})
+        try:
+            self.assertEqual(self.c.get('/pumps/api/agent/sync').status_code, 401)
+            r = self.c.get('/pumps/api/agent/sync', headers={'Authorization': 'Bearer pm-key'})
+            self.assertEqual(r.status_code, 200)
+            j = r.get_json()
+            self.assertEqual((j['sync']['state'], j['sync']['fail_streak']), ('failed', 3))
+            self.assertIn('pumps.py:1', j['sync']['where'])
+            self.assertIn('scan', j)
+            self.assertEqual(self.c.post('/pumps/api/agent/sync', headers={'Authorization': 'Bearer pm-key'}).status_code,
+                             405)
+        finally:
+            P.PUMP_MANAGER_WEBHOOK_KEY, P.start_jobber_sync, P.sync_jobber, P._sync_jobber = saved
+            P._state_set('jobber_sync', {})
+
+    def test_catch_up_mode_after_long_outage_makes_no_jobber_changes(self):
+        conn = P._conn()
+        cid = P.create_case(conn, {'title': 'Synctest pump repair', 'client_name': 'Synctest Gardens'}, 'test')
+        conn.commit()
+        conn.close()
+        calls = []
+        real_gql = self._orig[2]   # the real one (an earlier test may have left a fake Jobber in place)
+
+        def no_token(force=False):
+            raise P.JobberError('offline in tests')
+
+        def step_that_emails_and_mutates(conn):
+            P.graph_send('office@example.com', 'Quote #9905 approved', '<p>hi</p>')
+            try:
+                P.jobber_gql('mutation { jobCreate(input: {}) { job { id } } }')
+            except P.JobberError as e:
+                calls.append(str(e))
+        try:
+            self.assertEqual(P.catch_up_days({'state': 'done', 'finished_at': '2026-12-01 13:00:00'},
+                                             now=P.datetime(2026, 12, 17, 9, 0)), 16)
+            self.assertEqual(P.catch_up_days({'state': 'done', 'finished_at': '2026-12-17 08:00:00'},
+                                             now=P.datetime(2026, 12, 17, 9, 0)), 0)
+            st = self._run_sync([self._sync_item('Q-SCATCH', number='9905', status='approved')],
+                                prev={'state': 'failed', 'fail_streak': 1500, 'finished_at': P._now_text()},
+                                patches={'jobber_gql': real_gql, '_access_token': no_token,   # the real hold
+                                         '_follow_quotes': lambda conn: [cid],
+                                         'close_stale_todos': step_that_emails_and_mutates,
+                                         'on_quote_approved': lambda c: calls.append(('approved', c)),
+                                         'make_job_from_quote': lambda c, *a: calls.append(('job', c))})
+            self.assertEqual(st['state'], 'done')
+            self.assertEqual(st['catch_up']['approvals'], [cid])
+            self.assertNotIn(('approved', cid), calls)
+            self.assertFalse([c for c in calls if isinstance(c, tuple)], 'no job made, no approval follow-up')
+            self.assertIn('Held', calls[0])          # the Jobber change was refused before it reached Jobber
+            conn = P._conn()
+            t = conn.execute("SELECT title, detail FROM pump_todos WHERE key LIKE 'sync-catch-up:%' AND done_at IS NULL "
+                             "ORDER BY id DESC").fetchone()
+            conn.close()
+            self.assertIn('Sync caught up after', t['title'])
+            self.assertIn(f'Item {cid}', t['detail'])
+            self.assertIn('Email: Quote #9905 approved', t['detail'])
+            self.assertIn('Jobber change: jobCreate', t['detail'])
+            self.assertTrue(st['last_ok_at'])         # the next sync runs normally
+            self.assertEqual(P.catch_up_days(P._state_get('jobber_sync')), 0)
+        finally:
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.execute("DELETE FROM pump_todos WHERE key LIKE 'sync-catch-up:%'")
+            conn.commit()
+            conn.close()
+            self._cleanup_sync('Q-SCATCH')
+
+    def test_make_job_from_quote_skips_a_quote_already_a_job_in_jobber(self):
+        """Dec 2026: the office converted quotes by hand while the sync was down - Jobber is asked first, and a quote
+        that is already a job (or converted) is linked, never made into a second job."""
+        conn = P._conn()
+        cid = P.create_case(conn, {'title': 'Synctest convert', 'client_name': 'Synctest Gardens',
+                                   'jobber': {'quote': {'id': 'Q-SCONV', 'number': '9907'}}}, 'test')
+        conn.commit()
+        conn.close()
+        saved = (P.jobber_status, P.quote_job_in_jobber, P.try_mutation)
+        made = []
+        P.jobber_status = lambda: {'connected': True}
+        P.try_mutation = lambda *a, **k: made.append(a) or {'job': {'id': 'J-NEW'}}
+        try:
+            P.quote_job_in_jobber = lambda qid: {'id': 'J-SCONV', 'number': '14999', 'uri': ''}
+            self.assertEqual(P.make_job_from_quote(cid)['number'], '14999')
+            self.assertEqual(made, [])
+            self.assertEqual(self.case(cid)['jobber']['job']['id'], 'J-SCONV')
+            P.quote_job_in_jobber = lambda qid: {'converted': True}
+            P.make_job_from_quote(cid)
+            self.assertEqual(made, [])
+            def cannot_ask(qid):
+                raise P.JobberError('offline')
+            P.quote_job_in_jobber = cannot_ask    # can't check: nothing is made, a to-do says so
+            P.make_job_from_quote(cid)
+            self.assertEqual(made, [])
+            P.quote_job_in_jobber = lambda qid: None
+            P.make_job_from_quote(cid)
+            self.assertEqual(len(made), 1, 'not a job yet: made as before')
+        finally:
+            P.jobber_status, P.quote_job_in_jobber, P.try_mutation = saved
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.execute("DELETE FROM pump_todos WHERE key=?", (f'quote-to-job:{cid}',))
+            conn.commit()
+            conn.close()
+
+    def test_init_db_backfills_null_created_at(self):
+        conn = P._conn()
+        conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, status, updated_at, synced_at) "
+                     "VALUES ('Q-SINIT', 'quote', '9906', 'draft', '2026-12-01T18:20:00Z', '2026-12-01 13:30:00')")
+        conn.execute("UPDATE pump_jobber_items SET created_at=NULL WHERE jobber_id='Q-SINIT'")
+        conn.commit()
+        conn.close()
+        try:
+            P.init_db()
+            conn = P._conn()
+            r = conn.execute("SELECT created_at FROM pump_jobber_items WHERE jobber_id='Q-SINIT'").fetchone()
+            conn.close()
+            self.assertEqual(r['created_at'], '2026-12-01T18:20:00Z')
+        finally:
+            self._cleanup_sync('Q-SINIT')
+
     def test_failed_sync_does_not_stay_running(self):
         real = P._sync_jobber
         def boom(full=False, actor='system'):

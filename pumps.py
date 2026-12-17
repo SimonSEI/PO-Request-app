@@ -44,7 +44,9 @@ import os
 import re
 import sqlite3
 import threading
+import traceback
 import zipfile
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -939,6 +941,10 @@ def init_db():
     c.execute('CREATE INDEX IF NOT EXISTS pump_undo_rows_action ON pump_undo_rows (action_id)')
     pump_photos.ensure_tables(conn)
     pump_learning.ensure_tables(conn)
+    # Rows first written without a date (a linked quote saved before the sync saw it) - the Dec 2026 sync crash.
+    # A stand-in date until the next sync fills in Jobber's own (it only replaces an empty one).
+    c.execute("UPDATE pump_jobber_items SET created_at=COALESCE(NULLIF(updated_at, ''), synced_at, '') "
+              "WHERE created_at IS NULL")
     conn.commit()
     _migrate_old_sheet(conn)
     _backfill_visit_step(conn)
@@ -4457,12 +4463,32 @@ def start_scan(actor='system'):
     return True
 
 
+_SAFE_SEEN = {}
+SAFE_REPEAT_SECONDS = 3600
+
+
+def _err_where(e):
+    """'TypeError: msg (pumps.py:5967 in rebuild_scada)' - where an error was raised."""
+    tb = traceback.extract_tb(e.__traceback__) if e.__traceback__ else []
+    at = f' ({os.path.basename(tb[-1].filename)}:{tb[-1].lineno} in {tb[-1].name})' if tb else ''
+    return f'{type(e).__name__}: {e}{at}'
+
+
 def _safe(fn):
+    """A background job that never takes the scheduler down. Its failure is printed with the traceback - once
+    per distinct error an hour, then a one-line reminder (Dec 2026: 'NoneType' object is not subscriptable for
+    two weeks, with no traceback to say where)."""
     def run(*a, **kw):
         try:
             return fn(*a, **kw)
         except Exception as e:
-            print(f'✗ Pumps background job {fn.__name__} failed: {e}')
+            key = (fn.__name__, type(e).__name__, str(e)[:200])
+            now, last = time.time(), _SAFE_SEEN.get(key, 0)
+            if now - last >= SAFE_REPEAT_SECONDS:
+                _SAFE_SEEN[key] = now
+                print(f'✗ Pumps background job {fn.__name__} failed: {_err_where(e)}\n{traceback.format_exc()}')
+            else:
+                print(f'✗ Pumps background job {fn.__name__} failed again: {_err_where(e)} (traceback printed earlier)')
     run.__name__ = fn.__name__
     return run
 
@@ -4601,7 +4627,23 @@ def check_mutation_allowed(query):
                           'and visits, and completes maintenance visits.')
 
 
+# The first sync after a long outage (Dec 2026: two weeks) only reads and saves: every Jobber change and email it
+# would make is held here and listed on one to-do instead. None = not catching up.
+_CATCH_UP_HELD = contextvars.ContextVar('catch_up_held', default=None)
+
+
+def _held_in_catch_up(what):
+    held = _CATCH_UP_HELD.get()
+    if held is None:
+        return False
+    held.append(what[:200])
+    return True
+
+
 def jobber_gql(query, variables=None):
+    if re.match(r'\s*mutation\b', query) and \
+            _held_in_catch_up('Jobber change: ' + ', '.join(_mutation_fields(query) or ['(unknown)'])):
+        raise JobberError('Held - the sync is catching up after an outage; nothing is changed in Jobber this run')
     check_mutation_allowed(query)
     force, reason = False, 'signed out or rate limited'
     for _ in range(10):
@@ -4708,18 +4750,124 @@ def _category(title, prop_label=''):
     return '' if not TITLE_PATTERNS['pump'].search(text) else 'pump'
 
 
+_RECORD_ERRORS = contextvars.ContextVar('sync_record_errors', default=None)
+
+
+def _step(status, conn, name, fn, *args, default=None):
+    """One follow-up step of the sync in its own transaction (Dec 2026): what it changed is committed; if it fails
+    only its own changes are rolled back, its error (with file:line) is listed and the sync goes on. Records a step
+    skipped (_record_guard) are listed as '<step> <record>: <error>'."""
+    try:
+        conn.commit()
+    except sqlite3.Error:
+        pass
+    token = _RECORD_ERRORS.set([])
+    try:
+        out = fn(*args)
+        conn.commit()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        status['errors'].append(f'{name}: {_err_where(e)}')
+        print(f'✗ Pumps Jobber sync step "{name}" failed - the rest of the sync goes on\n{traceback.format_exc()}')
+        out = default
+    finally:
+        skipped = _RECORD_ERRORS.get() or []
+        _RECORD_ERRORS.reset(token)
+    status['errors'] += [f'{name} {x}' for x in skipped]
+    return out
+
+
+@contextmanager
+def _record_guard(conn, what):
+    """One record's part of a step: if it fails, its changes are undone (a savepoint), it's skipped and listed
+    ('<kind> #<number>: <error>' - no client names) and the step goes on with the next record."""
+    sp = 'rec_' + uuid.uuid4().hex[:10]
+    conn.execute(f'SAVEPOINT {sp}')
+    try:
+        yield
+    except Exception as e:
+        try:
+            conn.execute(f'ROLLBACK TO {sp}')
+            conn.execute(f'RELEASE {sp}')
+        except sqlite3.Error:
+            pass
+        msg = f'{what}: {_err_where(e)}'
+        errs = _RECORD_ERRORS.get()
+        if errs is not None:
+            errs.append(msg)
+        print(f'⚠ Pumps: skipped {msg}\n{traceback.format_exc()}')
+    else:
+        try:
+            conn.execute(f'RELEASE {sp}')
+        except sqlite3.Error:
+            pass   # the record's own code committed: nothing left to release
+
+
+CATCH_UP_AFTER_HOURS = 24
+SYNC_EVERY_MINUTES_GUESS = 15
+
+
+def catch_up_days(prev, now=None):
+    """Days since the last sync that finished, when that's over CATCH_UP_AFTER_HOURS (0 otherwise): the first
+    sync after a long outage only reads and saves (Dec 2026). With no finished sync on record, a long run of
+    failures counts the same."""
+    now = now or _now().replace(tzinfo=None)
+    last = prev.get('last_ok_at') or (prev.get('finished_at') if prev.get('state') == 'done' else '')
+    if last:
+        try:
+            hours = (now - datetime.strptime(last[:19], '%Y-%m-%d %H:%M:%S')).total_seconds() / 3600
+        except ValueError:
+            return 0
+    elif prev.get('state') in ('failed', 'interrupted', 'running'):
+        hours = (prev.get('fail_streak') or 0) * SYNC_EVERY_MINUTES_GUESS / 60
+    else:
+        return 0
+    return max(1, round(hours / 24)) if hours > CATCH_UP_AFTER_HOURS else 0
+
+
+def catch_up_todo(cu):
+    """One to-do listing what the catch-up sync held back (jobs from approved quotes, emails, Jobber changes)."""
+    conn = _conn()
+    try:
+        lines = []
+        for cid in cu.get('approvals') or []:
+            r = conn.execute('SELECT title, client_name FROM pump_cases WHERE id=?', (cid,)).fetchone()
+            name = (r['title'] or r['client_name'] or '') if r else ''
+            lines.append(f"Item {cid}{' - ' + name if name else ''}: quote approved in Jobber - no job was made and no "
+                         "email sent; check whether the office already handled it")
+        lines += [f'Held: {h}' for h in dict.fromkeys(cu.get('held') or [])]
+        if not lines:
+            return None
+        days = cu.get('days') or 1
+        key = f"sync-catch-up:{_today().isoformat()}"
+        add_todo(conn, key, f"Sync caught up after {days} day{'s' if days != 1 else ''} - review these before they run",
+                 '\n'.join(lines)[:2000], {'tab': 'jobs', 'label': 'Jobs'})
+        conn.commit()
+        return key
+    finally:
+        conn.close()
+
+
 def sync_jobber(full=False, actor='system'):
     """A Jobber sync that never leaves "running" behind when it fails."""
+    token = _CATCH_UP_HELD.set(None)   # _sync_jobber may hold this run's Jobber changes and emails (catch-up)
     try:
         return _sync_jobber(full, actor)
     except Exception as e:
+        where = _err_where(e)
+        print(f'✗ Pumps Jobber sync stopped: {where}\n{traceback.format_exc()}')
         st = _state_get('jobber_sync') or {}
         if st.get('state') == 'running':
-            st.update(state='failed', finished_at=_now_text(), errors=(st.get('errors') or []) + [str(e)],
-                      fail_streak=(st.get('fail_streak') or 0) + 1)
+            st.update(state='failed', finished_at=_now_text(), errors=(st.get('errors') or []) + [where],
+                      fail_streak=(st.get('fail_streak') or 0) + 1, where=where)
             _state_set('jobber_sync', st)
-            _log_sync_errors([f'sync stopped: {e}'])
+            _log_sync_errors([f'sync stopped: {where}'])
         raise
+    finally:
+        _CATCH_UP_HELD.reset(token)
 
 
 SYNC_LOG_KEEP = 30
@@ -4894,7 +5042,13 @@ def _sync_jobber(full=False, actor='system'):
             return {'skipped': 'a Jobber sync is already running'}
         prev = _state_get('jobber_sync') or {}
         status = {'state': 'running', 'started_at': _now_text(), 'counts': {}, 'errors': [],
-                  'fail_streak': prev.get('fail_streak', 0) if prev.get('state') in ('failed', 'interrupted', 'running') else 0}
+                  'fail_streak': prev.get('fail_streak', 0) if prev.get('state') in ('failed', 'interrupted', 'running') else 0,
+                  'last_ok_at': prev.get('last_ok_at') or (prev.get('finished_at') if prev.get('state') == 'done' else '')}
+        catch_up = catch_up_days(prev)
+        if catch_up:
+            status['catch_up'] = {'days': catch_up, 'held': [], 'approvals': []}
+            # Every Jobber change and email of this whole run is held (sync_jobber puts it back after).
+            _CATCH_UP_HELD.set(status['catch_up']['held'])
         t0 = time.time()
         _state_set('jobber_sync', status)
         seen = {}
@@ -4935,11 +5089,14 @@ def _sync_jobber(full=False, actor='system'):
                                   client_company)
                                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                                 ON CONFLICT(jobber_id) DO UPDATE SET kind=excluded.kind, number=excluded.number,
-                                  title=excluded.title, status=excluded.status, job_type=excluded.job_type,
+                                  title=COALESCE(NULLIF(excluded.title, ''), pump_jobber_items.title),
+                                  status=excluded.status, job_type=excluded.job_type,
                                   client_id=excluded.client_id, client_name=excluded.client_name,
                                   property_id=excluded.property_id, property_label=excluded.property_label,
                                   total=excluded.total, updated_at=excluded.updated_at, start_at=excluded.start_at,
                                   completed_at=excluded.completed_at, web_uri=excluded.web_uri,
+                                  created_at=COALESCE(NULLIF(excluded.created_at, ''), pump_jobber_items.created_at),
+                                  approved_at=COALESCE(NULLIF(excluded.approved_at, ''), pump_jobber_items.approved_at),
                                   category=excluded.category, po_number=excluded.po_number,
                                   synced_at=excluded.synced_at, client_company=excluded.client_company''',
                              (it['jobber_id'], it['kind'], it['number'], it['title'], it['status'], it['job_type'],
@@ -4950,89 +5107,106 @@ def _sync_jobber(full=False, actor='system'):
                 if it.get('job_id'):
                     conn.execute('UPDATE pump_jobber_items SET job_id=?, job_number=? WHERE jobber_id=?',
                                  (it['job_id'], it.get('job_number') or '', it['jobber_id']))
+            # What Jobber has is saved first, on its own: a step below that fails can't take it back with it
+            # (Dec 2026: one SCADA quote with no date rolled back every sync for two weeks).
+            conn.commit()
             for jid in moved:
-                quote_moved(conn, jid)
-            linked = _link_jobber_items(conn)
-            fix_wrong_client_quotes(conn)
-            drop_our_own_quotes(conn)
-            status['errors'] += _refresh_linked_records(conn)
-            _follow_invoices(conn)
-            duplicate_jobber_invoices(conn)
-            recheck_draft_numbers(conn)
-            reconcile_quote_waits(conn)
-            reconcile_client_names(conn)
-            approved = _follow_quotes(conn)
-            approved += auto_track_approved(conn)
-            quotes_needing_jobs(conn)
-            close_stale_todos(conn)
-            rebuild_scada(conn)
+                _step(status, conn, f'Quote moved ({jid[-8:]})', quote_moved, conn, jid)
+            linked = _step(status, conn, 'Link by PO', _link_jobber_items, conn, default=0)
+            _step(status, conn, 'Wrong-client quotes', fix_wrong_client_quotes, conn)
+            _step(status, conn, 'Our own quotes', drop_our_own_quotes, conn)
+            status['errors'] += _step(status, conn, 'Linked records', _refresh_linked_records, conn, default=[]) or []
+            _step(status, conn, 'Invoice statuses', _follow_invoices, conn)
+            _step(status, conn, 'Duplicate invoices', duplicate_jobber_invoices, conn)
+            _step(status, conn, 'Draft numbers', recheck_draft_numbers, conn)
+            _step(status, conn, 'Quote waits', reconcile_quote_waits, conn)
+            _step(status, conn, 'Client names', reconcile_client_names, conn)
+            approved = _step(status, conn, 'Quote statuses', _follow_quotes, conn, default=[]) or []
+            approved += _step(status, conn, 'Approved quotes', auto_track_approved, conn, default=[]) or []
+            _step(status, conn, 'Quotes needing jobs', quotes_needing_jobs, conn)
+            _step(status, conn, 'Stale to-dos', close_stale_todos, conn)
+            _step(status, conn, 'SCADA list', rebuild_scada, conn)
             conn.commit()
             try:
                 check_all_irrigation()
             except Exception as e:
-                status['errors'].append(f'Irrigation check: {e}')
+                status['errors'].append(f'Irrigation check: {_err_where(e)}')
             try:
                 check_all_diver_bills()
             except Exception as e:
-                status['errors'].append(f'Gulfshore bills: {e}')
+                status['errors'].append(f'Gulfshore bills: {_err_where(e)}')
             try:
                 check_all_flat_bills()
             except Exception as e:
-                status['errors'].append(f'Flat-contract bills: {e}')
+                status['errors'].append(f'Flat-contract bills: {_err_where(e)}')
             try:
                 check_report_only_bills()
             except Exception as e:
-                status['errors'].append(f'Report-only bills: {e}')
+                status['errors'].append(f'Report-only bills: {_err_where(e)}')
             try:
                 refresh_scada_quotes()
                 scada_convert_todos()
             except Exception as e:
-                status['errors'].append(f'SCADA quotes: {e}')
+                status['errors'].append(f'SCADA quotes: {_err_where(e)}')
             try:
                 jobs_to_close()
             except Exception as e:
-                status['errors'].append(f'Jobs to close: {e}')
+                status['errors'].append(f'Jobs to close: {_err_where(e)}')
             try:
                 sweep_quote_needed()
             except Exception as e:
-                status['errors'].append(f'Quotes needed: {e}')
+                status['errors'].append(f'Quotes needed: {_err_where(e)}')
             try:
                 link_billed_months()
             except Exception as e:
-                status['errors'].append(f'Months billed: {e}')
+                status['errors'].append(f'Months billed: {_err_where(e)}')
             try:
                 backfill_bill_duplicates()
             except Exception as e:
-                status['errors'].append(f'Bill duplicate check: {e}')
+                status['errors'].append(f'Bill duplicate check: {_err_where(e)}')
             try:
                 refresh_maint_job_invoices()
             except Exception as e:
-                status['errors'].append(f'Maintenance invoices: {e}')
+                status['errors'].append(f'Maintenance invoices: {_err_where(e)}')
             try:
                 scada_find_renewals()
             except Exception as e:
-                status['errors'].append(f'SCADA renewals in Jobber: {e}')
-            status['errors'] += refresh_client_contacts(conn)
+                status['errors'].append(f'SCADA renewals in Jobber: {_err_where(e)}')
+            try:
+                status['errors'] += refresh_client_contacts(conn) or []
+            except Exception as e:
+                status['errors'].append(f'Client contacts: {_err_where(e)}')
             conn.commit()
             try:
                 status['scada_invoices'] = scan_scada_invoices(conn)
                 conn.commit()
                 print(f"  Pumps Jobber sync: SCADA invoices {status['scada_invoices']}")
             except Exception as e:
-                status['errors'].append(f'SCADA invoices: {e}')
+                status['errors'].append(f'SCADA invoices: {_err_where(e)}')
         finally:
             conn.close()
-        for cid in approved:
-            try:
-                on_quote_approved(cid)
-            except Exception as e:
-                status['errors'].append(f'Approved quote (item {cid}): {e}')
+        if catch_up:
+            # Approvals found while catching up get no job made in Jobber and no email - they go on the review to-do.
+            status['catch_up']['approvals'] = list(approved)
+        else:
+            for cid in approved:
+                try:
+                    on_quote_approved(cid)
+                except Exception as e:
+                    status['errors'].append(f'Approved quote (item {cid}): {_err_where(e)}')
         try:
             status['approvals_caught_up'] = catch_up_missed_approvals()
         except Exception as e:
-            status['errors'].append(f'Missed approvals: {e}')
+            status['errors'].append(f'Missed approvals: {_err_where(e)}')
+        if catch_up:
+            try:
+                catch_up_todo(status['catch_up'])
+            except Exception as e:
+                status['errors'].append(f'Catch-up to-do: {_err_where(e)}')
+        # Done, even with some steps' errors (they're listed): only a sync that saved nothing counts as failed.
         status.update(state='done', finished_at=_now_text(), items=len(seen), linked=linked,
-                      seconds=round(time.time() - t0), fail_streak=0)
+                      seconds=round(time.time() - t0), fail_streak=0, partial=bool(status['errors']),
+                      last_ok_at=_now_text(), where='')
         for e in status['errors'][:20]:
             print(f'  ⚠ Pumps Jobber sync: {e}')
         _state_set('jobber_sync', status)
@@ -5065,6 +5239,8 @@ _LINKED_QUERIES = {
     'invoice': ('invoice', 'invoiceNumber', 'invoiceStatus', 'amounts { total }', {'paid', 'voided', 'bad_debt'}),
     'job': ('job', 'jobNumber', 'jobStatus', 'total', {'archived'}),
 }
+# Each one's title, saved with its date so a record written here first isn't left blank (Dec 2026).
+_LINKED_TITLE = {'quote': 'title', 'invoice': 'subject', 'job': 'title'}
 
 
 def _refresh_linked_records(conn, kinds=None):
@@ -5099,7 +5275,7 @@ def _refresh_linked_records(conn, kinds=None):
         field, num, st, total, _ = _LINKED_QUERIES[kind]
         try:
             return jobber_gql(f'query($id: EncodedId!) {{ {field}(id: $id) {{ id {num} {st} {total} '
-                              f'jobberWebUri updatedAt }} }}', {'id': jid}), None
+                              f'{_LINKED_TITLE[kind]} jobberWebUri createdAt updatedAt }} }}', {'id': jid}), None
         except JobberError as e:
             return None, e
     # Fetched several at a time; the database is written here, one by one.
@@ -5118,12 +5294,15 @@ def _refresh_linked_records(conn, kinds=None):
             jobber_record_gone(conn, kind, jid)
             continue
         amount = _money(n.get('total') if n.get('total') is not None else (n.get('amounts') or {}).get('total'))
-        conn.execute('''INSERT INTO pump_jobber_items (jobber_id, kind, number, status, total, updated_at, web_uri,
-                          case_id, synced_at) VALUES (?,?,?,?,?,?,?,?,?)
+        conn.execute('''INSERT INTO pump_jobber_items (jobber_id, kind, number, title, status, total, created_at,
+                          updated_at, web_uri, case_id, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
                         ON CONFLICT(jobber_id) DO UPDATE SET status=excluded.status, total=excluded.total,
                           updated_at=excluded.updated_at, number=excluded.number, synced_at=excluded.synced_at,
-                          case_id=COALESCE(pump_jobber_items.case_id, excluded.case_id)''',
-                     (jid, kind, str(n.get(num) or ''), (n.get(st) or '').lower(), amount, n.get('updatedAt') or '',
+                          case_id=COALESCE(pump_jobber_items.case_id, excluded.case_id),
+                          title=COALESCE(NULLIF(pump_jobber_items.title, ''), excluded.title),
+                          created_at=COALESCE(NULLIF(pump_jobber_items.created_at, ''), excluded.created_at)''',
+                     (jid, kind, str(n.get(num) or ''), n.get(_LINKED_TITLE[kind]) or '', (n.get(st) or '').lower(),
+                      amount, n.get('createdAt') or n.get('updatedAt') or '', n.get('updatedAt') or '',
                       n.get('jobberWebUri') or '', case_id, _now_text()))
     return errors
 
@@ -5200,20 +5379,21 @@ def _link_jobber_items(conn):
         k = po_key(c['po_number'])
         if k:
             by_po.setdefault(k, []).append(c)
-    for it in conn.execute("SELECT * FROM pump_jobber_items WHERE po_number != '' AND case_id IS NULL"):
+    for it in conn.execute("SELECT * FROM pump_jobber_items WHERE po_number != '' AND case_id IS NULL").fetchall():
         hits = by_po.get(it['po_number'], [])
         if len(hits) != 1:
             continue
         c = hits[0]
-        conn.execute('UPDATE pump_jobber_items SET case_id=? WHERE jobber_id=?', (c['id'], it['jobber_id']))
-        j = json.loads(c['jobber'] or '{}')
-        j.setdefault(it['kind'], {'id': it['jobber_id'], 'number': it['number'], 'uri': it['web_uri'],
-                                  'status': it['status'], 'total': it['total']})
-        conn.execute("UPDATE pump_cases SET jobber=?, jobber_request_made=CASE WHEN COALESCE(jobber_request_made,'')='' "
-                     "THEN ? ELSE jobber_request_made END WHERE id=?",
-                     (json.dumps(j), _jobber_ref_text(it), c['id']))
-        _event(conn, 'jobber sync', 'linked', f"{it['kind']} {it['number'] or ''} {it['title']}", case_id=c['id'])
-        linked += 1
+        with _record_guard(conn, f"{it['kind']} #{it['number'] or '?'}"):
+            conn.execute('UPDATE pump_jobber_items SET case_id=? WHERE jobber_id=?', (c['id'], it['jobber_id']))
+            j = json.loads(c['jobber'] or '{}')
+            j.setdefault(it['kind'], {'id': it['jobber_id'], 'number': it['number'], 'uri': it['web_uri'],
+                                      'status': it['status'], 'total': it['total']})
+            conn.execute("UPDATE pump_cases SET jobber=?, jobber_request_made=CASE WHEN COALESCE(jobber_request_made,'')='' "
+                         "THEN ? ELSE jobber_request_made END WHERE id=?",
+                         (json.dumps(j), _jobber_ref_text(it), c['id']))
+            _event(conn, 'jobber sync', 'linked', f"{it['kind']} {it['number'] or ''} {it['title'] or ''}", case_id=c['id'])
+            linked += 1
     # A quote or job made in Jobber from a request we already follow: same client
     # and property, and only one open item there that has no quote/job of that kind.
     open_cases = [dict(r) for r in conn.execute(
@@ -5849,68 +6029,69 @@ def _follow_quotes(conn):
     recent = (_today() - timedelta(days=REOPEN_DAYS)).isoformat()
     for c in conn.execute("SELECT id, status, jobber, steps FROM pump_cases WHERE (status='open' OR updated_at >= ?) "
                           "AND jobber LIKE '%quote%'", (recent,)).fetchall():
-        j = json.loads(c['jobber'] or '{}')
-        q = j.get('quote') or {}
-        if not q.get('id'):
-            continue
-        it = conn.execute('SELECT status, updated_at, total FROM pump_jobber_items WHERE jobber_id=?',
-                          (q['id'],)).fetchone()
-        if not it:
-            continue
-        if it['status'] == 'archived' and c['status'] == 'open':
-            # Archived in Jobber: off the job, which shows "Quote archived - pick replacement" (Nov 2026).
-            j.pop('quote', None)
-            j['quote_gone'] = {'number': q.get('number') or '', 'why': 'archived', 'at': _today().isoformat(),
-                               'replaced_by': '', 'on_case': None}
-            conn.execute('UPDATE pump_cases SET jobber=?, updated_at=? WHERE id=?', (json.dumps(j), _now_text(), c['id']))
-            conn.execute('UPDATE pump_jobber_items SET case_id=NULL WHERE jobber_id=? AND case_id=?', (q['id'], c['id']))
-            _event(conn, 'jobber sync', 'quote unlinked', f"Jobber quote #{q.get('number')} was archived in Jobber - "
-                                                          f"taken off this job. Pick its replacement", case_id=c['id'])
-            continue
-        if it['total'] is not None and it['total'] != q.get('total'):
-            q['total'] = it['total']
-            j['quote'] = q
-            conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
-        steps = json.loads(c['steps'] or '{}')
-        if c['status'] != 'open':
-            # Closed or cancelled while the quote was still out, and now the client
-            # approved it: the work is on again. Anything else stays as it is.
-            # Or it was still a draft, and has now gone to the client (Homewood, 9176).
-            # (Not when the quote now belongs to another job: this one was replaced.)
-            approved_now = it['status'] == 'approved' and q.get('status') != 'approved' and \
-                not (steps.get('client_approved') or {}).get('at')
-            sent_now = it['status'] in QUOTE_GONE_OUT and (q.get('status') or 'draft') == 'draft' and \
-                not (steps.get('client_quote') or {}).get('at')
-            if not (approved_now or sent_now) or \
-                    conn.execute("SELECT 1 FROM pump_cases WHERE id != ? AND status != 'cancelled' "
-                                 "AND json_extract(jobber, '$.quote.id')=?", (c['id'], q['id'])).fetchone():
-                if it['status'] != q.get('status'):
-                    q['status'] = it['status']
-                    j['quote'] = q
-                    conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
+        with _record_guard(conn, f"quote on item {c['id']}"):
+            j = json.loads(c['jobber'] or '{}')
+            q = j.get('quote') or {}
+            if not q.get('id'):
                 continue
-            conn.execute("UPDATE pump_cases SET status='open', closed_at=NULL, closed_by_hand='', updated_at=? "
-                         "WHERE id=?", (_now_text(), c['id']))
-            _event(conn, 'jobber sync', 'reopened', f"Jobber quote #{q.get('number')} "
-                                                    f"{'was approved' if approved_now else 'went to the client'} - "
-                                                    f"this job was {c['status']}, it's open again", case_id=c['id'])
-        if it['status'] != q.get('status'):
-            q['status'] = it['status']
-            j['quote'] = q
-            conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
-            _event(conn, 'jobber sync', 'quote status', f"Jobber quote #{q.get('number')} is now {it['status']}",
-                   case_id=c['id'])
-        # Checked every sync, not just when the status changes: a quote whose
-        # status was noted earlier (linked, or before this check) still ticks
-        # "Quote sent" - nobody has to tick it by hand.
-        steps = json.loads(c['steps'] or '{}')
-        when = (it['updated_at'] or '')[:10] or _today().isoformat()
-        if it['status'] in ('awaiting_response', 'changes_requested', 'approved', 'converted') and \
-                not (steps.get('client_quote') or {}).get('at'):
-            _set_step(conn, c['id'], 'client_quote', at=when, by='jobber sync')
-        if it['status'] in ('approved', 'converted') and not (steps.get('client_approved') or {}).get('at'):
-            _set_step(conn, c['id'], 'client_approved', at=when, by='jobber sync')
-            approved.append(c['id'])
+            it = conn.execute('SELECT status, updated_at, total FROM pump_jobber_items WHERE jobber_id=?',
+                              (q['id'],)).fetchone()
+            if not it:
+                continue
+            if it['status'] == 'archived' and c['status'] == 'open':
+                # Archived in Jobber: off the job, which shows "Quote archived - pick replacement" (Nov 2026).
+                j.pop('quote', None)
+                j['quote_gone'] = {'number': q.get('number') or '', 'why': 'archived', 'at': _today().isoformat(),
+                                   'replaced_by': '', 'on_case': None}
+                conn.execute('UPDATE pump_cases SET jobber=?, updated_at=? WHERE id=?', (json.dumps(j), _now_text(), c['id']))
+                conn.execute('UPDATE pump_jobber_items SET case_id=NULL WHERE jobber_id=? AND case_id=?', (q['id'], c['id']))
+                _event(conn, 'jobber sync', 'quote unlinked', f"Jobber quote #{q.get('number')} was archived in Jobber - "
+                                                              f"taken off this job. Pick its replacement", case_id=c['id'])
+                continue
+            if it['total'] is not None and it['total'] != q.get('total'):
+                q['total'] = it['total']
+                j['quote'] = q
+                conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
+            steps = json.loads(c['steps'] or '{}')
+            if c['status'] != 'open':
+                # Closed or cancelled while the quote was still out, and now the client
+                # approved it: the work is on again. Anything else stays as it is.
+                # Or it was still a draft, and has now gone to the client (Homewood, 9176).
+                # (Not when the quote now belongs to another job: this one was replaced.)
+                approved_now = it['status'] == 'approved' and q.get('status') != 'approved' and \
+                    not (steps.get('client_approved') or {}).get('at')
+                sent_now = it['status'] in QUOTE_GONE_OUT and (q.get('status') or 'draft') == 'draft' and \
+                    not (steps.get('client_quote') or {}).get('at')
+                if not (approved_now or sent_now) or \
+                        conn.execute("SELECT 1 FROM pump_cases WHERE id != ? AND status != 'cancelled' "
+                                     "AND json_extract(jobber, '$.quote.id')=?", (c['id'], q['id'])).fetchone():
+                    if it['status'] != q.get('status'):
+                        q['status'] = it['status']
+                        j['quote'] = q
+                        conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
+                    continue
+                conn.execute("UPDATE pump_cases SET status='open', closed_at=NULL, closed_by_hand='', updated_at=? "
+                             "WHERE id=?", (_now_text(), c['id']))
+                _event(conn, 'jobber sync', 'reopened', f"Jobber quote #{q.get('number')} "
+                                                        f"{'was approved' if approved_now else 'went to the client'} - "
+                                                        f"this job was {c['status']}, it's open again", case_id=c['id'])
+            if it['status'] != q.get('status'):
+                q['status'] = it['status']
+                j['quote'] = q
+                conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), c['id']))
+                _event(conn, 'jobber sync', 'quote status', f"Jobber quote #{q.get('number')} is now {it['status']}",
+                       case_id=c['id'])
+            # Checked every sync, not just when the status changes: a quote whose
+            # status was noted earlier (linked, or before this check) still ticks
+            # "Quote sent" - nobody has to tick it by hand.
+            steps = json.loads(c['steps'] or '{}')
+            when = (it['updated_at'] or '')[:10] or _today().isoformat()
+            if it['status'] in ('awaiting_response', 'changes_requested', 'approved', 'converted') and \
+                    not (steps.get('client_quote') or {}).get('at'):
+                _set_step(conn, c['id'], 'client_quote', at=when, by='jobber sync')
+            if it['status'] in ('approved', 'converted') and not (steps.get('client_approved') or {}).get('at'):
+                _set_step(conn, c['id'], 'client_approved', at=when, by='jobber sync')
+                approved.append(c['id'])
     return approved
 
 
@@ -5943,49 +6124,59 @@ def _scada_site(title):
 def rebuild_scada(conn):
     """One row per client (and named site) that has had SCADA work in Jobber.
     Rows people have edited keep their edits; dates only ever move forward."""
-    items = [dict(r) for r in conn.execute("SELECT * FROM pump_jobber_items WHERE category='scada'")]
+    # A record the app dropped (ignored - replaced, wrong client) doesn't drive the list (Dec 2026).
+    items = [dict(r) for r in conn.execute("SELECT * FROM pump_jobber_items WHERE category='scada' "
+                                           "AND COALESCE(ignored, 0)=0")]
     groups = {}
     for it in items:
         key = (it['client_id'], _scada_site(it['title']))
         groups.setdefault(key, []).append(it)
     for (client_id, site), its in groups.items():
-        renewals, open_quote, recurring, amount = [], '', 0, None
-        for it in its:
-            when = (it.get('completed_at') or it.get('start_at') or it.get('created_at') or '')[:10]
-            if it['kind'] == 'job':
-                if it['job_type'] == 'recurring' and it['status'] not in ('archived',):
-                    recurring = 1
+        with _record_guard(conn, 'SCADA ' + ', '.join(f"{it['kind']} #{it['number'] or '?'}" for it in its[:3])):
+            _rebuild_scada_group(conn, client_id, site, its)
+
+
+def _rebuild_scada_group(conn, client_id, site, its):
+    renewals, open_quote, recurring, amount = [], '', 0, None
+    for it in its:
+        when = (it.get('completed_at') or it.get('start_at') or it.get('created_at') or '')[:10]
+        if it['kind'] == 'job':
+            if it['job_type'] == 'recurring' and it['status'] not in ('archived',):
+                recurring = 1
+            renewals.append(when)
+            amount = it['total'] if it['total'] else amount
+        elif it['kind'] == 'invoice' and it['status'] not in ('voided', 'draft'):
+            renewals.append(when)
+        elif it['kind'] == 'quote':
+            if it['status'] in ('approved', 'converted'):
                 renewals.append(when)
-                amount = it['total'] if it['total'] else amount
-            elif it['kind'] == 'invoice' and it['status'] not in ('voided', 'draft'):
-                renewals.append(when)
-            elif it['kind'] == 'quote':
-                if it['status'] in ('approved', 'converted'):
-                    renewals.append(when)
-                elif it['status'] in ('awaiting_response', 'changes_requested', 'draft'):
-                    open_quote = json.dumps({'number': it['number'], 'status': it['status'],
-                                             'created': it['created_at'][:10], 'uri': it['web_uri']})
-        renewals = sorted(d for d in renewals if d)
-        last = renewals[-1] if renewals else ''
-        history = [{'kind': it['kind'], 'number': it['number'], 'title': it['title'], 'status': it['status'],
-                    'date': (it.get('completed_at') or it.get('created_at') or '')[:10], 'uri': it['web_uri'],
-                    'total': it['total']} for it in sorted(its, key=lambda x: x.get('created_at') or '')]
-        if open_quote and last and json.loads(open_quote)['created'] < last:
-            open_quote = ''
-        row = conn.execute('SELECT * FROM pump_scada WHERE jobber_client_id=? AND site=?', (client_id, site)).fetchone()
-        now = _now_text()
-        if row:
-            keep_last = max(row['last_renewed_on'] or '', last)
-            conn.execute('''UPDATE pump_scada SET client_name=?, last_renewed_on=?, recurring=?, open_quote=?,
-                              history=?, annual_amount=COALESCE(annual_amount, ?), updated_at=? WHERE id=?''',
-                         (its[0]['client_name'], keep_last, recurring, open_quote, json.dumps(history), amount, now,
-                          row['id']))
-        else:
-            conn.execute('''INSERT INTO pump_scada (client_name, jobber_client_id, site, last_renewed_on, recurring,
-                              open_quote, history, annual_amount, source, updated_at)
-                            VALUES (?,?,?,?,?,?,?,?,?,?)''',
-                         (its[0]['client_name'], client_id, site, last, recurring, open_quote, json.dumps(history),
-                          amount, 'jobber', now))
+            elif it['status'] in ('awaiting_response', 'changes_requested', 'draft'):
+                # No date on file (a record saved before the sync saw it): unknown, never a crash.
+                open_quote = json.dumps({'number': it['number'], 'status': it['status'],
+                                         'created': (it.get('created_at') or it.get('updated_at') or '')[:10],
+                                         'uri': it['web_uri']})
+    renewals = sorted(d for d in renewals if d)
+    last = renewals[-1] if renewals else ''
+    history = [{'kind': it['kind'], 'number': it['number'], 'title': it['title'], 'status': it['status'],
+                'date': (it.get('completed_at') or it.get('created_at') or '')[:10], 'uri': it['web_uri'],
+                'total': it['total']} for it in sorted(its, key=lambda x: x.get('created_at') or '')]
+    # An open quote older than the last renewal is stale - but one with no date is kept (unknown, not old).
+    if open_quote and last and json.loads(open_quote)['created'] and json.loads(open_quote)['created'] < last:
+        open_quote = ''
+    row = conn.execute('SELECT * FROM pump_scada WHERE jobber_client_id=? AND site=?', (client_id, site)).fetchone()
+    now = _now_text()
+    if row:
+        keep_last = max(row['last_renewed_on'] or '', last)
+        conn.execute('''UPDATE pump_scada SET client_name=?, last_renewed_on=?, recurring=?, open_quote=?,
+                          history=?, annual_amount=COALESCE(annual_amount, ?), updated_at=? WHERE id=?''',
+                     (its[0]['client_name'] or '', keep_last, recurring, open_quote, json.dumps(history), amount, now,
+                      row['id']))
+    else:
+        conn.execute('''INSERT INTO pump_scada (client_name, jobber_client_id, site, last_renewed_on, recurring,
+                          open_quote, history, annual_amount, source, updated_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?)''',
+                     (its[0]['client_name'] or '', client_id, site, last, recurring, open_quote, json.dumps(history),
+                      amount, 'jobber', now))
 
 
 # ── draft invoices and notes ─────────────────────────────────────────────────
@@ -7065,7 +7256,7 @@ def find_quote_by_number(number):
     number = str(number or '').strip().lstrip('#')
     if not number.isdigit():
         raise ValueError('Type the Jobber quote number, e.g. 9136')
-    spec = ['id', 'quoteNumber', 'quoteStatus', 'title', 'jobberWebUri', ('amounts', ['total']),
+    spec = ['id', 'quoteNumber', 'quoteStatus', 'title', 'jobberWebUri', 'createdAt', ('amounts', ['total']),
             ('client', ['id', 'name']), ('property', ['id', _ADDR])]
 
     def make(fields):
@@ -7089,7 +7280,7 @@ def find_invoice_by_number(number):
         return {'id': row['jobber_id'], 'invoiceNumber': number, 'invoiceStatus': row['status'] or '',
                 'jobberWebUri': row['web_uri'] or '', 'amounts': {'total': row['total']},
                 'client': {'id': row['client_id'] or '', 'name': row['client_name'] or ''}}
-    spec = ['id', 'invoiceNumber', 'invoiceStatus', 'subject', 'jobberWebUri', ('amounts', ['total']),
+    spec = ['id', 'invoiceNumber', 'invoiceStatus', 'subject', 'jobberWebUri', 'createdAt', ('amounts', ['total']),
             ('client', ['id', 'name'])]
 
     def make(fields):
@@ -7200,11 +7391,13 @@ def link_jobber_invoice(case_id, number, actor='system'):
                           invoice_status=status, linked_by=actor)
                 dj.pop('invoice_pending', None)
                 conn.execute("UPDATE pump_docs SET jobber=?, status='done' WHERE id=?", (json.dumps(dj), d['id']))
-        conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, status, client_id, client_name, total, "
-                     "web_uri, case_id, category, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) "
-                     "ON CONFLICT(jobber_id) DO UPDATE SET case_id=excluded.case_id",
-                     (inv['id'], 'invoice', num, status, client.get('id') or '', client.get('name') or '', total,
-                      inv.get('jobberWebUri') or '', case_id, 'pump', _now_text()))
+        conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, title, status, client_id, client_name, "
+                     "total, web_uri, case_id, category, created_at, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                     "ON CONFLICT(jobber_id) DO UPDATE SET case_id=excluded.case_id, "
+                     "created_at=COALESCE(NULLIF(pump_jobber_items.created_at, ''), excluded.created_at)",
+                     (inv['id'], 'invoice', num, inv.get('subject') or '', status, client.get('id') or '',
+                      client.get('name') or '', total, inv.get('jobberWebUri') or '', case_id, 'pump',
+                      inv.get('createdAt') or _now_text(), _now_text()))
         _set_step(conn, case_id, 'invoice_drafted', at=_today().isoformat(), by=actor)
         _event(conn, actor, 'linked Jobber invoice', f"Invoice #{num} ({status or 'status unknown'}"
                f"{', $' + format(total, ',.2f') if total is not None else ''})", case_id=case_id)
@@ -7280,12 +7473,13 @@ def link_jobber_quote(case_id, number, actor='system'):
                 dj.pop('quote_pending', None)
                 conn.execute('UPDATE pump_docs SET jobber=? WHERE id=?', (json.dumps(dj), d['id']))
         conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, title, status, client_id, client_name, "
-                     "total, web_uri, case_id, category, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+                     "total, web_uri, case_id, category, created_at, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
                      "ON CONFLICT(jobber_id) DO UPDATE SET status=excluded.status, total=excluded.total, "
-                     "case_id=excluded.case_id",
+                     "case_id=excluded.case_id, "
+                     "created_at=COALESCE(NULLIF(pump_jobber_items.created_at, ''), excluded.created_at)",
                      (q['id'], 'quote', num, q.get('title') or '', status, client.get('id') or '',
                       client.get('name') or '', j['quote']['total'], q.get('jobberWebUri') or '', case_id, 'pump',
-                      _now_text()))
+                      q.get('createdAt') or _now_text(), _now_text()))
         replaced = old.get('id') and old.get('id') != q['id']
         if replaced:
             conn.execute('UPDATE pump_jobber_items SET case_id=NULL, ignored=1 WHERE jobber_id=?', (old['id'],))
@@ -16842,23 +17036,32 @@ def auto_track_approved(conn, actor='Jobber sync'):
     for it in untracked_jobber_items(conn):
         if it['kind'] == 'quote' and it['status'] == 'approved' \
                 and (it.get('updated_at') or it.get('created_at') or '') >= since:
-            cid = job_for_quote_price(conn, it)
+            cid = None
+            with _record_guard(conn, f"quote #{it.get('number') or '?'}"):
+                cid = _track_approved_one(conn, it, actor)
             if cid:
-                _link_item(conn, it['jobber_id'], cid, actor)
-                _set_step(conn, cid, 'client_quote', at=(it['created_at'] or '')[:10] or None, by=actor)
-                _set_step(conn, cid, 'client_approved', at=(it['updated_at'] or '')[:10] or None, by=actor)
-            elif quote_work_by(conn, it['jobber_id']) == 'ours':
-                # Our own crew's pump work, not Wettech's: not followed here (Nov 2026).
-                continue
-            elif it.get('category') in ('pump', 'diver', 'filter', 'scada') or _quote_is_pump_work(it['jobber_id']) \
-                    or (_tracked_account(conn, it) and not _irrigation_title(it.get('title'))):
-                # A pump account's quote is followed unless it reads as irrigation work (Huntington Lakes Master's
-                # "Controller Replacement - Rain Bird", #9195, Oct 30 2026).
-                cid = track_jobber_item(conn, it, actor)
-            else:
-                continue
-            out.append(cid)
+                out.append(cid)
     return out
+
+
+def _track_approved_one(conn, it, actor):
+    """One approved quote no item follows yet: the item it joins or starts, or None."""
+    cid = job_for_quote_price(conn, it)
+    if cid:
+        _link_item(conn, it['jobber_id'], cid, actor)
+        _set_step(conn, cid, 'client_quote', at=(it['created_at'] or '')[:10] or None, by=actor)
+        _set_step(conn, cid, 'client_approved', at=(it['updated_at'] or '')[:10] or None, by=actor)
+    elif quote_work_by(conn, it['jobber_id']) == 'ours':
+        # Our own crew's pump work, not Wettech's: not followed here (Nov 2026).
+        return None
+    elif it.get('category') in ('pump', 'diver', 'filter', 'scada') or _quote_is_pump_work(it['jobber_id']) \
+            or (_tracked_account(conn, it) and not _irrigation_title(it.get('title'))):
+        # A pump account's quote is followed unless it reads as irrigation work (Huntington Lakes Master's
+        # "Controller Replacement - Rain Bird", #9195, Oct 30 2026).
+        cid = track_jobber_item(conn, it, actor)
+    else:
+        return None
+    return cid
 
 
 # Pump equipment named without the word pump: "inspect suction line", "replace the float switch".
@@ -16999,7 +17202,32 @@ def make_job_from_quote(case_id, actor='Jobber sync'):
     j = json.loads(case.get('jobber') or '{}')
     q = j.get('quote') or {}
     res, err = None, ''
-    if jobber_status()['connected']:
+    if jobber_status()['connected'] and q.get('id'):
+        # Already a job in Jobber (converted by hand while the sync was down, Dec 2026): linked, never a second one.
+        try:
+            have = quote_job_in_jobber(q['id'])
+        except JobberError as e:
+            have = {'unknown': str(e)}
+        if have:
+            conn = _conn()
+            try:
+                if have.get('id'):
+                    j['job'] = {'id': have['id'], 'number': have.get('number') or '', 'uri': have.get('uri') or ''}
+                    conn.execute('UPDATE pump_cases SET jobber=? WHERE id=?', (json.dumps(j), case_id))
+                    _event(conn, actor, 'quote already a job', f"Jobber job #{j['job']['number']} - not made again",
+                           case_id=case_id)
+                elif have.get('unknown'):
+                    add_todo(conn, f'quote-to-job:{case_id}', quote_to_job_title(case.get('client_name'), q.get('number')),
+                             f"Couldn't check Jobber for a job already made from it ({have['unknown'][:200]}) - "
+                             "nothing was made. Convert it in Jobber if it isn't yet.",
+                             {'case_id': case_id, 'uri': q.get('uri') or ''})
+                else:
+                    _event(conn, actor, 'quote already converted', 'Converted in Jobber already - no job made',
+                           case_id=case_id)
+                conn.commit()
+            finally:
+                conn.close()
+            return j.get('job')
         try:
             res = try_mutation(JOB_FROM_QUOTE_MUTATIONS,
                                {'quoteId': q['id'], 'clientId': (j.get('client') or {}).get('id') or case.get('jobber_client_id'),
@@ -17023,6 +17251,25 @@ def make_job_from_quote(case_id, actor='Jobber sync'):
     finally:
         conn.close()
     return j.get('job')
+
+
+def quote_job_in_jobber(quote_id):
+    """Whether Jobber already has a job from this quote: {id, number, uri} for its job, {'converted': True}
+    when it's converted but the job isn't readable, or None. Raises JobberError when Jobber can't be asked."""
+    spec = ['id', 'quoteStatus', ('jobs', [('nodes', ['id', 'jobNumber', 'jobberWebUri'])])]
+
+    def make(fields):
+        return f'query($id: EncodedId!) {{ quote(id: $id) {{ {fields} }} }}'
+    data, _ = _gql_tolerant(make, spec, {'id': quote_id}, required=('id',))
+    q = data.get('quote') or {}
+    jobs = q.get('jobs') or {}
+    nodes = jobs.get('nodes') if isinstance(jobs, dict) else (jobs if isinstance(jobs, list) else [])
+    if nodes:
+        n = nodes[0]
+        return {'id': n.get('id'), 'number': str(n.get('jobNumber') or ''), 'uri': n.get('jobberWebUri') or ''}
+    if (q.get('quoteStatus') or '').lower() == 'converted':
+        return {'converted': True}
+    return None
 
 
 # ── the vendor's bill: our invoice at the quoted price ───────────────────────
@@ -17862,6 +18109,8 @@ def h_scada_draft_quote(actor, scada_id):
 # ── the daily email ──────────────────────────────────────────────────────────
 
 def graph_send(to, subject, html, attachments=None, sender=None):
+    if _held_in_catch_up(f'Email: {subject}'):
+        return None   # the sync is catching up after an outage: listed on its to-do, not sent
     sender = sender or dive_settings()['from']
     if not (CFG.get('graph_token') and sender):
         raise RuntimeError('Microsoft 365 is not set up to send from the PO mailbox')
@@ -20707,8 +20956,15 @@ def h_photo_flags(actor, photo_id):
         conn.close()
 
 
+def agent_sync():
+    """GET: the Jobber sync's state - when it last ran and finished, failures in a row, where it failed
+    (file:line), its last 30 errors - and the mailbox scan's. Read only: it never starts a sync."""
+    return {'sync': jobber_sync_state(), 'scan': _state_get('scan_status') or {}}
+
+
 AGENT_ROUTES = (
     ('', ('GET',), agent_index),
+    ('/sync', ('GET',), agent_sync),
     ('/scada', ('GET',), agent_scada),
     ('/scada/snapshots', ('POST',), agent_scada_snapshots),
     ('/jobs', ('GET',), agent_jobs),
@@ -21249,7 +21505,7 @@ def check_sent_invoices(actor='Jobber sync'):
     sent = []
     for cid, inv in drafts:
         try:
-            n = jobber_gql('query($id: EncodedId!) { invoice(id: $id) { id invoiceStatus amounts { total } } }',
+            n = jobber_gql('query($id: EncodedId!) { invoice(id: $id) { id invoiceStatus createdAt amounts { total } } }',
                            {'id': inv['id']}).get('invoice') or {}
         except JobberError:
             continue
@@ -21259,10 +21515,12 @@ def check_sent_invoices(actor='Jobber sync'):
         total = _money((n.get('amounts') or {}).get('total'))
         conn = _conn()
         try:
-            conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, status, total, case_id, synced_at) "
-                         "VALUES (?,?,?,?,?,?,?) ON CONFLICT(jobber_id) DO UPDATE SET status=excluded.status, "
-                         "total=COALESCE(excluded.total, pump_jobber_items.total), synced_at=excluded.synced_at",
-                         (inv['id'], 'invoice', inv.get('number') or '', st, total, cid, _now_text()))
+            conn.execute("INSERT INTO pump_jobber_items (jobber_id, kind, number, status, total, case_id, created_at, "
+                         "synced_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(jobber_id) DO UPDATE SET status=excluded.status, "
+                         "total=COALESCE(excluded.total, pump_jobber_items.total), synced_at=excluded.synced_at, "
+                         "created_at=COALESCE(NULLIF(pump_jobber_items.created_at, ''), excluded.created_at)",
+                         (inv['id'], 'invoice', inv.get('number') or '', st, total, cid,
+                          n.get('createdAt') or _now_text(), _now_text()))
             _follow_invoices(conn)
             conn.commit()
         finally:
