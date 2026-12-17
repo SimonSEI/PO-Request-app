@@ -2061,6 +2061,37 @@ class PumpsTest(unittest.TestCase):
         finally:
             self._cleanup_sync('Q-SINIT')
 
+    def test_newest_note_is_the_pinned_one(self):
+        """Dec 2026: a note just written showed under an older pinned "Waiting on the vendor ... expected Nov 25". The
+        newest note is pinned (one note on the card); the status it replaced stays in the history, and the job still
+        counts as in hand (not back on Schedule)."""
+        conn = P._conn()
+        cid = P.create_case(conn, {'title': 'Notetest pump', 'client_name': 'Notetest Gardens'}, 'test')
+        for k in ('assessment', 'vendor_quote', 'client_quote', 'client_approved'):
+            P._set_step(conn, cid, k, at='2026-11-20', by='test')
+        P.set_job_status(conn, cid, 'test', 'waiting_vendor', 'waiting on it to be scheduled', '2026-11-25')
+        conn.commit()
+        conn.close()
+        try:
+            r = self.c.patch(f'/pumps/api/cases/{cid}', json={'note': 'should be done first of next week'})
+            self.assertEqual(r.status_code, 200, r.get_json())
+            c = self.case(cid)
+            st = c['job_status']
+            self.assertEqual((st['kind'], st['text']), ('note', 'should be done first of next week'))
+            self.assertEqual(st['was']['kind'], 'waiting_vendor')
+            self.assertTrue(P._waiting_on_work(c), 'still in hand - not back on Schedule')
+            acts = [e['action'] for e in c['events']]
+            self.assertIn('note', acts)
+            self.assertIn('status', acts)          # the earlier status is still in the history
+            self.c.patch(f'/pumps/api/cases/{cid}', json={'note': 'Tom confirmed Monday'})
+            st = self.case(cid)['job_status']
+            self.assertEqual((st['text'], st['was']['kind']), ('Tom confirmed Monday', 'waiting_vendor'))
+        finally:
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.commit()
+            conn.close()
+
     def test_failed_sync_does_not_stay_running(self):
         real = P._sync_jobber
         def boom(full=False, actor='system'):
