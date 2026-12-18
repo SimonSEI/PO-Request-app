@@ -688,8 +688,11 @@ def create_app(
                     review_id = int(((saved or {}).get("review") or {}).get("id") or 0)
                     if handoff and (saved or {}).get("webhook") != "sent":
                         handoff = False  # never "Pump Manager is working on it" when it wasn't told
-                        answer = ("I couldn't reach the office just now. Your question is saved on the job, so call "
-                                  "the office if it's urgent. " + answer)[:400]
+                        if answer == GUARD_FALLBACK:
+                            answer = QWEN_AND_OFFICE_DOWN
+                        else:
+                            answer = ("I couldn't reach the office just now. Your question is saved on the job, so "
+                                      "call the office if it's urgent. " + answer)[:400]
                     speech.prepare(answer)  # the voice starts on it while it is being saved
                     reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer,
                                                           interim=handoff)
@@ -697,7 +700,7 @@ def create_app(
                     flag_later("error", case_id=case_id, question=question, answer=answer,
                                detail="answer not saved: " + type(exc).__name__, device_name=found["name"])
                     # Still say the answer, and say plainly it isn't on the job card.
-                    text = (answer + " " + SAVE_FAILED)[:450]
+                    text = QWEN_AND_OFFICE_DOWN if answer == GUARD_FALLBACK else (answer + " " + SAVE_FAILED)[:450]
                     speech.prepare(text)
                     return {"answered": True, "handoff": False, "source": "local_ollama", "saved": False,
                             "webhook": "error" if handoff else "skipped", "elapsed_ms": stats["elapsed_ms"],

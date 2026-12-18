@@ -19,6 +19,7 @@ import httpx
 
 from pump_assistant.reply_guard import (AUDIO_TIP, READ_ONLY_LINE, Context, asks_scada_write, audio_trouble, guard,
                                         just_said, tech_readings)
+from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
 from pump_assistant.reply_guard import split_handoff as _split_handoff
 
 log = logging.getLogger(__name__)
@@ -468,6 +469,8 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
         if "repeat" in checked.fixes:
             checked.text, checked.fixes = NEXT_STEP_LINE, checked.fixes + ["repeat_replaced"]
     handoff, answer = checked.handoff, checked.text
+    if answer == GUARD_FALLBACK:
+        handoff = True  # the model gave nothing usable: the office is told, as the fallback line says
     if handoff and waiting_on:
         # One hand-off at a time: Pump Manager already has this job open and reads the thread, so this one is
         # answered here instead of calling it again (and the holding line isn't said twice).

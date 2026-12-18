@@ -115,10 +115,10 @@ def filed_reply(action: str, station: str, existing: bool) -> str:
     what = label(action)
     if existing:
         return f"That {what} at {station} is already waiting for office approval."
-    return (f"{what[0].upper() + what[1:]} at {station}: I've sent that to the office for approval. "
-            "Nothing changes until Simon approves it.")
+    return (f"SCADA is read-only from here, so I can't do it myself. {what[0].upper() + what[1:]} at {station}: "
+            "I've sent that to the office for approval. Nothing changes until Simon approves it.")
 
 
-SETPOINT_REPLY = ("I can't request setpoint changes. Only acknowledge, reset, start or stop can go to the office "
-                  "for approval.")
+SETPOINT_REPLY = ("SCADA is read-only from here, so I can't change a setpoint. Do it at the panel. Only acknowledge, "
+                  "reset, start or stop can go to the office for approval.")
 WHICH_STATION = "Which station should I ask the office to {what}?"

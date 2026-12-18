@@ -74,6 +74,8 @@ def local_mock(calls, mode="ok"):
             raise httpx.ConnectError("down", request=request)
         if mode in ("502", "401"):
             return httpx.Response(int(mode), json={"error": "nope"})
+        if mode == "empty":
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": "<think>hm</think>  "}})
         if mode == "handoff":
             return httpx.Response(200, json={"message": {"role": "assistant", "content":
                                                          "HANDOFF: Let me check the manual with Pump Manager. Meanwhile, check the breaker."}})
@@ -383,3 +385,28 @@ def test_learning_trouble_never_slows_or_breaks_an_answer(settings):
         body = client.post("/api/reviews", json=ASK, headers=auth).json()
     assert body["answered"] is True
     assert "Lessons from past visits" not in json.loads(calls[0].content)["messages"][0]["content"]
+
+
+def test_an_empty_model_reply_speaks_the_fallback_and_tells_the_office(settings):
+    app, auth, actions, calls = make(settings, mode="empty")
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    assert body["answered"] is True and body["message"]["text"] == reply_guard.FALLBACK
+    (review,) = [a for a in actions if a["type"] == "request_review"]
+    assert review.get("notify") is not False  # "I've saved your question for the office" is true: the office is told
+    assert body["handoff"] is True and body["webhook"] == "sent"
+
+
+def test_a_failed_save_never_claims_the_question_was_saved(settings):
+    app, auth, actions, calls = make(settings, mode="empty")
+    pumps = app.state.pumps
+
+    async def broken(**_kw):
+        from pump_assistant.pumps_api import PumpsError
+        raise PumpsError("Office down")
+    pumps.request_review = broken
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    text = body["message"]["text"]
+    assert body["answered"] is True and body["saved"] is False
+    assert "saved your question" not in text and "couldn't reach the office" in text
