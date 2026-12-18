@@ -18,9 +18,10 @@ from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
 from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
-from pump_assistant import argos_request, learning
+from pump_assistant import argos_request, fallback, learning
 from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
 from pump_assistant.library_index import Library
+from pump_assistant.local_ai import _said as said_on_thread
 from pump_assistant.local_ai import (HOLDING_LINE, STILL_WAITING, LocalAI, LocalAIError, answer_question,
                                      prime_question, wants_pump_manager, without_holding_line)
 from pump_assistant.notes import NoteLedger
@@ -36,23 +37,6 @@ log = logging.getLogger("pump_assistant")
 
 SAVE_FAILED = "I couldn't save that to the job card. Please note it yourself or tell the office."
 OFFICE_UNREACHED = "I couldn't reach the office just now, so call them if it's urgent; your question is saved on the job."
-BASIC_CHECKS = ("the water level at the intake", "the intake screen for debris", "the breaker and the overloads",
-                "the pressure gauge and the tank", "the drive keypad for a fault code")
-
-
-def fallback_line(count: int, told: bool, question: str) -> str:
-    """The canned answer while the model is down, never the same words twice in a row on one job."""
-    if count == 0:
-        return GUARD_FALLBACK if told else QWEN_AND_OFFICE_DOWN
-    heard = " ".join(str(question or "").split())[:90].rstrip(".?! ")
-    check = BASIC_CHECKS[(count - 1) % len(BASIC_CHECKS)]
-    if told:
-        return (f"Got it, \"{heard}\" is on the job for the office. I still can't think it through right now. "
-                f"Next basic check: {check}.")
-    return (f"Got it, \"{heard}\". I still can't think it through or reach the office, so call the office. "
-            f"Next basic check: {check}.")
-
-
 QWEN_AND_OFFICE_DOWN = ("I'm having trouble thinking right now, and I couldn't reach the office either, so call the "
                         "office if it's urgent. While you wait: shut it off and lock out if anything looks unsafe, "
                         "then check the water level, the intake screen, the breaker and the pressure gauge.")
@@ -631,7 +615,24 @@ def create_app(
         except (PumpsError, DisallowedAction, ValueError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
 
-    fallbacks: dict[int, int] = {}  # per job: canned answers said in a row while the model is down
+    fallbacks: dict[int, dict] = {}  # per job: what the fallback has said during this outage of the model
+
+    async def spoken_fallback(case_id: int, told: bool, question: str) -> str:
+        """The rule-based answer while the model is down, from the tech's own facts on this visit."""
+        lines, equipment = [], ""
+        try:
+            lines, _ = said_on_thread(await asyncio.wait_for(pumps.job_thread(case_id), 4))
+        except Exception as exc:
+            log.info("Fallback for job %s without the thread (%s)", case_id, type(exc).__name__)
+        try:
+            prop = await asyncio.wait_for(load_property(pumps, app.state.library, app.state.scada,
+                                                        case_id=case_id), 4)
+            job = prop.get("job") or {}
+            equipment = " ".join(str(x or "") for x in (job.get("pump_name"), job.get("title"), prop.get("title"),
+                                                        str(prop.get("context") or "")[:1200]))
+        except Exception as exc:
+            log.info("Fallback for job %s without the job card (%s)", case_id, type(exc).__name__)
+        return fallback.reply(fallbacks.setdefault(case_id, {}), told, question, lines, equipment)
 
     @app.post("/api/reviews")
     async def post_review(request: Request):
@@ -752,9 +753,7 @@ def create_app(
             )
         except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
             if local_failed:
-                count = fallbacks.get(case_id, 0)
-                fallbacks[case_id] = count + 1
-                text = fallback_line(count, False, question)
+                text = await spoken_fallback(case_id, False, question)
                 speech.prepare(text)
                 return {"answered": True, "handoff": False, "source": "fallback", "webhook": "error", "saved": False,
                         "message": {"text": text, "role": "manager"}}
@@ -763,9 +762,7 @@ def create_app(
             return saved
         # The model is down: a canned spoken answer now, honest about whether the office was told.
         told = (saved or {}).get("webhook") == "sent"
-        count = fallbacks.get(case_id, 0)
-        fallbacks[case_id] = count + 1
-        text = fallback_line(count, told, question)
+        text = await spoken_fallback(case_id, told, question)
         speech.prepare(text)
         return {**(saved or {}), "answered": True, "handoff": told, "source": "fallback",
                 "message": {"text": text, "role": "manager"}}

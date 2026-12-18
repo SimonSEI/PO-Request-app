@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from pump_assistant import reply_guard
+from pump_assistant import fallback, reply_guard
 from pump_assistant.app import create_app
 from pump_assistant.vision import VisionRequest, build_vision
 
@@ -151,7 +151,9 @@ def test_any_local_failure_falls_back_to_the_pump_manager_webhook(settings, capl
     assert r.status_code == 200, body
     # Never silent: the tech hears the spoken fallback while the office is notified.
     assert body["webhook"] == "sent" and body["answered"] is True and body["handoff"] is True
-    assert body["message"]["text"] == reply_guard.FALLBACK
+    said = body["message"]["text"]
+    assert said.startswith(fallback.TROUBLE) and fallback.TOLD in said and fallback.FIRST_SAFETY in said
+    assert len(said) <= 350 and not said.startswith("Got it")
     assert len(calls) == 1
     assert [a["type"] for a in actions] == ["request_review"] and "notify" not in actions[0]
     assert "falling back to Pump Manager" in caplog.text
@@ -391,7 +393,8 @@ def test_an_empty_model_reply_speaks_the_fallback_and_tells_the_office(settings)
     app, auth, actions, calls = make(settings, mode="empty")
     with TestClient(app) as client:
         body = client.post("/api/reviews", json=ASK, headers=auth).json()
-    assert body["answered"] is True and body["message"]["text"] == reply_guard.FALLBACK
+    assert body["answered"] is True and body["message"]["text"].startswith(fallback.TROUBLE)
+    assert fallback.TOLD in body["message"]["text"]
     (review,) = [a for a in actions if a["type"] == "request_review"]
     assert review.get("notify") is not False  # "I've saved your question for the office" is true: the office is told
     assert body["handoff"] is True and body["webhook"] == "sent"

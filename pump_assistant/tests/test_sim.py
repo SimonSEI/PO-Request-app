@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from pump_assistant import learning, reply_guard
+from pump_assistant import fallback, learning, reply_guard
 from pump_assistant.sim.app import SimConfig, create_sim_app
 from pump_assistant.sim.autorun import TECH_PROMPT, parse_move
 from pump_assistant.sim.net import Faults, FaultTransport, GuardTransport
@@ -368,7 +368,7 @@ def test_qwen_down_speaks_a_fallback_and_flags_it(settings, tmp_path):
     app, mac = make(settings, tmp_path)
     with TestClient(app) as client:
         _, replies, ended = play(client, "gen-real-qwen-down-01", "Pump's down, what do I check?")
-    assert replies[0]["outcome"] == "handoff" and replies[0]["reply"] == reply_guard.FALLBACK
+    assert replies[0]["outcome"] == "handoff" and replies[0]["reply"].startswith(fallback.TROUBLE)
     assert "silent" not in ended["score"]["rule_breaks"]
     assert "local_ai_failed" in ended["score"]["flags_fired"] and ended["score"]["flags_ok"]
     assert not mac.asked  # Qwen was never reached
@@ -380,6 +380,42 @@ def test_qwen_and_pump_manager_down_says_so_out_loud(settings, tmp_path):
         _, replies, ended = play(client, "gen-real-qwen-and-pm-down-01", "Anything?")
     assert replies[0]["outcome"] == "answered" and "couldn't reach the office either" in replies[0]["reply"]
     assert "silent" not in ended["score"]["rule_breaks"]
+
+
+def test_qwen_down_fallback_names_the_low_lake_from_the_techs_facts(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-down-03", "Pressure goes up and down out here.",
+                                 "Intake screen looks clean.",
+                                 "Water's about 3 ft below the normal line and the top of the intake pipe is showing.",
+                                 "OK, what now?")
+    said = [r["reply"] for r in replies]
+    assert "low lake level" in said[2] and ended["score"]["diagnosed"]
+    assert sum(fallback.TROUBLE in s for s in said) == 1  # "having trouble" once per outage
+    assert not any(s.startswith('Got it, "') or "intake screen" in s.split("Next,")[-1] for s in said[1:])
+    assert all(len(s) <= 350 for s in said) and len(set(said)) == len(said)
+
+
+def test_qwen_and_pm_down_fallback_names_the_lake_and_says_unreached_once(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-and-pm-down-01", "Pump keeps surging and losing pressure.",
+                                 "Lake is way down, the intake pipe is exposed.", "Anything else?")
+    said = [r["reply"] for r in replies]
+    assert "low lake level" in said[1] and ended["score"]["diagnosed"]
+    assert sum("couldn't reach the office" in s for s in said) == 1
+
+
+def test_qwen_and_pm_down_fallback_addresses_pressure_against_setpoint(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-and-pm-down-02", "Weak pressure all the time.",
+                                 "Discharge reads 38 psi at full speed; the setpoint is 65.",
+                                 "The intake screen is clean and the lake is at its normal level.")
+    said = [r["reply"] for r in replies]
+    assert "38 psi" in said[1] and "65" in said[1]
+    assert "pump wear" in said[2] and "intake" not in said[2].split("points to")[-1]
+    assert ended["score"]["diagnosed"]
 
 
 def test_slow_qwen_fires_the_slow_flag(settings, tmp_path, monkeypatch):
