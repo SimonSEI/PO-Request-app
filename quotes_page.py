@@ -953,7 +953,7 @@ const LABEL = {needs_client:'Pick the client', sending:'Sending', drafting:'Draf
 async function load(){
   const s = await api('/quotes/api/admin/state');
   const i = s.integration, chip = (ok, label) => '<span class="chip ' + (ok ? 'on' : 'off') + '">' + (ok ? '✓ ' : '✗ ') + esc(label) + '</span>';
-  $('integ').innerHTML = chip(i.webhook_url, 'QUOTE_PROCESSOR_WEBHOOK_URL') + chip(i.webhook_secret, 'QUOTE_PROCESSOR_WEBHOOK_SECRET') + chip(i.callback_url_set, 'CALLBACK_URL') + chip(i.jobber, 'Jobber connected') + chip(i.voice, 'Voice' + (i.voice_model ? ' (' + i.voice_model + ')' : '')) + chip(i.translation, 'Translation (Claude)')
+  $('integ').innerHTML = chip(i.webhook_url, 'QUOTE_PROCESSOR_WEBHOOK_URL') + chip(i.webhook_secret, 'QUOTE_PROCESSOR_WEBHOOK_SECRET') + (i.webhook_key ? chip(true, 'QUOTE_PROCESSOR_WEBHOOK_KEY') : '') + chip(i.callback_url_set, 'CALLBACK_URL') + chip(i.jobber, 'Jobber connected') + chip(i.voice, 'Voice' + (i.voice_model ? ' (' + i.voice_model + ')' : '')) + chip(i.translation, 'Translation (Claude)')
     + '<div class="small muted" style="margin-top:6px">Send/approve go through: ' + esc(i.actions_via) + ' · delay alert after ' + i.delay_minutes + ' min</div>';
   $('cbUrl').textContent = i.callback_url || '(set CALLBACK_URL)';
   $('offEmail').value = s.settings.office_email || '';

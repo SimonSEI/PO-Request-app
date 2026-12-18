@@ -192,6 +192,37 @@ class SigningTest(Base):
         self.assertEqual(self.q('SELECT status FROM quote_requests WHERE id=?', rid)[0]['status'], 'drafting')
 
 
+    def test_callback_accepts_the_secret_as_a_bearer_token(self):
+        self.login()
+        rid = self.new_request()
+        body = json.dumps({'request_id': rid, 'status': 'needs_info', 'notes': 'Which zone?'})
+        anon = self.app.test_client()
+        bad = anon.post('/quotes/api/callback', data=body, content_type='application/json',
+                        headers={'Authorization': 'Bearer wrong'})
+        self.assertEqual(bad.status_code, 401)
+        ok = anon.post('/quotes/api/callback', data=body, content_type='application/json',
+                       headers={'Authorization': f'Bearer {SECRET}'})
+        self.assertEqual(ok.status_code, 200, ok.get_data(as_text=True))
+        self.assertEqual(self.q('SELECT status FROM quote_requests WHERE id=?', rid)[0]['status'], 'needs_info')
+
+    def test_webhook_sends_bearer_key_when_set(self):
+        sent = {}
+
+        def post(url, data=None, headers=None, timeout=None):
+            sent.update(url=url, headers=headers)
+        saved = (Q.QUOTE_PROCESSOR_WEBHOOK_KEY, Q.http_requests.post)
+        try:
+            Q.http_requests.post = post
+            Q.QUOTE_PROCESSOR_WEBHOOK_KEY = ''
+            self._orig[0](b'{}', 'dlv_1', 'r1')
+            self.assertNotIn('Authorization', sent['headers'])
+            Q.QUOTE_PROCESSOR_WEBHOOK_KEY = 'grok-routine-key'
+            self._orig[0](b'{}', 'dlv_1', 'r1')
+            self.assertEqual(sent['headers']['Authorization'], 'Bearer grok-routine-key')
+            self.assertTrue(sent['headers']['X-Quotes-Signature'].startswith('sha256='))
+        finally:
+            Q.QUOTE_PROCESSOR_WEBHOOK_KEY, Q.http_requests.post = saved
+
 class FlowTest(Base):
     def test_request_is_signed_and_has_every_field(self):
         self.login()
