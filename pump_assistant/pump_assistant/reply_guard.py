@@ -114,6 +114,7 @@ _AGE_WORDS = re.compile(r"\b(?:old|stale|ago|minutes?|hours?|days?|snapshot|as o
 NOTHING_ABNORMAL = "Nothing abnormal has turned up so far."
 WRAPUP_LINE = "Everything you've checked is normal, so the job looks good to close."
 NO_SCADA_LINE = "I'll work without SCADA on this one."
+NO_SCADA_READING = "I don't have a SCADA reading for this site, so go with your own."
 FRESH_MISMATCH = "SCADA doesn't match what you see, so go with your own reading."
 READ_ONLY_AGAIN = "That's still a panel job; SCADA stays read-only for us."
 _CAUSE_CLAIM = re.compile(
@@ -189,6 +190,7 @@ class Context:
     said_before: str = ""        # every earlier reply on this visit (lines said once per visit stay said once)
     tech_lines: list = field(default_factory=list)  # the tech's earlier messages, oldest first
     pm_answered: bool = False    # Pump Manager's own answer is on the thread
+    scada_missing: bool = False  # no SCADA reading for this site at all (no match, or no live readings)
 
 
 @dataclass
@@ -358,6 +360,8 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
                 fixes.append("argos_reask")
             else:
                 put(NO_SCADA_LINE, "argos_reask")
+        elif ctx.scada_missing and _STALE.search(sentence) and _SCADA_REF.search(sentence):
+            put(NO_SCADA_READING, "stale_without_scada")
         elif fresh and _STALE.search(sentence):
             put(FRESH_MISMATCH if _SCADA_REF.search(sentence) or re.search(r"\breading\b", sentence, re.I)
                 else re.sub(r"\s{2,}", " ", _STALE.sub("", sentence)).strip(), "fresh_called_stale")
@@ -392,7 +396,8 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         if not any(_LOCKOUT.search(s) for s in kept[:first + 1]):
             kept.insert(0, LOCKOUT_LINE)
             fixes.append("lockout_added")
-    if ctx.black_photo and not any(re.search(r"\bblack\b|\bdark\b", s, re.I) for s in kept):
+    if ctx.black_photo and not any(re.search(r"\bblack\b|\bdark\b", s, re.I) for s in kept) \
+            and "That photo came through black." not in said_before:  # said once per visit
         kept.insert(0, "That photo came through black.")
         fixes.append("black_photo")
     if ctx.just_said and not any(re.match(r"(?i)sorry", s) for s in kept[:1]):
@@ -404,21 +409,48 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             kept.append(f"That SCADA reading is {ctx.scada_age_minutes} minutes old.")
             fixes.append("scada_age")
     if not kept and text.strip():  # everything said was dropped: ask, don't go quiet
-        kept = [ASK_IN_WORDS if "retake" in fixes else ASK_FOR_READING]
+        kept = [_ask_next(ctx, fixes, said_before)]
     if ctx.lead:
         if scada_refused:  # the refusal is said once, in our words
             kept = [s for s in kept if s in ctx.lead or not re.search(r"read[- ]only|can'?t do that|"
                                                                             r"\bcan'?t (?:change|reset|clear)", s, re.I)]
         kept = [line for line in ctx.lead if line not in kept] + [s for s in kept if s not in ctx.lead]
         if not text.strip() and len(kept) == len(ctx.lead):
-            kept.append(ASK_FOR_READING)
+            kept.append(_ask_next(ctx, fixes, said_before))
     text = _cap(kept)
     if not text.strip():
         text = FALLBACK
         fixes.append("empty")
-    if ctx.previous_reply and _same(text, ctx.previous_reply):
+    if (ctx.previous_reply and _same(text, ctx.previous_reply)) or _said_already(text, ctx.said_before):
         fixes.append("repeat")
     return Guarded(text=text, fixes=fixes, handoff=handoff)
+
+
+_ASKS = (ASK_FOR_READING, "What did that check show?", "Tell me what you're seeing there now.")
+
+
+def _ask_next(ctx: Context, fixes: list[str], said_before: str) -> str:
+    """What to say when every sentence of the model's reply was dropped: the next check not done yet, never the
+    same words as an earlier reply on this visit."""
+    if ("retake" in fixes or "camera_ask" in fixes) and ASK_IN_WORDS not in said_before:
+        return ASK_IN_WORDS
+    lines = list(ctx.tech_lines) + [ctx.question]
+    nxt = checklog.next_unchecked(lines, ctx.equipment)
+    if nxt:
+        line = "Next, " + nxt + ", and tell me what you see."
+        if line not in said_before:
+            return line
+    return next((a for a in _ASKS if a not in said_before), _ASKS[-1])
+
+
+def next_ask(ctx: Context) -> str:
+    """A fresh next step for this visit (when the model keeps repeating itself)."""
+    return _ask_next(ctx, [], ctx.said_before or ctx.previous_reply)
+
+
+def _said_already(text: str, said_before: str) -> bool:
+    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()  # noqa: E731
+    return len(norm(text)) > 20 and norm(text) in norm(said_before)
 
 
 def _same(a: str, b: str) -> bool:

@@ -205,6 +205,7 @@ class Finding:
     hands_on: bool = False
     topic: str = ""  # the _TOPICS name the next step checks (so a done check isn't suggested)
     short: str = ""  # the cause in a few words, for saying it again
+    then: str = ""   # what to do once the next step's check is already done
 
 
 def pressure_vs_setpoint(text: str) -> tuple[float, float] | None:
@@ -242,18 +243,47 @@ def find_cause(tech_lines: list[str], equipment: str = "") -> Finding | None:
     if _FAST_DROP.search(text):
         return Finding("Pressure falling fast after the pump stops means the check valve is leaking or stuck open.",
                        "Close the discharge valve after shutdown and watch whether the gauge holds.",
-                       topic="the check valve", short="a leaking check valve")
+                       topic="the check valve", short="a leaking check valve",
+                       then="Plan to replace the check valve; lock out and bleed the pressure off before you open it.")
     pair = pressure_vs_setpoint(text)
     if pair and pair[0] <= 0.8 * pair[1] and _FULL_SPEED.search(text):
         reading, setpoint = (int(x) if x == int(x) else x for x in pair)
         intake_ok = bool(_INTAKE_OK.search(text))
         if intake_ok:
-            return Finding(f"{reading} psi against a {setpoint} psi setpoint at full speed, with the intake normal, "
+            return Finding(f"{reading} psi against a setpoint of {setpoint} at full speed, with the intake normal, "
                            "points to pump wear, most likely a worn impeller.",
                            "Compare the amps to the nameplate; low amps back that up, and it means pulling the pump.",
-                           topic="amps", short="pump wear")
-        return Finding(f"{reading} psi against a {setpoint} psi setpoint at full speed means the pump can't make "
+                           topic="amps", short="pump wear",
+                           then="Low amps back that up: the pump needs pulling for the impeller, so tell the office.")
+        return Finding(f"{reading} psi against a setpoint of {setpoint} at full speed means the pump can't make "
                        "pressure.",
                        "Check the intake screen and the water level first; if they're normal, it's pump wear.",
                        topic="the intake and screen", short="a pump that can't make pressure")
     return None
+
+
+# Next checks in order: (topic it covers, what to say, needs a VFD, fine on a submersible).
+_NEXT = (
+    ("the water level", "check the water level against the intake", False, False),
+    ("the water level", "ask about the well level, or check it if there's a sounder", False, True),
+    ("the intake and screen", "look at the intake screen for debris", False, False),
+    ("pressure", "read the discharge pressure and compare it to the setpoint", False, True),
+    ("amps", "clamp the running amps with the panel closed and compare them to the nameplate", False, True),
+    ("the breaker", "look at the breaker and the overloads for a trip, without resetting anything", False, True),
+    ("the drive", "read the drive keypad for a fault code", True, True),
+    ("the check valve", "watch whether pressure holds after the pump stops", False, True),
+    ("leaks", "walk the piping for leaks", False, True),
+)
+
+
+def next_unchecked(lines: list[str], equipment: str) -> str:
+    done = checked_topics(lines)
+    sub = is_submersible(equipment)
+    no_vfd = has_no_vfd(equipment, " ".join(lines))
+    for topic, say, needs_vfd, ok_sub in _NEXT:
+        if topic in done or (needs_vfd and no_vfd) or (sub and not ok_sub):
+            continue
+        if not sub and say.startswith("ask about the well"):
+            continue
+        return say
+    return ""

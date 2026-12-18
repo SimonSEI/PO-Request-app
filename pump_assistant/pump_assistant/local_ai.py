@@ -24,7 +24,7 @@ from pump_assistant.argos_request import SETPOINT_REPLY, wants_setpoint_change
 from pump_assistant.reply_guard import (AUDIO_TIP, READ_ONLY_AGAIN, READ_ONLY_LINE, Context, asks_scada_write, audio_trouble, guard,
                                         just_said, tech_readings)
 from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
-from pump_assistant.reply_guard import _ARGOS_ASK
+from pump_assistant.reply_guard import _ARGOS_ASK, next_ask
 from pump_assistant.reply_guard import split_handoff as _split_handoff
 
 log = logging.getLogger(__name__)
@@ -420,6 +420,7 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
         "black": black,
         "scada_numbers": scada_numbers(report),
         "scada_age": report.get("age_minutes") if report.get("has_live_readings") else None,
+        "scada_missing": not (report.get("matched") and report.get("has_live_readings")),
         "known": system[len(SYSTEM_PROMPT):] + "\n" + steady,
         "equipment": " ".join(str(x or "") for x in (job.get("pump_name"), job.get("title"), prop.get("title"),
                                                      _job_notes(prop.get("context")))),
@@ -535,7 +536,7 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
                   scada_numbers=frozenset(extra["scada_numbers"]), scada_age_minutes=extra["scada_age"],
                   black_photo=extra["black"], has_photo=bool(images), previous_reply=extra["previous_reply"],
                   just_said=said_it, lead=lead, said_before=said_before, tech_lines=list(extra["tech_lines"]),
-                  pm_answered=bool(extra.get("pm_answered")))
+                  pm_answered=bool(extra.get("pm_answered")), scada_missing=bool(extra.get("scada_missing")))
     raw = await local.chat(system, user, images)
     checked = guard(raw, ctx)
     if "repeat" in checked.fixes:  # said word for word last time: ask once more for a different next step
@@ -543,7 +544,7 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
                                  "\". Don't repeat it; respond to what the tech just said with a new next step.", images)
         checked = guard(again, ctx)
         if "repeat" in checked.fixes:
-            checked.text, checked.fixes = NEXT_STEP_LINE, checked.fixes + ["repeat_replaced"]
+            checked.text, checked.fixes = next_ask(ctx), checked.fixes + ["repeat_replaced"]
     handoff, answer = checked.handoff, checked.text
     if answer == GUARD_FALLBACK:
         handoff = True  # the model gave nothing usable: the office is told, as the fallback line says

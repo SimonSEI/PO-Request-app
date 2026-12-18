@@ -60,7 +60,12 @@ def test_a_submersibles_shaft_is_never_turned_by_hand():
 def test_an_empty_reply_becomes_the_spoken_fallback_and_a_fully_dropped_one_asks():
     assert say("").text == g.FALLBACK and say("   <think></think> ").text
     assert say("Take another photo, closer.").text == g.ASK_IN_WORDS
-    assert say("Pressure is probably 42 psi, so the impeller is worn. Replace it.").text == g.ASK_FOR_READING
+    dropped = say("Pressure is probably 42 psi, so the impeller is worn. Replace it.", question="Low pressure.")
+    assert dropped.text.startswith("Next, ")  # the next check not done yet, not a canned line
+    # never the same words as an earlier reply on the visit
+    again = say("Pressure is probably 42 psi. Replace it.", question="Low pressure.", said_before=dropped.text)
+    assert again.text != dropped.text and again.text
+    assert say("SCADA is likely stale.", scada_missing=True).text == g.NO_SCADA_READING
 
 
 def test_audio_trouble_and_scada_asks_and_i_just_said_that_are_recognised():

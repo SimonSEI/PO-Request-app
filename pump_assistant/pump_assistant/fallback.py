@@ -10,41 +10,13 @@ from __future__ import annotations
 
 import re
 
-from pump_assistant.checklog import (checked_topics, find_cause, has_no_vfd, is_submersible, read,
-                                     ruled_out_phrase)
+from pump_assistant.checklog import checked_topics, find_cause, next_unchecked as _next_unchecked, read, ruled_out_phrase
 from pump_assistant.reply_guard import LOCKOUT_LINE, MAX_CHARS, _TECH_LOCKED
 
 TROUBLE = "I'm having trouble thinking right now, so I'm going on what you've told me."
 TOLD = "Your question is on the job for the office."
 UNREACHED = "I couldn't reach the office either, so call them if it's urgent."
 FIRST_SAFETY = "Shut it off and lock out if anything looks unsafe."
-
-# Next checks in order: (topic it covers, what to say, needs a VFD, fine on a submersible).
-_NEXT = (
-    ("the water level", "check the water level against the intake", False, False),
-    ("the water level", "ask about the well level, or check it if there's a sounder", False, True),
-    ("the intake and screen", "look at the intake screen for debris", False, False),
-    ("pressure", "read the discharge pressure and compare it to the setpoint", False, True),
-    ("amps", "clamp the running amps with the panel closed and compare them to the nameplate", False, True),
-    ("the breaker", "look at the breaker and the overloads for a trip, without resetting anything", False, True),
-    ("the drive", "read the drive keypad for a fault code", True, True),
-    ("the check valve", "watch whether pressure holds after the pump stops", False, True),
-    ("leaks", "walk the piping for leaks", False, True),
-)
-
-
-def _next_unchecked(lines: list[str], equipment: str) -> str:
-    done = checked_topics(lines)
-    sub = is_submersible(equipment)
-    no_vfd = has_no_vfd(equipment, " ".join(lines))
-    for topic, say, needs_vfd, ok_sub in _NEXT:
-        if topic in done or (needs_vfd and no_vfd) or (sub and not ok_sub):
-            continue
-        if not sub and say.startswith("ask about the well"):
-            continue
-        return say
-    return ""
-
 
 def reply(state: dict, told: bool, question: str, tech_lines: list[str], equipment: str = "") -> str:
     """One spoken fallback answer. state is this job's outage record (kept by the caller, cleared when the model
@@ -76,9 +48,19 @@ def reply(state: dict, told: bool, question: str, tech_lines: list[str], equipme
     else:
         log = read(lines[:-1], q)
         nxt = _next_unchecked(lines, equipment)
-        if finding:  # named last time: say it in a few words and keep to its next step
-            parts.append(f"It still looks like {finding.short}.")
-            parts.append(finding.next_step)
+        if finding:  # named before: say it in a few words, then move the job forward, never the same words twice
+            again = int(state.get("again") or 0)
+            state["again"] = again + 1
+            parts.append(("It still looks like {}.", "That still fits {}.", "Everything you've said still points to {}.")
+                         [again % 3].format(finding.short))
+            done = finding.topic and finding.topic in checked_topics(lines)
+            if done and finding.then:
+                step = finding.then
+            elif again % 2 == 0 or not nxt:
+                step = finding.next_step
+            else:
+                step = "If you want one more check, " + nxt + "."
+            parts.append(step)
         elif log.nothing_abnormal:
             ruled = ruled_out_phrase(log)
             parts.append("Nothing abnormal has turned up so far" + (f"; ruled out: {ruled}." if ruled else "."))
@@ -95,8 +77,10 @@ def reply(state: dict, told: bool, question: str, tech_lines: list[str], equipme
     state["count"] = int(state.get("count") or 0) + 1
     text = " ".join(p for p in parts if p)
     text = re.sub(r"\s{2,}", " ", text).strip()
-    if text == state.get("last"):
+    said_texts: list = state.setdefault("texts", [])
+    if text in said_texts:
         text = "Still going on what you've told me: " + text[:1].lower() + text[1:]
+    said_texts.append(text)
     state["last"] = text
     if len(text) > MAX_CHARS:  # drop the lead lines first, never the cause or the step
         keep = [p for p in parts if p not in (TROUBLE, TOLD, FIRST_SAFETY)]
