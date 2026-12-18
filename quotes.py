@@ -48,6 +48,8 @@ TZ = ZoneInfo('America/New_York')
 # ── configuration (env) ──────────────────────────────────────────────────────
 QUOTE_PROCESSOR_WEBHOOK_URL = os.environ.get('QUOTE_PROCESSOR_WEBHOOK_URL', '').strip()
 QUOTE_PROCESSOR_WEBHOOK_SECRET = os.environ.get('QUOTE_PROCESSOR_WEBHOOK_SECRET', '')
+# Optional bearer key for the webhook, such as a Grok Bot routine's key (sent as Authorization: Bearer <key>).
+QUOTE_PROCESSOR_WEBHOOK_KEY = os.environ.get('QUOTE_PROCESSOR_WEBHOOK_KEY', '').strip()
 CALLBACK_URL = (os.environ.get('CALLBACK_URL') or os.environ.get('QUOTES_CALLBACK_URL') or '').strip()
 DELAY_MINUTES = int(os.environ.get('QUOTES_DELAY_MINUTES', '10') or 10)
 OFFICE_EMAIL = os.environ.get('QUOTES_OFFICE_EMAIL', '') or os.environ.get('NOTIFICATION_EMAIL', '')
@@ -485,6 +487,8 @@ def enqueue(conn, request_id, kind, payload):
 
 def _post_webhook(body_bytes, delivery_id, request_id):
     headers = signed_headers(QUOTE_PROCESSOR_WEBHOOK_SECRET, body_bytes, delivery_id, request_id or '')
+    if QUOTE_PROCESSOR_WEBHOOK_KEY:
+        headers['Authorization'] = f'Bearer {QUOTE_PROCESSOR_WEBHOOK_KEY}'
     return http_requests.post(QUOTE_PROCESSOR_WEBHOOK_URL, data=body_bytes, headers=headers, timeout=20)
 
 
@@ -2101,6 +2105,14 @@ def _log(action, target, details):
 
 # ── callback endpoint (Quote Processor -> Office App) ────────────────────────
 
+def _bearer_ok(headers):
+    """An AI bot that cannot compute an HMAC may send the shared secret itself: Authorization: Bearer <secret>."""
+    auth = headers.get('Authorization') or ''
+    if not QUOTE_PROCESSOR_WEBHOOK_SECRET or not auth.lower().startswith('bearer '):
+        return False
+    return hmac.compare_digest(auth[7:].strip().encode(), QUOTE_PROCESSOR_WEBHOOK_SECRET.encode())
+
+
 @bp.route('/quotes/api/callback', methods=['POST'])
 def api_callback():
     body = request.get_data(cache=False) or b''
@@ -2108,7 +2120,7 @@ def api_callback():
         return jsonify({'ok': False, 'error': 'callback not configured'}), 503
     sig = request.headers.get('X-Quotes-Signature') or request.headers.get('X-Signature') or ''
     ts = request.headers.get('X-Quotes-Timestamp') or request.headers.get('X-Timestamp')
-    if not verify_signature(QUOTE_PROCESSOR_WEBHOOK_SECRET, body, sig, ts):
+    if not (verify_signature(QUOTE_PROCESSOR_WEBHOOK_SECRET, body, sig, ts) or _bearer_ok(request.headers)):
         return jsonify({'ok': False, 'error': 'bad signature'}), 401
     try:
         data = json.loads(body or b'{}')
@@ -2150,7 +2162,7 @@ def api_admin_state():
     return jsonify({'ok': True, 'techs': techs, 'requests': reqs, 'queue': queue, 'outbox': stuck,
                     'settings': {'office_email': office_email()},
                     'integration': {'webhook_url': bool(QUOTE_PROCESSOR_WEBHOOK_URL),
-                                    'webhook_secret': bool(QUOTE_PROCESSOR_WEBHOOK_SECRET),
+                                    'webhook_secret': bool(QUOTE_PROCESSOR_WEBHOOK_SECRET), 'webhook_key': bool(QUOTE_PROCESSOR_WEBHOOK_KEY),
                                     'callback_url': callback_url(), 'callback_url_set': bool(CALLBACK_URL),
                                     'jobber': jobber_connected(), 'voice': stt_configured(),
                                     'voice_model': STT_MODEL if stt_configured() else '',

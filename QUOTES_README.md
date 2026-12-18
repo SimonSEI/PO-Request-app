@@ -67,6 +67,53 @@ Optional:
 After deploying: open **/quotes/admin**. Every connection should show ✓. Click **Send a test ping to Quote
 Processor**, then turn on **Send to client** / **Client approved** for the techs who should have them.
 
+## Quote Processor as a Grok Bot
+
+Techs never leave the Office App. Quote Processor (the Grok Bot that already drafts our quotes in Jobber)
+gets each request through a webhook routine and reports back to the app.
+
+1. Generate the shared secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+   Set it as `QUOTE_PROCESSOR_WEBHOOK_SECRET` on the Office App service, and save the same value in
+   Quote Processor's **Vault** as "Office App callback secret".
+2. Paste the message below into Quote Processor's chat. It creates a routine with a webhook trigger.
+3. Open the new routine. In its **Webhook** section, copy **POST to** into `QUOTE_PROCESSOR_WEBHOOK_URL`
+   and the key into `QUOTE_PROCESSOR_WEBHOOK_KEY`.
+4. Set `CALLBACK_URL` to `https://<office-app-domain>/quotes/api/callback`.
+5. In Office Admin → Quotes, click **Send test ping**. Quote Processor should show a run in its chat.
+
+A Grok Bot can't compute the HMAC signature, so it may instead send the secret itself as
+`Authorization: Bearer <secret>`. The app accepts either.
+
+Message to paste into Quote Processor:
+
+```text
+Make a routine called "office-app-quote-requests" with a webhook trigger. Our technicians send quote
+requests from the Office App (Quotes module); each request arrives as a JSON POST to this webhook.
+
+Body "type" tells you what to do:
+- "ping": a connection test. Do nothing else.
+- "quote.request": draft a new quote in Jobber the same way you draft the techs' quotes now, for client_id
+  and property_id, from transcript_en (English) and transcript (the tech's words, often Spanish), plus the
+  photos at photo_urls. Use our catalog and Beatriz's past prices; never guess a price. When a part has no
+  price, add it as "Parts – needs pricing" with no price. Mark labor or anything estimated as "(estimated)".
+  This request replaces the Jobber watcher for this quote: don't draft it twice.
+- "quote.change_request": the tech wants changes to the quote jobber_quote_id. Apply change_request_en
+  (English; change_request is his own words), keep the same rules, and reply with the "revision" you were sent.
+- "quote.action": do "action" on jobber_quote_id ("send_to_client", or "approve": approve it, convert it to
+  a job, and schedule a visit on params.visit_date when params.schedule is "date"; when it is "office",
+  leave the scheduling to the office).
+
+When done (usually 1-3 minutes), POST JSON to the body's callback_url with the header
+"Authorization: Bearer <Office App callback secret from your Vault>" and the header
+"Content-Type: application/json". Body:
+{"request_id": <from the request>, "status": "drafted" | "revised" | "needs_info" | "failed" |
+ "action_done" | "action_failed", "jobber_quote_id": "...", "quote_number": "...", "revision": <if sent>,
+ "notes": "short note for the tech; for needs_info, the question to ask him",
+ "job_id"/"job_number"/"visit_date": after an approve}
+A 200 reply means the app got it. If you get anything else, try again a few times. Also send me the usual
+short report here after each one.
+```
+
 ## Contract with Quote Processor
 
 ### Requests: Office App → `QUOTE_PROCESSOR_WEBHOOK_URL`
@@ -127,7 +174,8 @@ Test ping (`type: "ping"`, from the Settings page): answer 2xx.
 
 `POST` JSON, signed the same way with the same secret (`X-Quotes-Timestamp` + `X-Quotes-Signature`).
 `X-Signature` / `X-Timestamp` are also accepted. A signature over the raw body alone, without a timestamp,
-is accepted too, but the timestamp form is preferred.
+is accepted too, but the timestamp form is preferred. A sender that can't sign (such as a Grok Bot) may send
+`Authorization: Bearer <QUOTE_PROCESSOR_WEBHOOK_SECRET>` instead.
 
 ```json
 {
