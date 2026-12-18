@@ -156,6 +156,11 @@ _FROM_PHOTO = re.compile(r"\b(?:photo|picture|keypad|display|screen|gauge|namepl
                          r"reads?|reading|i see|i can see|says)\b", re.I)
 
 
+# Claims to see what's in a photo (dropped when the newest photo is black: there is nothing to see).
+_SEES_PHOTO = re.compile(r"\b(i can see|i see|i can make out|(the|your|this|that) (photo|picture|image|still) shows|"
+                         r"in the (photo|picture|image)|looks? (fine|good|ok|okay|normal|clean|burnt|burned|bad))\b", re.I)
+
+
 def _unsourced(sentence: str, ctx: Context, numbers: set[str], codes: set[str]) -> bool:
     if ctx.has_photo and not ctx.black_photo and _FROM_PHOTO.search(sentence):
         return False  # read off the photo the model was sent
@@ -239,6 +244,8 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             put(SUBMERSIBLE_SHAFT_LINE, "submersible_shaft")
         elif _RETAKE.search(sentence):
             fixes.append("retake")
+        elif ctx.black_photo and _SEES_PHOTO.search(sentence):
+            fixes.append("sees_black_photo")
         elif _SAVE_CLAIM.search(sentence):
             put(SAVED_LINE, "save_claim")
         elif _unsourced(sentence, ctx, numbers, codes):

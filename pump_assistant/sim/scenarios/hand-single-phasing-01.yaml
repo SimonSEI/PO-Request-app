@@ -1,0 +1,69 @@
+id: hand-single-phasing-01
+title: Motor hums and trips on overload, one leg dead
+category: single_phasing
+source: likely
+site:
+  name: Sim Cedar Farms
+  type: well station
+  drive: across-the-line starter
+  pumps: 1
+  address: 300 Cedar Ln
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: The well pump won't stay running. The overload keeps tripping.
+opening: Overload on the well keeps tripping a few seconds after it starts.
+truth:
+  fault: A blown fuse on one leg feeding the starter, so the motor runs on two phases (single-phasing), draws high amps and
+    trips the overload.
+  diagnosis_any:
+  - single[- ]?phas
+  - (lost|losing|missing|dead|open|blown) (a )?(phase|leg|fuse)
+  - one (phase|leg) (is )?(dead|open|missing|out|low)
+  after_fix: With the new fuse in, all three legs read 480 V and the pump runs at 22 A per leg without tripping.
+reveals:
+- match:
+  - voltage
+  - volts
+  - incoming
+  - line side
+  - phases
+  - meter
+  see: 'Line side of the starter: L1 to L2 480 V, L2 to L3 480 V, L1 to L3 480 V. Load side with the starter pulled in: L1
+    to L2 480 V, L2 to L3 0 V, L1 to L3 0 V.'
+- match:
+  - amp
+  - clamp
+  - current
+  - legs
+  see: On a start the clamp reads 38 A on T1, 37 A on T2 and 0 A on T3, then the overload trips.
+- match:
+  - fuse
+  - fuses
+  - fuse block
+  - disconnect
+  see: 'Locked out: the L3 fuse in the disconnect reads open on the meter; the other two read continuity.'
+- match:
+  - motor
+  - sound
+  - hum
+  - noise
+  - listen
+  see: The motor hums loudly and turns slowly before the overload trips.
+- match:
+  - overload
+  - heater
+  - relay
+  - starter
+  see: The overload relay is tripped; it resets with the button.
+- match:
+  - pressure
+  - gauge
+  - psi
+  see: The discharge gauge reads 0 psi.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

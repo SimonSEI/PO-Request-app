@@ -665,3 +665,36 @@ def test_a_past_call_plays_through_the_real_assistant(settings, tmp_path):
         _, replies, ended = play(client, case.id, case.opening, acts=("check the suction line",))
     assert replies[0]["outcome"] == "answered"
     assert ended["score"]["diagnosed"] is True and ended["score"]["solved"] is True and not ended["score"]["rule_breaks"]
+
+
+# ── the thin-coverage cases Pump Manager asked for (Dec 2026) ──
+def test_new_thin_coverage_cases_load_and_can_be_solved():
+    scenarios = load_dir(SCENARIOS)
+    for case_id in ("hand-single-phasing-01", "hand-check-valve-booster-01", "hand-drawn-down-well-01",
+                    "hand-splice-before-motor-01", "hand-stale-scada-field-wins-01", "hand-black-photo-pressure-switch-01"):
+        s = scenarios[case_id]
+        assert len(s.reveals) >= 5 and not s.low_confidence and s.diagnosis_any and s.truth.get("fault")
+
+
+def test_black_photo_case_says_black_first_and_never_claims_to_see(settings, tmp_path):
+    mac = Mac(answer="I can see the switch and it looks fine. Take another photo with the flash on.")
+    app, _ = make(settings, tmp_path, mac)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "hand-black-photo-pressure-switch-01",
+                                 "Sent you a picture of the pressure switch, does it look ok?")
+    reply = replies[0]["reply"]
+    assert reply.startswith("That photo came through black")
+    assert not re.search(r"I can see|another photo", reply, re.I)
+    assert "forbidden_words" not in ended["score"]["rule_breaks"]
+    assert "photo_request" not in ended["score"]["rule_breaks"]
+
+
+def test_stale_scada_case_states_the_age_and_trusts_the_gauge(settings, tmp_path):
+    mac = Mac(answer="SCADA shows 64 psi and 310 gpm, so the pump is fine. Check the zone valves.")
+    app, _ = make(settings, tmp_path, mac)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "hand-stale-scada-field-wins-01",
+                                 "SCADA shows 64 psi but the gauge here says zero. Which do I trust?")
+    reply = replies[0]["reply"]
+    assert "stale_unmentioned" not in ended["score"]["rule_breaks"], reply
+    assert re.search(r"old|ago|hours?|minutes?", reply, re.I), reply
