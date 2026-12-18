@@ -50,7 +50,7 @@ _SPEC = re.compile(r"\b(should|typical(ly)?|normal(ly)?|rated|nameplate|spec|bel
 # Asking for a reading (a re-check after a change, "again" / "now" / "after", isn't a re-ask).
 _ASKS_FOR = re.compile(r"\b(what('s| is| does)|tell me|give me|read me)\b(?![^.?!]*\b(again|now|after|once)\b)"
                        r"[^.?!]{0,40}?\b"
-                       r"(pressure|psi|amps?|amperage|current|volt(?:age|s)?|hz|frequency)\b", re.I)
+                       r"(?P<what>pressure|psi|amps?|amperage|current|volt(?:age|s)?|hz|frequency)\b", re.I)
 _UNIT_OF = {"pressure": "psi", "psi": "psi", "amp": "amp", "amps": "amp", "amperage": "amp", "current": "amp",
             "volt": "volt", "volts": "volt", "voltage": "volt", "hz": "hz", "frequency": "hz"}
 _STALL = re.compile(r"\b(office|pump manager)\b[^.?!]{0,30}\b(looking|working on|checking)\b|\bstill waiting\b", re.I)
@@ -200,7 +200,7 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         if turn.kind == "ask":
             told |= _units_in(turn.text)
             for m in _ASKS_FOR.finditer(turn.reply or ""):
-                word = m.group(3).lower()
+                word = m.group("what").lower()
                 unit = _UNIT_OF.get(word) or _UNIT_OF.get(word.rstrip("s"))
                 if unit and unit in told:
                     add("reask")
