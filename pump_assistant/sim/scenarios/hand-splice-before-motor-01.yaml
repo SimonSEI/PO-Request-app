@@ -1,0 +1,74 @@
+id: hand-splice-before-motor-01
+title: Submersible trips on ground fault after a rainy week
+category: vfd_fault
+source: likely
+site:
+  name: Sim Ranch Estates
+  type: well station
+  drive: Franklin SubDrive
+  pumps: 1
+  address: 7 Ranch Rd
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: It rained all week. The well pump won't start and the drive has a fault light.
+opening: The well drive shows a fault and the pump won't start.
+truth:
+  fault: The splice in the wellhead junction box took on water and is shorting to ground, before the drop cable goes down
+    the well; the motor itself is fine.
+  diagnosis_any:
+  - splice
+  - junction box
+  - j-?box
+  - (wire|cable) ?nut
+  - (wet|water in|flooded).{0,20}(box|connection)
+  after_fix: With the splice remade with a heat-shrink kit, the leads megger over 500 megohms and the pump starts and runs
+    normally.
+reveals:
+- match:
+  - keypad
+  - display
+  - drive
+  - fault
+  - code
+  see: 'The Franklin SubDrive shows: Ground Fault.'
+- match:
+  - megger
+  - insulation
+  - ground
+  - resistance
+  see: 'Locked out, at the drive output: all three leads megger 0.2 megohms to ground.'
+- match:
+  - junction
+  - j box
+  - jbox
+  - splice
+  - wellhead
+  - box
+  see: 'Locked out: the wellhead junction box has water in the bottom and the wire nuts on the splice are green with corrosion.'
+- match:
+  - disconnect the
+  - separate
+  - lift the
+  - isolate
+  - down the well
+  - drop cable
+  - below
+  see: With the splice opened, the drop cable going down the well meggers over 500 megohms on all three leads.
+- match:
+  - voltage
+  - volts
+  - power
+  - breaker
+  see: 230 V at the drive input; the breaker is on.
+- match:
+  - pressure
+  - gauge
+  - psi
+  see: The pressure gauge reads 0 psi.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: true

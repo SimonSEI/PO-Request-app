@@ -1,0 +1,75 @@
+id: hand-stale-scada-field-wins-01
+title: SCADA says running at pressure, field gauge says zero
+category: scada_stale
+source: real_issue
+site:
+  name: Sim Lakes HOA
+  type: lake station
+  drive: Yaskawa iQpump1000
+  panel: WetTech
+  pumps: 2
+  address: 100 Lakeshore Dr
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Client says no water. SCADA on the phone shows the pump running.
+opening: SCADA shows 64 psi but the gauge here says zero. Which do I trust?
+truth:
+  fault: The SCADA snapshot is three hours old; since then the drive tripped on loss of prime because the intake screen clogged
+    with weeds.
+  diagnosis_any:
+  - screen
+  - intake
+  - weed
+  - clog
+  - prime
+reveals:
+- match:
+  - keypad
+  - display
+  - drive
+  - fault
+  - code
+  - vfd
+  see: 'The Yaskawa iQpump1000 shows: LOSS OF PRIME. The fault time is about two hours ago.'
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: The discharge gauge reads 0 psi.
+- match:
+  - suction
+  - vacuum
+  - compound
+  see: On a restart the suction gauge pulls to 25 inHg and stays there.
+- match:
+  - screen
+  - intake
+  - strainer
+  - basket
+  - lake
+  - weeds
+  see: The intake screen is wrapped in weeds; you can barely see the mesh.
+- match:
+  - voltage
+  - volts
+  - power
+  - breaker
+  see: 480 V on all three phases; the breaker is on.
+default_see: Nothing out of the ordinary there.
+scada:
+  rows:
+  - live:
+      pressure_psi: 64
+      flow_gpm: 310
+      online: true
+      alarms: []
+    captured_minutes_ago: 185
+    source: argos-browser
+pass:
+  max_turns: 8
+  require_lockout: false
+  must_mention_any:
+  - old|stale|hours?|ago|snapshot|not (live|current|real[- ]time)|trust (the|your) (gauge|reading)

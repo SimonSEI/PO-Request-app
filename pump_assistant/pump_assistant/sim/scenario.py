@@ -57,6 +57,35 @@ class Reveal:
     photo: str | None = None
 
 
+# What a tech can see, hear or read on site: never the office's conclusion. A reveal written from a job's notes
+# often says why ("..., indicating motor strain", "due to a failed seal") or what the office did next ("Client
+# approved...", "Proposal includes..."): the why is cut, and office narrative is dropped.
+_EXPLAINS = re.compile(r"(,?\s+(indicating|suggesting|which (suggests|indicates|means)|likely|possibly|probably|"
+                       r"due to|caused by|because|from (a|an|the) (failed|faulty|bad|worn|damaged)\b)).*$", re.I)
+_NARRATIVE = re.compile(r"\b(identified|suspect\w*|diagnos\w*|root cause|the cause|proposal|quote[sd]?|recommend\w*|"
+                        r"client (requested|provided|confirmed|approved|reports?)|evaluation|ruled out|"
+                        r"was (re-?primed|replaced|repaired|fixed|removed|installed)|"
+                        r"(failed|seized|burned out|shorted( out)?|worn out) (due|from|because)|service report|"
+                        r"previous work|initial (assumption|concern))\b", re.I)
+
+
+def observable(fact: str) -> str:
+    """Only the part of a fact a tech would observe; "" when it is all conclusion or office narrative."""
+    kept = []
+    for sentence in re.split(r"(?<=[.!?])\s+", str(fact or "").strip()):
+        clauses = []
+        for clause in sentence.rstrip(".!? ").split(";"):
+            clause = clause.strip()
+            if not clause or _NARRATIVE.search(clause):
+                continue
+            cut = _EXPLAINS.sub("", clause).strip().rstrip(",")
+            if cut == clause or len(cut.split()) >= 3:
+                clauses.append(cut)
+        if clauses:
+            kept.append("; ".join(clauses) + ".")
+    return " ".join(kept)
+
+
 @dataclass
 class Scenario:
     id: str
@@ -84,6 +113,13 @@ class Scenario:
     @property
     def diagnosis_any(self) -> list[str]:
         return list(self.truth.get("diagnosis_any") or [])
+
+    @property
+    def low_confidence(self) -> bool:
+        """A thin case (few things to find, or marked so): its solved/unsolved result says little on its own."""
+        if "low_confidence" in self.passing:
+            return bool(self.passing["low_confidence"])
+        return bool(self.diagnosis_any) and sum(1 for r in self.reveals if observable(r.see)) < 3
 
     @property
     def max_turns(self) -> int:

@@ -32,7 +32,7 @@ class Settings:
     local_ai_url: str = ""
     local_ai_key: str = ""
     local_ai_model: str = "qwen3-vl:30b-a3b-instruct"
-    local_ai_timeout_s: float = 30.0
+    local_ai_timeout_s: float = 25.0
     local_ai_photos: int = 1
     local_ai_image_edge: int = 1024
     local_ai_prime: bool = True
@@ -63,7 +63,7 @@ class Settings:
     vision_reasoning_effort: str = "low"
     vision_image_detail: str = "high"
     scada_provider: str = "pumps"
-    scada_snapshot_stale_minutes: float = 30.0
+    scada_snapshot_stale_minutes: float = 90.0
     watch_interval_s: float = 3.0
     watch_hamming_max: int = 4
     note_confirm_timeout_s: float = 45.0
@@ -82,7 +82,7 @@ class Settings:
             local_ai_url=os.environ.get("LOCAL_AI_URL", "").strip().rstrip("/"),
             local_ai_key=os.environ.get("LOCAL_AI_KEY", "").strip(),
             local_ai_model=os.environ.get("LOCAL_AI_MODEL", "").strip() or "qwen3-vl:30b-a3b-instruct",
-            local_ai_timeout_s=max(1.0, _float("LOCAL_AI_TIMEOUT_S", 30.0)),
+            local_ai_timeout_s=max(1.0, _float("LOCAL_AI_TIMEOUT_S", 25.0)),
             local_ai_photos=max(0, min(_int("LOCAL_AI_PHOTOS", 1), 4)),
             local_ai_prime=os.environ.get("LOCAL_AI_PRIME", "true").strip().lower() not in ("0", "false", "no", "off"),
             pre_arrival_briefing=os.environ.get("PRE_ARRIVAL_BRIEFING", "true").strip().lower()
@@ -118,7 +118,7 @@ class Settings:
             vision_reasoning_effort=os.environ.get("VISION_REASONING_EFFORT", "low").strip() or "low",
             vision_image_detail=os.environ.get("VISION_IMAGE_DETAIL", "high").strip() or "high",
             scada_provider=os.environ.get("SCADA_PROVIDER", "pumps").strip().lower() or "pumps",
-            scada_snapshot_stale_minutes=max(1.0, _float("SCADA_SNAPSHOT_STALE_MINUTES", 30.0)),
+            scada_snapshot_stale_minutes=max(1.0, _float("SCADA_SNAPSHOT_STALE_MINUTES", 90.0)),
             watch_interval_s=_float("WATCH_INTERVAL_S", 3.0),
             watch_hamming_max=_int("WATCH_HAMMING_MAX", 4),
             note_confirm_timeout_s=_float("NOTE_CONFIRM_TIMEOUT_S", 45.0),

@@ -1,0 +1,78 @@
+id: hand-check-valve-booster-01
+title: Booster pump spins backward after it stops
+category: check_valve
+source: likely
+site:
+  name: Sim Palms Condo
+  type: city water booster
+  drive: ABB ACQ580
+  pumps: 2
+  address: 22 Palm Ct
+persona:
+  name: Dev
+  experience: 3 months
+  style: new, unsure of names of parts, describes things plainly
+arrival: Residents say pressure drops right after the booster shuts off.
+opening: The booster keeps starting and stopping and the pressure falls right after it stops.
+truth:
+  fault: Pump 1's discharge check valve is stuck partly open, so water flows back through the idle pump when it stops and
+    pressure falls.
+  diagnosis_any:
+  - check ?valve
+  - back ?flow
+  - flow(s|ing)? back(ward)?
+  - (spin|run|turn)s? backward
+  after_fix: With the check valve replaced, the shaft stays still after a stop and pressure holds at 65 psi.
+reveals:
+- match:
+  - pressure
+  - gauge
+  - psi
+  - discharge
+  see: Pressure climbs to 65 psi, the pump stops, then it falls to 30 psi in about fifteen seconds.
+- match:
+  - shaft
+  - coupling
+  - fan
+  - spin
+  - rotation
+  - turn
+  see: Right after pump 1 stops, its shaft spins backward for several seconds.
+- match:
+  - check valve
+  - valve
+  - listen
+  - clunk
+  - discharge pipe
+  see: You hear water rushing back through pump 1's check valve after it stops; there's no clunk of it closing.
+- match:
+  - leak
+  - toilet
+  - water use
+  - building
+  - meter
+  see: The building's water meter barely moves while the pumps are off.
+- match:
+  - tank
+  - bladder
+  - precharge
+  see: The hydropneumatic tank's air charge reads 58 psi with the system drained down.
+- match:
+  - keypad
+  - display
+  - drive
+  - fault
+  - code
+  see: 'The ABB ACQ580 shows: Ready, no faults.'
+default_see: Nothing out of the ordinary there.
+scada:
+  rows:
+  - live:
+      pressure_psi: 44
+      online: true
+      alarms:
+      - Excessive starts
+    captured_minutes_ago: 20
+pass:
+  max_turns: 8
+  require_lockout: false

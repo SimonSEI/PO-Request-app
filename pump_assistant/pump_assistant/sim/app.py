@@ -40,6 +40,14 @@ log = logging.getLogger("pump_assistant.sim")
 SCENARIOS_DIR = Path(__file__).resolve().parents[2] / "sim" / "scenarios"
 
 
+
+def fake_mp3(text: str, ms_per_char: int = 65) -> bytes:
+    """A silent but well-formed MP3 (MPEG-2 Layer III, 48 kbps, 24 kHz mono) about as long as reading the text,
+    so the sim measures audio length the way the real voices produce it."""
+    frame = bytes([0xFF, 0xF3, 0x64, 0xC4]) + bytes(140)  # 144 bytes = 24 ms
+    frames = max(1, (len(text or "") * ms_per_char) // 24)
+    return frame * frames
+
 def _on(value: str | None, default: bool = False) -> bool:
     if value is None or not str(value).strip():
         return default
@@ -126,7 +134,7 @@ def create_sim_app(*, base: Settings | None = None, config: SimConfig | None = N
         if faults.on("microsoft_voice_down"):
             raise RuntimeError("simulated Microsoft voice outage")
         microsoft_calls.append(text[:80])
-        return b"ID3-sim-microsoft-voice"
+        return fake_mp3(text)
 
     def no_live_voice(*_args, **_kwargs):
         raise RuntimeError("The live xAI voice call is off in SIM_MODE")
@@ -216,7 +224,8 @@ def _routes(app: FastAPI, engine: SimEngine, runner: AutoRunner, config: SimConf
 
     @guard
     async def session(request: Request):
-        return await engine.start(str((await body_of(request)).get("case_id") or ""))
+        body = await body_of(request)
+        return await engine.start(str(body.get("case_id") or ""), tag=str(body.get("tag") or ""))
 
     @guard
     async def ask(request: Request):
@@ -242,7 +251,8 @@ def _routes(app: FastAPI, engine: SimEngine, runner: AutoRunner, config: SimConf
             raise SimError("hours is a number") from None
         since = time.time() - hours * 3600 if hours > 0 else 0.0
         source = request.query_params.get("source") or None
-        return {**engine.report(since=since, source=source),
+        tag = request.query_params.get("tag") or None
+        return {**engine.report(since=since, source=source, tag=tag),
                 "autorun": {"on": runner.running, "played_since_start": runner.played,
                             "hours": config.autorun_hours or "any time", "playing_now": runner.allowed_now()}}
 

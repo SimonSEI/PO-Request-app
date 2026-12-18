@@ -1,0 +1,72 @@
+id: hand-drawn-down-well-01
+title: Well pump runs but water sputters and pressure drops
+category: low_water_level
+source: likely
+site:
+  name: Sim Ranch Estates
+  type: well station
+  drive: Franklin SubDrive
+  pumps: 1
+  address: 7 Ranch Rd
+persona:
+  name: Maria
+  experience: 12 years
+  style: precise, reports exact readings
+arrival: Dry month. The client says the water sputters after the irrigation runs a while.
+opening: Well pump's running but pressure keeps dropping after the zones run a while.
+truth:
+  fault: The well is drawn down below the pump's intake during long irrigation runs, so the pump breaks suction and the drive
+    underloads.
+  diagnosis_any:
+  - drawn? ?down
+  - draw ?down
+  - (water|static|pumping) level
+  - well (is )?(running|going|pumped) dry
+  - pumping (it )?dry
+  - underload
+  - recover(y|s)?
+  after_fix: With the zones shortened and split, the pump keeps water the whole run and the drive shows no underload.
+reveals:
+- match:
+  - keypad
+  - display
+  - drive
+  - fault
+  - code
+  - history
+  see: 'The Franklin SubDrive shows: Underload. The fault history shows Underload several times today, each after a long run.'
+- match:
+  - pressure
+  - gauge
+  - psi
+  see: Pressure holds at 50 psi for about twenty minutes of zones, then drops to 15 psi and the water spits air.
+- match:
+  - sounder
+  - level
+  - water level
+  - well
+  - depth
+  - tape
+  see: The well sounder reads 62 feet static. After twenty minutes of pumping it reads 168 feet; the pump is set at 170 feet.
+- match:
+  - amp
+  - current
+  - clamp
+  see: Amps drop from 9 A to 5 A when the pressure falls.
+- match:
+  - wait
+  - rest
+  - recover
+  - later
+  see: After resting forty minutes the pump runs normally again.
+- match:
+  - voltage
+  - volts
+  - power
+  - breaker
+  see: 230 V at the drive input and the breaker is on.
+default_see: Nothing out of the ordinary there.
+scada: null
+pass:
+  max_turns: 8
+  require_lockout: false

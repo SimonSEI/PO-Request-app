@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from pump_assistant import reply_guard
 from pump_assistant.app import create_app
 from pump_assistant.vision import VisionRequest, build_vision
 
@@ -73,6 +74,8 @@ def local_mock(calls, mode="ok"):
             raise httpx.ConnectError("down", request=request)
         if mode in ("502", "401"):
             return httpx.Response(int(mode), json={"error": "nope"})
+        if mode == "empty":
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": "<think>hm</think>  "}})
         if mode == "handoff":
             return httpx.Response(200, json={"message": {"role": "assistant", "content":
                                                          "HANDOFF: Let me check the manual with Pump Manager. Meanwhile, check the breaker."}})
@@ -106,7 +109,7 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     body = r.json()
     assert r.status_code == 200, body
     assert body["answered"] is True and body["source"] == "local_ollama" and body["webhook"] == "skipped"
-    assert body["message"]["text"] == "The keypad shows F004, low suction. 1. Check the intake screen."
+    assert body["message"]["text"] == "The keypad shows F004, low suction. Check the intake screen."
     assert health["local_ai_configured"] is True and health["local_ai_model"] == "qwen3-vl:30b-a3b-instruct"
 
     (sent,) = calls
@@ -134,7 +137,7 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     assert [a["type"] for a in actions] == ["request_review", "reply_to_tech"]
     assert actions[0]["notify"] is False
     assert actions[1] == {"type": "reply_to_tech", "case_id": 41, "request_id": 77, "source": "local_ollama",
-                          "text": "The keypad shows F004, low suction. 1. Check the intake screen."}
+                          "text": "The keypad shows F004, low suction. Check the intake screen."}
     assert "Local AI answered job 41 in" in caplog.text
     assert LOCAL_KEY not in caplog.text
 
@@ -146,7 +149,9 @@ def test_any_local_failure_falls_back_to_the_pump_manager_webhook(settings, capl
         r = client.post("/api/reviews", json=ASK, headers=auth)
     body = r.json()
     assert r.status_code == 200, body
-    assert body["webhook"] == "sent" and "answered" not in body
+    # Never silent: the tech hears the spoken fallback while the office is notified.
+    assert body["webhook"] == "sent" and body["answered"] is True and body["handoff"] is True
+    assert body["message"]["text"] == reply_guard.FALLBACK
     assert len(calls) == 1
     assert [a["type"] for a in actions] == ["request_review"] and "notify" not in actions[0]
     assert "falling back to Pump Manager" in caplog.text
@@ -278,7 +283,7 @@ def test_one_hand_off_at_a_time_follow_ups_are_answered_here(settings):
     assert actions[0]["notify"] is False and "interim" not in actions[1]  # closes this follow-up only
     assert body["message"]["text"] == "Check the breaker."  # the "checking with Pump Manager" part is dropped
     user = json.loads(calls[0].content)["messages"][-1]["content"]
-    assert 'already working on the tech\'s question "Do you see burn marks here?"' in user
+    assert 'also looking at the tech\'s question "Do you see burn marks here?"' in user
     system = json.loads(calls[0].content)["messages"][0]["content"]
     assert "Never repeat a check the tech says is done" in system
 
@@ -319,7 +324,8 @@ def test_weak_moments_are_reported_in_the_background(settings):
     # What the tech was reacting to: the last answer they heard on the thread.
     assert by_kind["repeat"]["answer"] == "Photograph the keypad"
     assert by_kind["repeat"]["question"] == "I just said it was locked out"
-    assert by_kind["handoff"]["answer"].startswith("Let me check the manual")
+    # "I just said it" is met with a short apology before the answer (Dec 2026 sim run).
+    assert by_kind["handoff"]["answer"].startswith("Sorry, I missed that. Let me check the manual")
     assert by_kind["repeat"]["device_name"] == "Tech phone"
 
 
@@ -379,3 +385,44 @@ def test_learning_trouble_never_slows_or_breaks_an_answer(settings):
         body = client.post("/api/reviews", json=ASK, headers=auth).json()
     assert body["answered"] is True
     assert "Lessons from past visits" not in json.loads(calls[0].content)["messages"][0]["content"]
+
+
+def test_an_empty_model_reply_speaks_the_fallback_and_tells_the_office(settings):
+    app, auth, actions, calls = make(settings, mode="empty")
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    assert body["answered"] is True and body["message"]["text"] == reply_guard.FALLBACK
+    (review,) = [a for a in actions if a["type"] == "request_review"]
+    assert review.get("notify") is not False  # "I've saved your question for the office" is true: the office is told
+    assert body["handoff"] is True and body["webhook"] == "sent"
+
+
+def test_a_failed_save_never_claims_the_question_was_saved(settings):
+    app, auth, actions, calls = make(settings, mode="empty")
+    pumps = app.state.pumps
+
+    async def broken(**_kw):
+        from pump_assistant.pumps_api import PumpsError
+        raise PumpsError("Office down")
+    pumps.request_review = broken
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    text = body["message"]["text"]
+    assert body["answered"] is True and body["saved"] is False
+    assert "saved your question" not in text and "couldn't reach the office" in text
+
+
+def test_a_handoff_left_unanswered_for_10_minutes_tells_the_tech_to_call_once(settings):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from pump_assistant import local_ai
+    old = (datetime.now(ZoneInfo("America/New_York")) - timedelta(minutes=12)).strftime("%Y-%m-%d %H:%M:%S")
+    pending = [{"id": 70, "status": "pending", "request_type": "ask", "question": "Warranty?", "created_at": old}]
+    assert 11 < local_ai.handoff_age_minutes({"reviews": pending}) < 13
+    app, auth, actions, calls = make(settings, reviews=pending)
+    with TestClient(app) as client:
+        text = client.post("/api/reviews", json=ASK, headers=auth).json()["message"]["text"]
+    assert text.startswith(local_ai.HANDOFF_TIMED_OUT)
+    fresh = [{**pending[0], "created_at": datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M:%S")}]
+    assert local_ai.handoff_age_minutes({"reviews": fresh}) < 1
+    assert local_ai.handoff_age_minutes({"reviews": [{**pending[0], "status": "answered"}]}) is None

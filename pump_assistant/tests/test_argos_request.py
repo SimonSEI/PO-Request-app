@@ -54,8 +54,9 @@ def test_troubleshooting_and_questions_are_not_requests(said):
 
 def test_replies_never_say_done_or_give_an_id():
     first = filed_reply("reset", "Corsa/Estero Crossing - Pump System", False)
-    assert first == ("Reset at Corsa/Estero Crossing - Pump System: I've sent that to the office for approval. "
-                     "Nothing changes until Simon approves it.")
+    assert first == ("SCADA is read-only from here, so I can't do it myself. Reset at Corsa/Estero Crossing - Pump "
+                     "System: I've sent that to the office for approval. Nothing changes until Simon approves it.")
+    assert SETPOINT_REPLY.startswith("SCADA is read-only from here")
     assert filed_reply("reset", "Corsa", True) == "That reset at Corsa is already waiting for office approval."
     for text in (first, SETPOINT_REPLY):
         assert len(text) < 400 and " done" not in text and not any(c.isdigit() for c in text)
@@ -127,8 +128,9 @@ def test_asking_files_a_request_instead_of_asking_the_local_ai(settings):
     body = r.json()
     assert r.status_code == 200, body
     assert body["answered"] is True and body["handoff"] is False and body["filed"] is True
-    assert body["message"]["text"] == ("Reset at Hodges Funeral Home - Pump System: I've sent that to the office for "
-                                       "approval. Nothing changes until Simon approves it.")
+    assert body["message"]["text"] == ("SCADA is read-only from here, so I can't do it myself. Reset at Hodges Funeral "
+                                       "Home - Pump System: I've sent that to the office for approval. Nothing changes "
+                                       "until Simon approves it.")
     assert calls == []  # the local model was never asked
     (filed,) = [a for a in actions if a["type"] == "request_argos_action"]
     assert filed == {"type": "request_argos_action", "station": "Corsa", "action": "reset",
@@ -211,7 +213,7 @@ def test_voice_tool_files_through_the_same_path(tmp_path, settings):
         assert filed == [{"action": "reset", "station": "Corsa", "case_id": 26, "device_name": "Tech phone",
                           "reason": ""}]
         assert "sent that to the office for approval" in xai.texts()
-        assert "I can't request setpoint changes" in xai.texts()
+        assert "SCADA is read-only from here, so I can't change a setpoint" in xai.texts()
         assert not any(call[0] == "POST" for call in pumps.calls)
 
     asyncio.run(run())
