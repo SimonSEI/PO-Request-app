@@ -828,3 +828,16 @@ def test_scorer_counts_round_2_labels_and_matches_causes_by_meaning():
     sc = score(case, turns, [], {"solved": True})
     assert sc["diagnosed"] and sc["ends_on_cause"]
     assert sc["warnings"] == {"fresh_called_stale": 1, "argos_reask": 1, "canned_repeat": 1}
+
+
+def test_drawn_down_well_ends_on_the_drawn_down_well(settings, tmp_path):
+    answers = iter(["Check the drive for an underload fault and the amps with the panel closed.",
+                    "Underload with a dropping level means the well is drawn down: it's losing prime as the level falls.",
+                    "It's the drawn-down well. Shorten the run times so the well can recover."])
+    app, _ = make(settings, tmp_path, Mac(lambda _u: next(answers)), world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "hand-drawn-down-well-01",
+                                 "Well pump's running but pressure keeps dropping after the zones run a while.",
+                                 "Drive shows an underload fault after 20 minutes and the amps drop.", "So what now?")
+    assert "drawn down" in replies[1]["reply"] and "drawn-down" in replies[2]["reply"]
+    assert ended["score"]["diagnosed"] and ended["score"]["ends_on_cause"]

@@ -122,7 +122,7 @@ _CAUSE_CLAIM = re.compile(
     r"(?:could|might|may) be (?:a|an|the|your)\b[^.?!]{0,30}\b(?:fail\w*|bad|fault\w*|issue|problem|worn|stuck|clog\w*|"
     r"leak\w*|short\w*)|(?:is|are) (?:bad|failed|failing|faulty|shot|burnt|burned|worn out|the problem))\b", re.I)
 _SUCTION_TALK = re.compile(r"\bfoot\s*valve|\bsuction\s+(?:line|side|pipe|piping|leak|gauge|lift|hose)|\bre-?prim\w*|"
-                           r"\bprim(?:e|ing)\b", re.I)
+                           r"\bprime\s+(?:it|the\s+(?:pump|casing|line))|\bpriming\s+(?:port|plug|tee|it|the)\b", re.I)
 _VFD_ASK = re.compile(r"\bvfd\b|\bvariable\s+(?:speed|frequency)\b|\bkeypad\b|\bdrive(?:'s)?\s+(?:display|screen|fault|"
                       r"code|parameters?|settings?|keypad|history|log|ramp)\b|\b(?:the|your|that)\s+drive\b|"
                       r"\bfault\s+codes?\b|\b\d+(?:\.\d+)?\s*hz\b|\bhertz\b|\bfrequency\b|\bdecel\w*|\baccel\w*|"
