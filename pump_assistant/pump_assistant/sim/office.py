@@ -195,6 +195,13 @@ class FakeOffice:
                 jpeg = b""
             job.photos[photo_id] = {"jpeg": jpeg, "name": "uploaded", "caption": body.get("caption") or ""}
             return _json(200, {"success": True, "photo": {"id": photo_id}})
+        if kind == "request_argos_action":
+            # Recorded only, like every write here: no Argos, no Pump Manager. Pending until a person approves.
+            request = {"id": self._next(), "station": body.get("station") or "", "action": body.get("action"),
+                       "status": "pending"}
+            job.messages.append({"id": self._next(), "role": "tech", "request_type": "argos_request",
+                                 "text": f"Requested Argos {body.get('action')} at {request['station']}"})
+            return _json(200, {"success": True, "request": request, "existing": False, "webhook": "skipped"})
         if kind in ("add_note", "tick_steps", "confirm_pump_location"):
             return _json(200, {"success": True})
         self.unexpected.append({"method": "POST", "path": "actions", "type": kind})

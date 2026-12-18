@@ -57,6 +57,7 @@ import requests as http_requests
 from flask import (Blueprint, Response, jsonify, redirect, render_template_string, request, send_file,
                    session, url_for)
 
+import argos_requests
 import pump_learning
 import pump_photos
 import pump_reports
@@ -941,6 +942,7 @@ def init_db():
     c.execute('CREATE INDEX IF NOT EXISTS pump_undo_rows_action ON pump_undo_rows (action_id)')
     pump_photos.ensure_tables(conn)
     pump_learning.ensure_tables(conn)
+    argos_requests.ensure_tables(conn)
     # Rows first written without a date (a linked quote saved before the sync saw it) - the Dec 2026 sync crash.
     # A stand-in date until the next sync fills in Jobber's own (it only replaces an empty one).
     c.execute("UPDATE pump_jobber_items SET created_at=COALESCE(NULLIF(updated_at, ''), synced_at, '') "
@@ -1756,6 +1758,7 @@ def case_detail(conn, case_id):
     add_account_names(conn, [d])
     d['photos'] = pump_photos.list_photos(conn, case_id)
     d['thread'] = pump_photos.thread(conn, case_id)
+    d['argos_requests'] = argos_requests.list_requests(conn, status='all', case_id=case_id, limit=50, expire=False)
     return d
 
 
@@ -20441,6 +20444,8 @@ def agent_request_body(b):
         out = {**b['params'], **out}
     if not out.get('type') and b.get('action'):
         out['type'] = b['action']
+    elif out.get('type') == 'request_argos_action' and 'action' in b:
+        out['action'] = b['action']  # here "action" is the Argos action asked for (reset, stop ...)
     return out
 
 
@@ -20748,11 +20753,157 @@ def _decode_photo(value):
     return data
 
 
+# ── Tech-requested Argos actions (approve each one) ──────────────────────────
+# A tech may ask for acknowledge_alarm, reset, start or stop at one station. It is stored and Pump Manager is told;
+# Pump Manager acts on Argos only after Simon approves that one request. Nothing here talks to Argos or sends a
+# control, and setpoint/PID/override requests are refused before a row is made (argos_requests.py, Dec 2026).
+
+def argos_station_candidates(conn, text):
+    """The Argos stations a tech's station name could mean: [(station_key, station)]. An exact station name wins;
+    then a site or renewal-list name; then a name that contains (or is contained in) what was said."""
+    said = {k for k in (_norm_name(text), _norm_name(argos_site(text))) if k}
+    if not said:
+        return []
+    snaps = scada_snapshots(conn)
+    names = {k: set(_snap_keys(k, sn)) for k, sn in snaps.items()}
+    for d in scada_rows(conn):
+        keys = set(_scada_station_keys(d))
+        for k, sn in snaps.items():
+            if _snap_keys(k, sn) & keys:
+                names[k] |= keys
+    pick = lambda ks: sorted(((k, snaps[k]['station']) for k in ks), key=lambda kv: kv[1].lower())
+    exact = [k for k in snaps if k in said]
+    if exact:
+        return pick(exact)
+    named = [k for k, keys in names.items() if keys & said]
+    if named:
+        return pick(named)
+    near = [k for k, keys in names.items()
+            if any(len(w) >= 4 and len(n) >= 4 and (w in n or n in w) for w in said for n in keys)]
+    return pick(near)
+
+
+def resolve_argos_station(conn, text):
+    """(station_key, station) for exactly one Argos station; ValueError naming the candidates otherwise."""
+    name = ' '.join(str(text or '').split())
+    if not name:
+        raise ValueError('Give the station')
+    if len(name) > 120:
+        raise ValueError('station is at most 120 characters')
+    found = argos_station_candidates(conn, name)
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise ValueError(f'No Argos station matches "{name[:60]}". Say the station name as it shows in Argos.')
+    raise ValueError(f'"{name[:60]}" matches more than one Argos station: ' + '; '.join(s for _, s in found[:8]) +
+                     '. Say which one.')
+
+
+def _notify_argos_request(req):
+    """Tell Pump Manager a request is waiting, on the review hook. No-op when the hook isn't set."""
+    url = os.environ.get('PUMP_MANAGER_REVIEW_WEBHOOK_URL', '').strip()
+    if not url:
+        return 'unset'
+    payload = {'request_type': 'argos_action', 'argos_request_id': req['id'], 'job_id': req['case_id'],
+               'station': req['station'], 'action': req['action'], 'tech': req['tech_name']}
+    try:
+        response = http_requests.post(url, json=payload, headers=_review_webhook_headers(), timeout=10)
+    except http_requests.RequestException as exc:
+        print(f'⚠ Pumps Argos request webhook: {type(exc).__name__}')
+        return 'error'
+    if response.status_code >= 300:
+        print(f'⚠ Pumps Argos request webhook: HTTP {response.status_code}')
+        return 'error'
+    return 'sent'
+
+
+def run_argos_request(body):
+    """request_argos_action {case_id?, station, action, device_name, reason}: one pending request, or the open one
+    already waiting for that station and action (existing: true; Pump Manager isn't told twice)."""
+    action = argos_requests.normalize_action(body.get('action'))  # setpoint etc. -> 400 before anything is read
+    conn = _conn()
+    try:
+        station_key, station = resolve_argos_station(conn, body.get('station'))
+        req = argos_requests.create_request(
+            conn, station=station, station_key=station_key, action=action, case_id=body.get('case_id'),
+            tech_name=str(body.get('device_name') or body.get('tech_name') or ''), reason=body.get('reason') or '')
+        if not req['existing']:
+            label = argos_requests.LABELS[action]
+            _event(conn, req['tech_name'] or 'Field tech', 'note',
+                   f'Requested Argos {label} at {station} (waiting for office approval)', case_id=req['case_id'])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    webhook = 'already' if req['existing'] else _notify_argos_request(req)
+    return {'action': 'request_argos_action', 'case_id': req['case_id'], 'request': req,
+            'existing': req['existing'], 'webhook': webhook}
+
+
+def _argos_list(status, case_id, with_log):
+    conn = _conn()
+    try:
+        rows = argos_requests.list_requests(conn, status=status or None, case_id=case_id, limit=200)
+        if with_log:
+            for r in rows:
+                r['log'] = argos_requests.get_log(conn, r['id'])
+        conn.commit()  # expiries made while listing
+        return rows
+    finally:
+        conn.close()
+
+
+@api('/argos-requests')
+def office_argos_requests(actor):
+    """The office's view: recent tech-requested Argos actions with their audit log. Read only: no buttons."""
+    status = str(request.args.get('status') or 'all').strip().lower()
+    return {'requests': _argos_list(status, request.args.get('case_id'), True)}
+
+
+def agent_argos_requests():
+    """GET ?status=pending|approved|denied|done|failed|expired|all&case_id=&log=1. Pending first."""
+    status = str(request.args.get('status') or 'pending').strip().lower()
+    with_log = str(request.args.get('log') or '') in ('1', 'true', 'yes')
+    return {'requests': _argos_list(status, request.args.get('case_id'), with_log),
+            'note': 'Approve each one with Simon before acting on Argos. Report done or failed after.'}
+
+
+def agent_argos_request_status(request_id):
+    """POST {status: approved|denied|done|failed, note, tell_tech}. A note is required for denied and failed."""
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        raise ValueError('Send JSON: {"status": ..., "note": ...}')
+    conn = _conn()
+    try:
+        try:
+            req, changed = argos_requests.set_status(conn, request_id, body.get('status'), body.get('note') or '',
+                                                     actor=PM_AGENT, tell_on_approve=body.get('tell_tech') is True)
+        except LookupError as exc:
+            conn.commit()
+            return {'success': False, 'error': str(exc)}, 404
+        except PermissionError as exc:
+            conn.commit()  # any expiry found on the way is kept
+            return {'success': False, 'error': str(exc)}, 409
+        if changed:
+            label = argos_requests.LABELS.get(req['action'], req['action'])
+            _event(conn, PM_AGENT, 'note',
+                   f"Argos {label} at {req['station']}: {req['status']}" +
+                   (f" - {req['status_note']}" if req['status_note'] else ''), case_id=req['case_id'])
+        conn.commit()
+        return {'request': req, 'changed': changed, 'log': argos_requests.get_log(conn, req['id'])}
+    finally:
+        conn.close()
+
+
 def run_photo_action(body):
     """Field-photo actions. They do not go through Undo, because undo would remove the row."""
     if not isinstance(body, dict):
         raise ValueError('Not an action')
     action = str(body.get('type') or '')
+    if action == 'request_argos_action':
+        return run_argos_request(body)
     already = False
     conn = _conn()
     try:
@@ -20988,6 +21139,8 @@ AGENT_ROUTES = (
     ('/photos/unreviewed', ('GET',), agent_photos_unreviewed),
     ('/photos/<int:photo_id>', ('GET',), agent_photo_file),
     ('/reviews', ('GET',), agent_reviews),
+    ('/argos-requests', ('GET',), agent_argos_requests),
+    ('/argos-requests/<int:request_id>/status', ('POST',), agent_argos_request_status),
     ('/sites', ('GET',), agent_sites),
     ('/locate', ('GET',), agent_locate),
     ('/bills', ('GET',), agent_bills),

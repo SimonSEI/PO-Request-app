@@ -18,7 +18,7 @@ from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
 from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
-from pump_assistant import learning
+from pump_assistant import argos_request, learning
 from pump_assistant.library_index import Library
 from pump_assistant.local_ai import (HOLDING_LINE, LocalAI, LocalAIError, answer_question, prime_question,
                                      wants_pump_manager)
@@ -129,6 +129,39 @@ def create_app(
         stations = stations_for(loaded.get("scada"))
         remember_stations(case_id, stations)
         return stations
+
+    async def file_argos_request(*, action: str, station: str, case_id: int, device_name: str,
+                                 reason: str = "") -> dict:
+        """File one acknowledge/reset/start/stop for office approval. Returns {"say", "filed", "request"}.
+        Nothing is done to a pump: Pump Manager acts only after Simon approves this one request."""
+        what = argos_request.label(action)
+        station = (station or "").strip()
+        if not station and case_id > 0:
+            try:
+                found_stations = await stations_of(case_id)
+            except Exception:  # the job's stations couldn't be read: ask rather than guess
+                found_stations = []
+            if len(found_stations) == 1:
+                station = found_stations[0]
+        if not station:
+            return {"say": argos_request.WHICH_STATION.format(what=what), "filed": False, "request": None}
+        try:
+            saved = await pumps.request_argos_action(station=station, action=action, case_id=case_id or None,
+                                                     device_name=device_name, reason=reason[:500])
+        except DisallowedAction:
+            return {"say": argos_request.SETPOINT_REPLY, "filed": False, "request": None}
+        except PumpsError as exc:
+            text = str(exc)
+            if "station" in text.lower():
+                say = f"I couldn't tell which station you mean. {text[:250]}"
+            else:
+                say = "I couldn't reach the office to file that request. Call the office."
+            return {"say": say[:400], "filed": False, "request": None}
+        req = (saved or {}).get("request") or {}
+        say = argos_request.filed_reply(action, req.get("station") or station, bool((saved or {}).get("existing")))
+        return {"say": say, "filed": True, "request": req, "existing": bool((saved or {}).get("existing"))}
+
+    app.state.file_argos_request = file_argos_request
 
     app.state.probe = dict(REALTIME_IMAGE_FINDING)
     app.state.realtime_factory = realtime_factory or (lambda _resume=None: XAIConnection(settings))
@@ -598,6 +631,17 @@ def create_app(
             # The tech had to say it again, or corrected the answer: worth a look in the weekly report.
             flag_later(learning.kind_of(question), case_id=case_id, question=question, device_name=found["name"],
                        heard=True)
+        if request_type in ("ask", "followup") and question.strip():
+            # A setpoint change is refused; acknowledge/reset/start/stop is filed for office approval, never done.
+            if argos_request.wants_setpoint_change(question):
+                return {"answered": True, "handoff": False, "argos": True, "filed": False,
+                        "message": {"text": argos_request.SETPOINT_REPLY}}
+            want = argos_request.wants_argos_action(question)
+            if want:
+                filed = await file_argos_request(action=want["action"], station=want["station"], case_id=case_id,
+                                                 device_name=found["name"], reason=question)
+                return {"answered": True, "handoff": False, "argos": True, "filed": filed["filed"],
+                        "request": filed["request"], "message": {"text": filed["say"]}}
         # Fast path: the office's own model answers a question in seconds. Visit done still goes to Pump
         # Manager, which files the visit. Any failure falls through to the Pump Manager webhook below.
         if local_ai.configured and request_type in ("ask", "followup") and question.strip() and case_id > 0:
@@ -659,6 +703,32 @@ def create_app(
             )
         except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+
+    @app.post("/api/argos-requests")
+    async def post_argos_request(request: Request):
+        """The phone asks the office to acknowledge/reset/start/stop one station. Filed for approval only."""
+        found = _device(request)
+        if not found:
+            return JSONResponse({"error": "Unknown device"}, status_code=401)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Nothing to send"}, status_code=400)
+        action = str(body.get("action") or "").strip().lower().replace(" ", "_")
+        action = {"ack": "acknowledge_alarm", "acknowledge": "acknowledge_alarm"}.get(action, action)
+        if action not in ("acknowledge_alarm", "reset", "start", "stop"):
+            return JSONResponse({"error": argos_request.SETPOINT_REPLY, "say": argos_request.SETPOINT_REPLY},
+                                status_code=400)
+        try:
+            case_id = int(body.get("case_id") or 0)
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "case_id is a job number"}, status_code=400)
+        filed = await file_argos_request(action=action, station=str(body.get("station") or "")[:120],
+                                         case_id=max(case_id, 0), device_name=found["name"],
+                                         reason=str(body.get("reason") or ""))
+        return {"filed": filed["filed"], "request": filed["request"], "say": filed["say"]}
 
     @app.post("/api/speech")
     async def post_speech(request: Request):
@@ -792,6 +862,8 @@ def create_app(
             audio_rate=int(raw.get("audio_rate") or 24000),
             mic_profile=str(raw.get("mic_profile") or "browser"),
             resume_id=str(raw.get("conversation_id") or "") or None,
+            argos_filer=file_argos_request,
+            device_name=found["name"],
         )
         reader = None
         try:

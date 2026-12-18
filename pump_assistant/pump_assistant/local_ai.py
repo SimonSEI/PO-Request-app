@@ -46,8 +46,9 @@ SYSTEM_PROMPT = (
     "Never repeat a check the tech says is done or a step you already gave; move on to the next one.\n"
     "Never say photo numbers or ids; say \"this photo\" or \"the last photo\".\n"
     "SCADA values are cached snapshots; if one matters, say how old it is. "
-    "If wiring or a drive is involved, remind them to lock out first. Never suggest starting, stopping, resetting "
-    "or changing settings through SCADA; it is read only."
+    "If wiring or a drive is involved, remind them to lock out first. You never start, stop, reset, acknowledge "
+    "or change settings through SCADA yourself; it is read only. An acknowledge, reset, start or stop can only be "
+    "requested for office approval, and setpoint changes are refused."
 )
 
 

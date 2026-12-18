@@ -1202,6 +1202,17 @@ function threadHtml(c){
   }).join('');
   return `<div class="sec"><h4>Pump Manager thread</h4>${t.waiting ? '<div class="pwait">Pump Manager is looking…</div>' : ''}<div class="pthread">${blocks}</div></div>`;
 }
+function argosHtml(c){
+  // Tech-requested Argos actions: shown only. Pump Manager acts on Argos after Simon approves each one; no buttons here.
+  const rows = c.argos_requests || [];
+  if (!rows.length) return '';
+  const act = {acknowledge_alarm: 'Acknowledge alarm', reset: 'Reset', start: 'Start', stop: 'Stop'};
+  const tone = {pending: 'a', approved: 'b', done: 'g', failed: 'r', denied: 'r', expired: ''};
+  const list = rows.map(r => `<div class="d"><span class="chip ${tone[r.status] || ''}">${esc(r.status_label || r.status)}</span>
+      <b>${esc(act[r.action] || r.action)}</b> at ${esc(r.station)}
+      <span class="note">${esc(r.tech_name || 'Tech')} · ${esc((r.created_at || '').slice(5, 16))}${r.reason ? ' · ' + esc(r.reason) : ''}${r.status_note ? ' · ' + esc(r.status_note) : ''}</span></div>`).join('');
+  return `<div class="sec"><h4>Argos action requests</h4><div class="note">Approved one at a time by the office. Nothing here changes a pump.</div><div class="docs">${list}</div></div>`;
+}
 function renderCase(){
   const c = curCase, v = c.vendor || 'Wettech';
   const J = c.jobber || {};
@@ -1248,6 +1259,7 @@ function renderCase(){
     <div class="sec"><h4>Documents</h4><div class="docs">${docs}</div></div>
     ${photosHtml(c)}
     ${threadHtml(c)}
+    ${argosHtml(c)}
     ${statusSec(c)}
     <details class="sec fold"><summary><h4>History</h4> <span class="note">everything that has happened, oldest first</span></summary>${journeyHtml(c, 'history')}</details>
   </div>`;

@@ -53,7 +53,7 @@ BRIEF_QUESTION = (
     'Say plainly when something is unknown.')
 DIRECT_ACTIONS = (
     'upload_photo', 'set_photo_flags', 'reply_to_tech', 'request_review',
-    'tick_steps', 'confirm_pump_location',
+    'tick_steps', 'confirm_pump_location', 'request_argos_action',
 )
 _STEP = re.compile(r'^\s*(\d+)[.)]\s+(\S.*)$')
 _VIDEO_BRANDS = (b'isom', b'iso2', b'mp41', b'mp42', b'avc1', b'dash', b'M4V ', b'qt  ')

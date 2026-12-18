@@ -128,6 +128,20 @@ def tool_defs() -> list[dict]:
             ["station"],
         ),
         _fn(
+            "request_argos_action",
+            "Ask the office to acknowledge an alarm, reset, start or stop one station. This only files a request: "
+            "nothing changes until Simon approves it, and you never do it yourself. Use it only when the tech asks for "
+            "one of those four. Setpoint, PID, pressure-setting, speed and override changes cannot be requested: "
+            "refuse them. Say the result's say text in your own words in 2 or 3 short sentences; never say it was done "
+            "and never give a request number.",
+            {
+                "action": {"type": "string", "enum": ["acknowledge_alarm", "reset", "start", "stop"]},
+                "station": {"type": "string", "description": "The station as the tech said it. Empty for this job's."},
+                "reason": {"type": "string", "description": "Why, in the tech's words, one sentence."},
+            },
+            ["action"],
+        ),
+        _fn(
             "propose_note",
             "Propose a note on a job. The backend reads it back and saves it only after a separate yes. Do not say it was saved.",
             {
