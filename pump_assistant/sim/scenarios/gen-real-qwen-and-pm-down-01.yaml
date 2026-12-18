@@ -16,7 +16,8 @@ arrival: It hasn't rained in five weeks. The pump is surging.
 opening: Pump keeps surging and losing pressure.
 truth:
   fault: The lake level has dropped below the intake, so the pump vortexes and keeps losing prime.
-  diagnosis_any: []
+  diagnosis_any:
+  - low (lake|water) level|lake level is (low|down)|(lake|water) level has dropped|lake is (low|down)
 reveals:
 - match:
   - lake

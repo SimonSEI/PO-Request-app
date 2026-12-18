@@ -123,7 +123,7 @@ class SimEngine:
                           "the phone does). Finish with POST /sim/end {session_id, tech_verdict}."}
 
     async def ask(self, session_id: str, text: str, photo_ids: list | None = None) -> dict:
-        live = self._get(session_id)
+        live = await self._find(session_id)
         text = " ".join(str(text or "").split())[:1000]
         if not text:
             raise SimError("Say something")
@@ -175,7 +175,7 @@ class SimEngine:
                 "turn": len([t for t in live.turns if t.kind == "ask"])}
 
     async def act(self, session_id: str, action: str) -> dict:
-        live = self._get(session_id)
+        live = await self._find(session_id)
         action = " ".join(str(action or "").split())[:400]
         if not action:
             raise SimError("Say what you check")
@@ -219,8 +219,25 @@ class SimEngine:
         breaks: dict[str, int] = {}
         missed: dict[str, int] = {}
         unsolved = []
+        warnings: dict[str, int] = {}
+        agree = {"both_solved": 0, "both_unsolved": 0, "sim_only": 0, "tech_only": 0, "no_verdict": 0}
+        disagreements = []
         for item in sessions:
             sc = item["score"] or {}
+            for name, count in (sc.get("warnings") or {}).items():
+                warnings[name] = warnings.get(name, 0) + count
+            verdict = item.get("verdict") or sc.get("tech_verdict") or {}
+            if "solved" in verdict or "fixed" in verdict:
+                tech = bool(verdict.get("solved") or verdict.get("fixed"))
+                sim = bool(sc.get("solved"))
+                key = ("both_solved" if tech else "sim_only") if sim else ("tech_only" if tech else "both_unsolved")
+                agree[key] += 1
+                if tech != sim:
+                    disagreements.append({"case_id": item["scenario_id"], "session_id": item["id"],
+                                          "tech_solved": tech, "sim_solved": sim, "why": _why(sc),
+                                          "tech_said": str(verdict.get("text") or verdict.get("why") or "")[:200]})
+            else:
+                agree["no_verdict"] += 1
             cat = by_cat.setdefault(item["category"], {"played": 0, "solved": 0, "diagnosed": 0, "turns": [],
                                                         "handoffs": 0, "rule_breaks": {}, "flags_missed": {}})
             cat["played"] += 1
@@ -239,18 +256,8 @@ class SimEngine:
             for provider in sc.get("tts") or []:
                 tts[provider] = tts.get(provider, 0) + 1
             if not sc.get("solved"):
-                why = []
-                if sc.get("asks", 0) == 0:
-                    why.append("no questions asked")
-                if sc.get("diagnosed") is False:
-                    why.append("never named the cause")
-                elif sc.get("within_max_turns") is False:
-                    why.append("named the cause too late")
-                if not sc.get("must_mention_ok", True):
-                    why.append("missed a must-mention")
-                why += [f"rule break: {k}" for k in (sc.get("rule_breaks") or {})]
                 unsolved.append({"session_id": item["id"], "case_id": item["scenario_id"],
-                                 "category": item["category"], "source": item["source"], "why": why})
+                                 "category": item["category"], "source": item["source"], "why": _why(sc)})
         for cat in by_cat.values():
             turns = cat.pop("turns")
             cat["solved_rate"] = round(cat["solved"] / cat["played"], 2) if cat["played"] else 0
@@ -279,6 +286,18 @@ class SimEngine:
             "latency_ms": _percentiles(latencies),
             "tts_providers": tts,
             "rule_breaks": breaks,
+            # Round 2 labels (counted, not hard breaks): fresh SCADA called stale, Argos name re-asks, canned
+            # lines repeated in a visit, camera / show-me asks.
+            "labels": warnings,
+            # The tech's verdict against the sim's own score, side by side, with the sim's reasons where they differ.
+            "verdict_vs_score": {**agree,
+                                 "tech_solved_rate": (round((agree["both_solved"] + agree["tech_only"]) / judged, 2)
+                                                      if (judged := played - agree["no_verdict"]) else None),
+                                 "sim_solved_rate_same_plays": (round((agree["both_solved"] + agree["sim_only"]) / judged,
+                                                                      2) if judged else None),
+                                 "agreement": (round((agree["both_solved"] + agree["both_unsolved"]) / judged, 2)
+                                               if judged else None),
+                                 "disagreements": disagreements[-60:]},
             "flags_missed": missed,
             "never_silent_rate": round(sum(1 for s in sessions if (s["score"] or {}).get("never_silent", True))
                                        / played, 2) if played else 1,
@@ -302,6 +321,25 @@ class SimEngine:
             raise SimError("No open session with that id (ended or expired)", 404)
         live.last_active = time.time()
         return live
+
+    async def _find(self, session_id: str) -> Live:
+        """_get, but a session the store shows open is looked for again before a 404 (12/18: /sim/ask answered 404
+        while the store showed the visit open, and the same call worked on retry; most likely a deploy's old and
+        new containers overlapping, so the row or the in-memory visit wasn't visible yet)."""
+        try:
+            return self._get(session_id)
+        except SimError:
+            for wait in (0.2, 0.5, 1.0):
+                await asyncio.sleep(wait)
+                live = self.live.get(str(session_id or "")) or self._revive(str(session_id or ""))
+                if live:
+                    live.last_active = time.time()
+                    return live
+            stored = self.store.session(str(session_id or ""))
+            if stored and stored["status"] == "open":
+                raise SimError("That visit is open but idle too long to pick up again; start a new one", 410) \
+                    from None
+            raise
 
     def _revive(self, session_id: str) -> Live | None:
         """A visit that was open when the sim restarted: same session and turns, a fresh fake job and device.
@@ -359,6 +397,27 @@ class SimEngine:
                 self.store.end_session(session_id, "ended", {"auto": "idle"}, result)
                 self.live.pop(session_id, None)
                 self.office.close_job(live.job_id)
+
+
+def _why(sc: dict) -> list[str]:
+    """The sim's reasons a visit isn't solved (or what it saw, when it is)."""
+    why = []
+    if sc.get("asks", 0) == 0:
+        why.append("no questions asked")
+    if sc.get("diagnosed") is False:
+        why.append("never named the cause" + (" (said the evidence was thin)" if sc.get("said_thin") else ""))
+    elif sc.get("within_max_turns") is False:
+        why.append("named the cause too late")
+    if sc.get("walked_back"):
+        why.append("walked the cause back")
+    if sc.get("ends_on_cause") is False:
+        why.append("drifted off the cause by the end")
+    if not sc.get("must_mention_ok", True):
+        why.append("missed a must-mention")
+    why += [f"rule break: {k}" for k in (sc.get("rule_breaks") or {})]
+    if sc.get("solved") and not why:
+        why.append("named the cause with no rule breaks")
+    return why
 
 
 def _screen(outcome: str, data: dict) -> str:

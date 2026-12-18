@@ -16,7 +16,8 @@ arrival: The pump keeps starting and stopping.
 opening: Pump keeps cycling on and off.
 truth:
   fault: The discharge check valve is stuck open, so water flows back when the pump stops and it spins backward and short-cycles.
-  diagnosis_any: []
+  diagnosis_any:
+  - check valve
 reveals:
 - match:
   - pressure

@@ -302,6 +302,9 @@ def interpret_pumps_payload(
             line = f"{item['account']['client']}: Argos snapshot taken {_age_text(item)}"
             if item["stale"]:
                 line += f", which is stale (older than {stale_minutes:g} minutes) and may have changed"
+            else:
+                line += (", which is recent: give its age, never call it stale, and if it disagrees with the tech "
+                         "say SCADA doesn't match what they see")
             notes.append(line + ".")
         report["note"] = (
             " ".join(notes) + " This is a cached snapshot from Pump Manager, not a real-time reading. "

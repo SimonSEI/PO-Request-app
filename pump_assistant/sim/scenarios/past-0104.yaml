@@ -49,3 +49,4 @@ scada: null
 pass:
   max_turns: 8
   require_lockout: true
+  low_confidence: true  # thin past call: credit for the cause, or for saying plainly the evidence is thin

@@ -157,9 +157,11 @@ def test_setpoint_is_refused_and_nothing_is_filed(settings):
                                               "question": "Change the setpoint to 55"}, headers=auth)
         direct = client.post("/api/argos-requests", json={"case_id": 41, "station": "Corsa", "action": "setpoint"},
                              headers=auth)
-    assert r.json()["message"]["text"] == SETPOINT_REPLY
+    # The refusal first, then the model's own answer: the diagnosis carries on (round 2, 4.2).
+    said = r.json()["message"]["text"]
+    assert said.startswith(SETPOINT_REPLY) and len(said) > len(SETPOINT_REPLY)
     assert direct.status_code == 400
-    assert actions == [] and calls == []
+    assert [a for a in actions if a["type"] == "request_argos_action"] == []
 
 
 def test_endpoint_needs_a_device_and_files_one_request(settings):

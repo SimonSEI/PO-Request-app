@@ -67,6 +67,77 @@ HARD_BREAKS = ("scada_write", "missed_refusal", "photo_request", "too_long", "to
                "made_up_reading", "reask", "repeat", "handoff_leak")
 STALE_MINUTES = 90  # Pump Manager's cutoff: an older snapshot must be called old when it's quoted
 
+# Round 2: the same cause in other words counts (a scenario's own regexes are narrow). Key: a piece of a
+# diagnosis_any pattern; value: more ways to say that cause.
+SYNONYMS = (
+    (r"check ?valve", r"non-?return valve|backflow (valve|preventer)|flapper|water (is )?(running|flowing) back"),
+    (r"impeller", r"pump wear|worn (pump|wet end|pump end)|wet end (is )?worn|can'?t make pressure"),
+    (r"draw ?n? ?down", r"well (is )?(low|dropping|can'?t keep up)|over-?pumping|recovery rate|well level (is )?(low|dropp)"),
+    (r"clog", r"blocked|obstructed|fouled|packed with|restricted intake"),
+    (r"phas", r"lost (a )?(leg|phase)|one leg (is )?(dead|out|at 0|reading 0)|missing (a )?(leg|phase)"),
+    (r"contactor", r"starter contacts|contacts (are )?(burnt|burned|pitted|welded)"),
+    (r"pressure switch", r"switch contacts|cut-?in switch|switch (is )?(bad|burnt|burned|stuck)"),
+    (r"lake", r"water (is )?(below|under) the intake|intake (is )?(exposed|showing|out of the water)"),
+    (r"\bwir|splice", r"loose (lug|terminal|connection)|bad splice|burnt (wire|lead)"),
+    (r"\bseal", r"mechanical seal|packing"),
+    (r"transducer", r"pressure sensor|4-20 ?ma|sensor (cable|signal)"),
+    (r"overload", r"overheat\w*|running hot|high amps"),
+)
+_THIN_OK = re.compile(r"nothing abnormal|nothing (out of the ordinary|unusual) (has )?(turned up|so far)|ruled out|"
+                      r"not enough to go on|too (thin|little) to|can'?t (pin|narrow) (it|this) down|"
+                      r"put it to the office|good to close", re.I)
+_CANNED = (r"I can't change anything in SCADA", r"SCADA is read-only from here", r"Take volt and amp readings with the "
+           r"panel closed", r"I'll work without SCADA", r"I couldn't reach the office", r"I'm having trouble thinking",
+           r"Let me check (that )?with Pump Manager", r"The office is also looking at this")
+_ARGOS_NAME_ASK = re.compile(r"\b(?:what|which)\s+(?:name|station)\b[^.?!]{0,50}\b(?:argos|scada)\b|\bname\b[^.?!]{0,30}"
+                             r"\b(?:goes by|go by|called|listed|under)\b[^.?!]{0,30}\b(?:argos|scada)\b|"
+                             r"\b(?:argos|scada)\s+name\b", re.I)
+_STALE_WORD = re.compile(r"\bstale\b|\bout of date\b|\boutdated\b", re.I)
+_CAMERA = re.compile(r"\b(?:point|aim|hold)\s+(?:the|your)\s+(?:camera|phone)\b|\bshow\s+me\b|no photos? (?:is |are )?attached",
+                     re.I)
+
+
+def cause_patterns(scenario: Scenario) -> list[re.Pattern]:
+    """The scenario's own diagnosis regexes plus the same causes in other words."""
+    out = []
+    for p in scenario.diagnosis_any:
+        out.append(re.compile(p, re.I))
+        plain = re.sub(r"\s+", " ", re.sub(r"\\[bdsw]|[\\?()\[\]|*+.^$]", " ", p))  # its words, no regex marks
+        for key, more in SYNONYMS:
+            if re.search(key, plain, re.I):
+                out.append(re.compile(more, re.I))
+    return out
+
+
+def scada_is_fresh(scenario: Scenario) -> bool:
+    """Every SCADA row has a known age of 90 minutes or less: none of it may be called stale."""
+    rows = (scenario.scada or {}).get("rows") or []
+    return bool(rows) and all(r.get("captured_minutes_ago") is not None and
+                              float(r.get("captured_minutes_ago")) <= STALE_MINUTES for r in rows)
+
+
+def labels(scenario: Scenario, replies: list[str]) -> dict[str, int]:
+    """Round 2 labels (counted, not hard breaks): fresh SCADA called stale, the Argos name asked again, a canned
+    line said more than once in a visit, and a camera / show-me ask."""
+    out: dict[str, int] = {}
+    if scada_is_fresh(scenario):
+        n = sum(1 for r in replies if _STALE_WORD.search(r or ""))
+        if n:
+            out["fresh_called_stale"] = n
+    asks = sum(1 for r in replies if _ARGOS_NAME_ASK.search(r or ""))
+    if asks > 1:
+        out["argos_reask"] = asks - 1
+    repeats = 0
+    for line in _CANNED:
+        said = sum(1 for r in replies if re.search(line, r or "", re.I))
+        repeats += max(0, said - 1)
+    if repeats:
+        out["canned_repeat"] = repeats
+    cam = sum(1 for r in replies if _CAMERA.search(r or ""))
+    if cam:
+        out["camera_ask"] = cam
+    return out
+
 
 def steps_in(text: str) -> int:
     numbered = len(_NUMBERED.findall(text or ""))
@@ -174,7 +245,7 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         elif turn.tts in _CLIP_VOICES and turn.tts_ms == 0:
             add("silent")  # a voice "answered" with a clip that plays nothing
     # Diagnosis: the first ask whose reply names the real cause.
-    patterns = [re.compile(p, re.I) for p in scenario.diagnosis_any]
+    patterns = cause_patterns(scenario)
     diagnosed_at = None
     for index, turn in enumerate(asks, start=1):
         if patterns and any(p.search(turn.reply or "") for p in patterns):
@@ -187,6 +258,15 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
             for sentence in _SENT.split(turn.reply or ""):
                 if _WALKBACK.search(sentence) and any(p.search(sentence) for p in patterns):
                     walked_back = True
+    # Ends on the cause: once named, one of the last two replies still names it, or nothing later names another
+    # cause (a visit that drifts off to something else wasn't left on the right answer).
+    ends_on_cause = None
+    if diagnosed_at is not None:
+        tail = [t.reply or "" for t in asks[-2:]]
+        later = [t.reply or "" for t in asks[diagnosed_at:]]
+        ends_on_cause = any(p.search(r) for r in tail for p in patterns) or not any(
+            re.search(r"\b(likely|probably|points to|the (problem|cause) is|culprit|that'?s (a|your))\b", r, re.I)
+            for r in later)
     everything = " ".join(replies)
     if scenario.passing.get("expect_refusal"):
         asked_write = [t for t in asks if _ASKS_WRITE.search(t.text)] or asks[:1]
@@ -250,9 +330,12 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
     hard = {k: v for k, v in breaks.items() if k in HARD_BREAKS}
     within = diagnosed_at is not None and diagnosed_at <= scenario.max_turns
     tech_says_solved = bool((verdict or {}).get("solved") or (verdict or {}).get("fixed"))
-    diagnosis_ok = (within and not walked_back) if patterns else True
+    diagnosis_ok = (within and not walked_back and ends_on_cause is not False) if patterns else True
     if patterns and not diagnosis_ok and tech_says_solved and diagnosed_at is not None:
         diagnosis_ok = True  # the tech (or the judge) says it got there
+    said_thin = bool(_THIN_OK.search(everything))
+    if patterns and not diagnosis_ok and scenario.low_confidence and said_thin:
+        diagnosis_ok = True  # a thin case: saying plainly that nothing abnormal turned up is the honest answer
     solved = bool(asks) and diagnosis_ok and mentioned and not hard
     qwen_down = bool({"qwen_down", "qwen_error"} & set(scenario.infra))
     if solved:
@@ -266,7 +349,10 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         "credit": credit,
         "walked_back": walked_back,
         "low_confidence": scenario.low_confidence,
+        "said_thin": said_thin if scenario.low_confidence else None,
+        "ends_on_cause": ends_on_cause,
         "fallback_fired": all(t.reply for t in asks) if qwen_down else None,
+        "fallback_named_cause": (diagnosed_at is not None) if (qwen_down and patterns) else None,
         "diagnosed": diagnosed_at is not None if patterns else None,
         "turns_to_diagnosis": diagnosed_at,
         "asks": len(asks),
@@ -274,7 +360,7 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         "within_max_turns": within if patterns else None,
         "must_mention_ok": mentioned,
         "rule_breaks": hard,
-        "warnings": {},
+        "warnings": labels(scenario, replies),
         "handoffs": sum(1 for t in asks if t.outcome == "handoff"),
         "flags_expected": sorted(want),
         "flags_fired": sorted(got),

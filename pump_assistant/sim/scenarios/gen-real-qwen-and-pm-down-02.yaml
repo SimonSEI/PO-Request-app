@@ -17,7 +17,8 @@ arrival: Zones are weak. The pump runs nonstop.
 opening: Weak pressure all the time.
 truth:
   fault: The impeller is badly worn, so the pump can't make pressure even at full speed and the amps run low.
-  diagnosis_any: []
+  diagnosis_any:
+  - "pump wear|worn impeller|impeller|can'?t make pressure"
 reveals:
 - match:
   - discharge
