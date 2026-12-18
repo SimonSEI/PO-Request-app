@@ -197,7 +197,10 @@ def _scada_note(report: dict | None) -> str:
     stale = (" STALE: it may have changed since; ask the tech for a local reading instead of trusting it."
              if report.get("stale") else "")
     readings = report.get("readings") or report.get("live") or {}
-    return (f"SCADA snapshot ({when}, read only, not real time).{stale}{suspended} Readings: {readings}. Say how old it "
+    names = ", ".join(str((m or {}).get("client") or "") for m in report.get("matched") or [] if (m or {}).get("client"))
+    alternate = (f" The job's name didn't match Argos exactly; this is the closest Argos name ({names}). Say so and ask "
+                 "the tech to confirm it's the same site.") if report.get("match") == "alternate" else ""
+    return (f"SCADA snapshot ({when}, read only, not real time).{stale}{suspended}{alternate} Readings: {readings}. Say how old it "
             "is whenever you mention it. If the tech's own reading disagrees, trust the tech and say SCADA is likely "
             "stale or wrong.")
 

@@ -5,7 +5,7 @@ readings only when that payload actually has them. The Office App's response is
 the renewal list (client, due date, quote). Stations Pump Manager has posted an
 Argos snapshot for also carry `live`, `captured_at` and `source`. A snapshot is
 a cached copy, not a feed: every reading comes back with its time, its age, and
-`stale` once it is older than SCADA_SNAPSHOT_STALE_MINUTES (30 by default).
+`stale` once it is older than SCADA_SNAPSHOT_STALE_MINUTES (90 by default).
 
 NetbiterArgosProvider is a stub. It does not log in and does not open a socket.
 A later version can call HMS's REST API through assert_read_only, which refuses
@@ -15,6 +15,7 @@ every write, start, stop, setpoint, and command.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import logging
 import re
 from datetime import datetime, timezone
@@ -166,20 +167,45 @@ def _blob(row: dict) -> str:
     return " ".join(str(p) for p in parts if p).lower()
 
 
-def match_stations(rows: list[dict], station: str) -> list[dict]:
+# Words that differ between how Jobber and Argos name the same place ("Sim Lakes HOA" vs "Sim Lakes Pump Station").
+_NAME_FILLER = {"the", "hoa", "poa", "cdd", "coa", "association", "assn", "community", "inc", "llc", "co", "of",
+                "and", "pump", "pumps", "station", "lift", "booster", "irrigation", "well", "site", "property",
+                "condo", "condominium", "condominiums", "club", "master"}
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2]
+
+
+def match_stations_how(rows: list[dict], station: str) -> tuple[list[dict], str]:
+    """Rows for a station, and how they matched: "name", "words", "alternate" (filler words dropped or a close
+    spelling), or "" when nothing matched."""
     query = (station or "").strip().lower()
     if not query:
-        return []
+        return [], ""
     hits = [row for row in rows if query in _blob(row) or (_blob(row) and _blob(row) in query)]
     if hits:
-        return hits
-    words = [w for w in re.findall(r"[a-z0-9]+", query) if len(w) > 2]
+        return hits, "name"
+    words = _words(query)
     if not words:
-        return []
-    return [row for row in rows if all(word in _blob(row) for word in words)]
+        return [], ""
+    hits = [row for row in rows if all(word in _blob(row) for word in words)]
+    if hits:
+        return hits, "words"
+    core = [w for w in words if w not in _NAME_FILLER] or words
+
+    def close(word: str, blob_words: list[str]) -> bool:
+        return word in blob_words or bool(difflib.get_close_matches(word, blob_words, n=1, cutoff=0.85))
+
+    hits = [row for row in rows if all(close(w, _words(_blob(row))) for w in core)]
+    return (hits[:3], "alternate") if hits else ([], "")
 
 
-DEFAULT_STALE_MINUTES = 30.0
+def match_stations(rows: list[dict], station: str) -> list[dict]:
+    return match_stations_how(rows, station)[0]
+
+
+DEFAULT_STALE_MINUTES = 90.0
 
 
 def _utcnow() -> datetime:
@@ -235,7 +261,7 @@ def interpret_pumps_payload(
         raw = payload.get("scada")
         if isinstance(raw, list):
             rows = [row for row in raw if isinstance(row, dict)]
-    matched = match_stations(rows, station)
+    matched, how = match_stations_how(rows, station)
     live = []
     for row in matched:
         readings = extract_live(row)
@@ -254,6 +280,7 @@ def interpret_pumps_payload(
         "real_time": False,
         "direct_netbiter": "not_connected",
         "read_only": True,
+        "match": how or "none",
     }
     if len(live) == 1:
         report.update({k: live[0][k] for k in ("captured_at", "source", "age_minutes", "stale")})
@@ -266,8 +293,8 @@ def interpret_pumps_payload(
         report["stale"] = any(item["stale"] for item in live)
     if not matched:
         report["note"] = (
-            f"No SCADA row matched {station.strip() or 'that station'}. "
-            "Do not invent a pressure, flow, or alarm."
+            f"No SCADA row matched {station.strip() or 'that station'}, even by a similar name. Tell the tech "
+            "plainly you couldn't match this site in SCADA. Do not invent a pressure, flow, or alarm."
         )
     elif live:
         notes = []
@@ -280,6 +307,10 @@ def interpret_pumps_payload(
             " ".join(notes) + " This is a cached snapshot from Pump Manager, not a real-time reading. "
             "Always tell the tech how old it is. Read only. Do not start, stop, or change a setpoint."
         )
+        if how == "alternate":
+            names = ", ".join(sorted({item["account"]["client"] for item in live if item["account"]["client"]}))
+            report["note"] += (f" The name didn't match exactly; this is the closest SCADA name ({names}). Say so "
+                               "and ask the tech to confirm it's the same site.")
     else:
         report["note"] = (
             "GET /pumps/api/agent/scada returned the renewal list only "

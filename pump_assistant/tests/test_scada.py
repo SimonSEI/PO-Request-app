@@ -181,8 +181,9 @@ def test_old_snapshot_is_stale_and_says_so():
 
 
 def test_staleness_threshold_is_configurable_and_boundary_is_not_stale():
-    at_31 = interpret_pumps_payload(SNAPSHOTS, "Lakewood North", now=NOW)
-    assert (at_31["age_minutes"], at_31["stale"]) == (31, True)
+    at_31 = interpret_pumps_payload(SNAPSHOTS, "Lakewood North", now=NOW)  # default cutoff: 90 minutes
+    assert (at_31["age_minutes"], at_31["stale"]) == (31, False)
+    assert interpret_pumps_payload(SNAPSHOTS, "Lakewood North", now=NOW, stale_minutes=30)["stale"] is True
     assert interpret_pumps_payload(SNAPSHOTS, "Lakewood North", now=NOW, stale_minutes=45)["stale"] is False
     exactly = interpret_pumps_payload(SNAPSHOTS, "Autumn Woods", now=NOW, stale_minutes=10)
     assert exactly["stale"] is False
@@ -352,3 +353,14 @@ def test_the_watcher_only_ever_gets_watch_and_unwatch_notices():
     assert stations_for({"matched": [{"client": "Autumn Woods"}, {"client": "Autumn Woods"}, {"site": "Well 2"}]}) == [
         "Autumn Woods", "Well 2"]
     assert stations_for(None) == [] and stations_for({"matched": []}) == []
+
+
+def test_a_name_mismatch_tries_a_similar_name_and_says_so():
+    payload = {"scada": [{"client": "Lakewood North Pump Station", "live": {"pressure_psi": 61},
+                          "captured_at": "2026-01-01T00:00:00Z"}]}
+    near = interpret_pumps_payload(payload, "Lakewod North HOA", now=NOW)  # misspelled, different suffix
+    assert near["match"] == "alternate" and near["has_live_readings"]
+    assert "didn't match exactly" in near["note"] and "confirm" in near["note"]
+    none = interpret_pumps_payload(payload, "Cypress Glen HOA", now=NOW)
+    assert none["match"] == "none" and "couldn't match this site" in none["note"]
+    assert interpret_pumps_payload(payload, "Lakewood North", now=NOW)["match"] == "name"
