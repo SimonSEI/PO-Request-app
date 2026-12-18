@@ -11,7 +11,7 @@ import logging
 import re
 
 from pump_assistant.local_ai import LocalAI
-from pump_assistant.sim.scenario import Reveal, Scenario
+from pump_assistant.sim.scenario import Reveal, Scenario, observable
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +24,12 @@ WORLD_PROMPT = (
 )
 
 _WORD = re.compile(r"[a-z0-9]+")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# The tech says they fixed something ("replaced the check valve", "cleaned the screen").
+_REPAIR = re.compile(r"\b(replac\w*|swap\w*|install\w*|clean\w*|clear(ed|ing)? out|unclog\w*|re-?prim\w*|"
+                     r"repair\w*|fix\w*|tighten\w*|re-?seat\w*|put in a new|fit a new)\b", re.I)
+AFTER_FIX = "With that done, the pump starts and runs normally, and pressure comes up to its usual level."
+NORMAL_NOW = "Everything there looks and reads normal now."
 
 
 def _score(reveal: Reveal, action: str) -> int:
@@ -58,16 +64,42 @@ def leak_patterns(scenario: Scenario) -> list[re.Pattern]:
     return out
 
 
+def repaired_by(scenario: Scenario, action: str) -> bool:
+    """The tech's action is a repair of the real fault: a repair verb and the cause's own words."""
+    if not _REPAIR.search(action or "") or (action or "").rstrip().endswith("?"):
+        return False
+    return any(re.search(p, action, re.I) for p in scenario.diagnosis_any)
+
+
 class World:
     def __init__(self, local: LocalAI | None = None, *, use_model: bool = True):
         self.local = local if (local and local.configured and use_model) else None
 
-    async def observe(self, scenario: Scenario, action: str) -> dict:
-        """{see, photo (name or None), source: script|qwen}."""
+    async def observe(self, scenario: Scenario, action: str, memo: dict | None = None) -> dict:
+        """{see, photo (name or None), source: script|qwen|memo|repaired}.
+
+        memo is the session's own record (the engine keeps one per visit): the same check gets the same words
+        every time it is asked, and once the tech repairs the real fault the site shows it fixed."""
+        memo = memo if memo is not None else {}
         action = " ".join(str(action or "").split())[:400]
+        if repaired_by(scenario, action):
+            memo["repaired"] = True
+            return {"see": str(scenario.truth.get("after_fix") or AFTER_FIX), "photo": None, "source": "repaired"}
         reveal = best_reveal(scenario, action)
-        fact = reveal.see if reveal else scenario.default_see
+        if memo.get("repaired"):
+            see = str(scenario.truth.get("after_fix") or NORMAL_NOW) if reveal else scenario.default_see
+            return {"see": see, "photo": None, "source": "repaired"}
+        key = reveal.see if reveal else "default"
+        if key in memo.setdefault("seen", {}):
+            return {**memo["seen"][key], "source": "memo"}
+        fact = observable(reveal.see) if reveal else ""
+        fact = fact or scenario.default_see  # all conclusion and no observation: the check shows nothing new
         photo = reveal.photo if reveal else None
+        out = await self._word(scenario, action, fact, photo)
+        memo["seen"][key] = {"see": out["see"], "photo": out["photo"]}
+        return out
+
+    async def _word(self, scenario: Scenario, action: str, fact: str, photo: str | None) -> dict:
         if not self.local:
             return {"see": fact, "photo": photo, "source": "script"}
         site = scenario.site
@@ -79,6 +111,7 @@ class World:
             log.info("World: Qwen unavailable (%s); scripted observation", type(exc).__name__)
             return {"see": fact, "photo": photo, "source": "script"}
         worded = " ".join(worded.split())[:400]
-        if not worded or any(p.search(worded) for p in leak_patterns(scenario)):
-            return {"see": fact, "photo": photo, "source": "script"}
+        invented = set(_NUMBER.findall(worded)) - set(_NUMBER.findall(fact))
+        if not worded or invented or any(p.search(worded) for p in leak_patterns(scenario)):
+            return {"see": fact, "photo": photo, "source": "script"}  # a leak or a number the facts don't have
         return {"see": worded, "photo": photo, "source": "qwen"}

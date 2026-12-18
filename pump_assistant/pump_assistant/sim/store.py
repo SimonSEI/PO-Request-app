@@ -42,17 +42,25 @@ class SimStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(sim_sessions)")}
+            if "tag" not in columns:  # added Dec 2026: a player's own label for a batch of plays
+                conn.execute("ALTER TABLE sim_sessions ADD COLUMN tag TEXT NOT NULL DEFAULT ''")
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def add_session(self, session_id: str, scenario_id: str, category: str, source: str, job_id: int) -> None:
+    def add_session(self, session_id: str, scenario_id: str, category: str, source: str, job_id: int,
+                    tag: str = "") -> None:
         with self.connect() as conn:
-            conn.execute("INSERT INTO sim_sessions (id, scenario_id, category, source, job_id, status, started_at) "
-                         "VALUES (?,?,?,?,?, 'open', ?)", (session_id, scenario_id, category, source, job_id,
-                                                          time.time()))
+            conn.execute("INSERT INTO sim_sessions (id, scenario_id, category, source, job_id, status, started_at, tag) "
+                         "VALUES (?,?,?,?,?, 'open', ?, ?)", (session_id, scenario_id, category, source, job_id,
+                                                             time.time(), tag))
+
+    def move_job(self, session_id: str, job_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE sim_sessions SET job_id=? WHERE id=?", (job_id, session_id))
 
     def add_turn(self, session_id: str, n: int, turn) -> None:
         with self.connect() as conn:
@@ -65,11 +73,14 @@ class SimStore:
             conn.execute("UPDATE sim_sessions SET status=?, ended_at=?, verdict=?, score=? WHERE id=?",
                          (status, time.time(), json.dumps(verdict or {}), json.dumps(score), session_id))
 
-    def abandon_open(self) -> int:
-        """After a restart the fake Office's jobs are gone, so open sessions can't go on."""
+    def abandon_open(self, older_than: float | None = None) -> int:
+        """Open sessions idle since before older_than (all of them when None) can't go on."""
+        cutoff = time.time() if older_than is None else older_than
         with self.connect() as conn:
-            return conn.execute("UPDATE sim_sessions SET status='abandoned', ended_at=? WHERE status='open'",
-                                (time.time(),)).rowcount
+            return conn.execute(
+                "UPDATE sim_sessions SET status='abandoned', ended_at=? WHERE status='open' AND "
+                "COALESCE((SELECT MAX(at) FROM sim_turns WHERE session_id=sim_sessions.id), started_at) < ?",
+                (time.time(), cutoff)).rowcount
 
     def session(self, session_id: str) -> dict | None:
         with self.connect() as conn:

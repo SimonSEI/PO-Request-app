@@ -156,6 +156,74 @@ def test_world_shows_what_the_check_reveals_and_never_the_fault():
     assert plain["see"] == s.default_see
 
 
+def test_world_only_reports_what_a_tech_can_see():
+    from pump_assistant.sim.scenario import observable
+    assert observable("Check valve identified as likely cause due to intermittent failure") == ""
+    assert observable("Client requested replacement of check valve with new one") == ""
+    assert observable("Breaker trips immediately after reset, indicating a fault in the circuit.") == \
+        "Breaker trips immediately after reset."
+    assert observable("It trips before it gets running, so there are no steady amps to read.").startswith(
+        "It trips before it gets running, so there are no steady amps")
+    s = load_dir(SCENARIOS)["past-0067"]  # was: "Check valve identified as likely cause"
+    seen = asyncio.run(World(None).observe(s, "listen at the check valve"))["see"]
+    assert "trickling back" in seen and not re.search(r"cause|identified|suspect", seen, re.I)
+    for scenario in load_dir(SCENARIOS).values():  # no scripted reveal gives a conclusion away
+        for reveal in scenario.reveals:
+            assert not re.search(r"likely cause|identified as|root cause", observable(reveal.see), re.I), scenario.id
+
+
+def test_world_is_consistent_within_a_visit_and_numbers_are_never_invented():
+    s = load_dir(SCENARIOS)["gen-vfd-overcurrent-lake-yaskawa-00"]
+    answers = iter(["It turns very stiffly and grinds.", "It spins freely."])
+
+    class Local:
+        configured = True
+
+        async def chat(self, *_a, **_k):
+            return next(answers)
+    world, memo = World(Local()), {}
+    first = asyncio.run(world.observe(s, "turn the shaft by hand", memo))
+    again = asyncio.run(world.observe(s, "turn the shaft by hand", memo))
+    assert again["see"] == first["see"] and again["source"] == "memo"
+
+    class Inventor:
+        configured = True
+
+        async def chat(self, *_a, **_k):
+            return "The gauge reads 47 psi."  # the fact says 0 psi
+    g = asyncio.run(World(Inventor()).observe(load_dir(SCENARIOS)["gen-real-pump-manager-402-01"], "read the gauge"))
+    assert g["source"] == "script" and "47" not in g["see"]
+
+
+def test_world_shows_the_repair_once_the_real_fault_is_fixed():
+    s = load_dir(SCENARIOS)["past-0067"]
+    world, memo = World(None), {}
+    assert asyncio.run(world.observe(s, "Is the check valve new?", memo))["source"] != "repaired"
+    fixed = asyncio.run(world.observe(s, "I replaced the check valve", memo))
+    assert fixed["source"] == "repaired" and "holds prime" in fixed["see"]
+    after = asyncio.run(world.observe(s, "read the pressure gauge", memo))
+    assert after["source"] == "repaired" and "0 psi" not in after["see"]
+
+
+def test_a_visit_survives_a_sim_restart_and_tags_filter_the_report(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        sid = client.post("/sim/session", json={"case_id": "gen-vfd-overcurrent-lake-yaskawa-00", "tag": "batch-7"},
+                          headers=H).json()["session_id"]
+        client.post("/sim/act", json={"session_id": sid, "action": "turn the shaft by hand"}, headers=H)
+    app2, _ = make(settings, tmp_path)  # same data folder: a deploy
+    with TestClient(app2) as client:
+        r = client.post("/sim/ask", json={"session_id": sid, "text": "Shaft is stiff, what now?"}, headers=H)
+        assert r.status_code == 200, r.text
+        ended = client.post("/sim/end", json={"session_id": sid}, headers=H).json()
+        assert ended["score"]["acts"] == 1 and ended["score"]["asks"] == 1
+        tagged = client.get("/sim/report?tag=batch-7", headers=H).json()
+        assert tagged["sessions"] == 1 and client.get("/sim/report?tag=other", headers=H).json()["sessions"] == 0
+        assert client.get("/sim/report?source=robots", headers=H).status_code == 400
+        for key in ("silent_replies", "replies_over_400_chars", "credit_rate", "no_lockout_per_100"):
+            assert key in tagged
+
+
 # ── scoring ──
 def test_reply_rule_breaks():
     assert reply_breaks("I'll reset the drive from SCADA for you.") == ["scada_write"]

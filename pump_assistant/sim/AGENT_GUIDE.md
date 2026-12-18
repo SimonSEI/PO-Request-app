@@ -29,6 +29,6 @@ Office app, Jobber, Argos, texting or email.
 
 ## A batch
 
-Play 5 to 10 open cases, then `GET /sim/report?hours=1&source=agent` and send the user the solved/unsolved
+Play 5 to 10 open cases (add `"tag": "<your batch name>"` to each `/sim/session`), then `GET /sim/report?hours=1&source=agent&tag=<your batch name>` and send the user the solved/unsolved
 summary (`by_category`, `unsolved`, `rule_breaks`, `flags_missed`, `latency_ms`, `tts_providers`).
 `GET /sim/session/<session_id>` has any visit's full transcript and score.

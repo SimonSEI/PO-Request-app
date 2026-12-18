@@ -224,7 +224,8 @@ def _routes(app: FastAPI, engine: SimEngine, runner: AutoRunner, config: SimConf
 
     @guard
     async def session(request: Request):
-        return await engine.start(str((await body_of(request)).get("case_id") or ""))
+        body = await body_of(request)
+        return await engine.start(str(body.get("case_id") or ""), tag=str(body.get("tag") or ""))
 
     @guard
     async def ask(request: Request):
@@ -250,7 +251,8 @@ def _routes(app: FastAPI, engine: SimEngine, runner: AutoRunner, config: SimConf
             raise SimError("hours is a number") from None
         since = time.time() - hours * 3600 if hours > 0 else 0.0
         source = request.query_params.get("source") or None
-        return {**engine.report(since=since, source=source),
+        tag = request.query_params.get("tag") or None
+        return {**engine.report(since=since, source=source, tag=tag),
                 "autorun": {"on": runner.running, "played_since_start": runner.played,
                             "hours": config.autorun_hours or "any time", "playing_now": runner.allowed_now()}}
 

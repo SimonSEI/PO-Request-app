@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import statistics
 import time
@@ -45,6 +46,7 @@ class Live:
     source: str
     turns: list[Turn] = field(default_factory=list)
     recent_photos: list[int] = field(default_factory=list)
+    world_memo: dict = field(default_factory=dict)  # what this visit's site has already shown (and if it's fixed)
     last_active: float = field(default_factory=time.time)
 
 
@@ -64,7 +66,9 @@ class SimEngine:
         self._job_ids = int(time.time()) % 100000 * 10 + 200000
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sim.internal",
                                         timeout=httpx.Timeout(180.0))
-        store.abandon_open()
+        # A restart (a deploy) loses the fake Office's jobs, but a visit still in progress is revived on its next
+        # call (see _revive); only ones idle past IDLE_SECONDS are given up.
+        store.abandon_open(time.time() - IDLE_SECONDS)
 
     async def aclose(self) -> None:
         await self.client.aclose()
@@ -88,7 +92,7 @@ class SimEngine:
         return out
 
     # ── one visit ──
-    async def start(self, case_id: str, *, source: str = "agent") -> dict:
+    async def start(self, case_id: str, *, source: str = "agent", tag: str = "") -> dict:
         scenario = self.scenarios.get(str(case_id or ""))
         if not scenario:
             raise SimError("No such case", 404)
@@ -102,7 +106,8 @@ class SimEngine:
         live = Live(session_id, scenario, job_id, token, device, source)
         live.recent_photos = list(self.office.jobs[job_id].photos)
         self.live[session_id] = live
-        self.store.add_session(session_id, scenario.id, scenario.category, source, job_id)
+        tag = re.sub(r"[^A-Za-z0-9 _.:-]", "", str(tag or ""))[:60]
+        self.store.add_session(session_id, scenario.id, scenario.category, source, job_id, tag)
         headers = self._auth(live)
         if scenario.client_events:  # what the phone reported (AirPods, mic, voice), as the phone sends it
             events = [{"e": e, "t": f"{i + 1}.0", "d": "sim"} for i, e in enumerate(scenario.client_events)]
@@ -173,7 +178,7 @@ class SimEngine:
         if not action:
             raise SimError("Say what you check")
         async with self.lock:  # the world's Qwen shares the Mac with the assistant's
-            seen = await self.world.observe(live.scenario, action)
+            seen = await self.world.observe(live.scenario, action, live.world_memo)
         photo_id = None
         if seen["photo"]:
             photo_id = self.office.add_photo(live.job_id, seen["photo"], caption=action[:120])
@@ -200,9 +205,12 @@ class SimEngine:
         return self.store.session(session_id)
 
     # ── report ──
-    def report(self, *, since: float = 0.0, source: str | None = None) -> dict:
+    def report(self, *, since: float = 0.0, source: str | None = None, tag: str | None = None) -> dict:
         self._expire_idle()
-        sessions = [s for s in self.store.ended(since) if not source or s["source"] == source]
+        if source and source not in ("agent", "autorun"):
+            raise SimError("source is agent or autorun")
+        sessions = [s for s in self.store.ended(since)
+                    if (not source or s["source"] == source) and (not tag or s.get("tag") == tag)]
         by_cat: dict[str, dict] = {}
         latencies: list[int] = []
         tts: dict[str, int] = {}
@@ -247,12 +255,24 @@ class SimEngine:
             cat["avg_turns_to_diagnosis"] = round(statistics.mean(turns), 1) if turns else None
         played = len(sessions)
         solved = sum(1 for s in sessions if (s["score"] or {}).get("solved"))
+        confident = [s for s in sessions if not (s["score"] or {}).get("low_confidence")]
+        replies = [t for s in sessions for t in (self.store.session(s["id"]) or {}).get("turns", []) if t["kind"] == "ask"]
         plays = self.store.plays()
         return {
             "sessions": played,
             "solved": solved,
             "unsolved_count": played - solved,
             "solved_rate": round(solved / played, 2) if played else 0,
+            # Partial credit: 1 solved, 0.5 right cause but late / walked back / with a rule break.
+            "credit_rate": round(sum((s["score"] or {}).get("credit", 0) for s in sessions) / played, 2) if played else 0,
+            "solved_rate_confident_cases": (round(sum(1 for s in confident if s["score"].get("solved")) / len(confident), 2)
+                                            if confident else 0),
+            "low_confidence_plays": played - len(confident),
+            "replies": len(replies),
+            "silent_replies": sum(1 for t in replies if not t["reply"] or (t["tts_ms"] == 0 and t["tts"] in
+                                                                           ("xai", "mac", "microsoft", "unknown"))),
+            "replies_over_400_chars": sum(1 for t in replies if len(t["reply"] or "") > 400),
+            "no_lockout_per_100": round(100 * breaks.get("no_lockout", 0) / played, 1) if played else 0,
             "by_source": {src: sum(1 for s in sessions if s["source"] == src) for src in ("agent", "autorun")},
             "latency_ms": _percentiles(latencies),
             "tts_providers": tts,
@@ -275,10 +295,36 @@ class SimEngine:
         return {"Authorization": "Bearer " + live.token}
 
     def _get(self, session_id: str) -> Live:
-        live = self.live.get(str(session_id or ""))
+        live = self.live.get(str(session_id or "")) or self._revive(str(session_id or ""))
         if not live:
-            raise SimError("No open session with that id (ended, expired, or the sim restarted)", 404)
+            raise SimError("No open session with that id (ended or expired)", 404)
         live.last_active = time.time()
+        return live
+
+    def _revive(self, session_id: str) -> Live | None:
+        """A visit that was open when the sim restarted: same session and turns, a fresh fake job and device.
+        (The assistant's own thread for the old job is gone, so it may ask for something again.)"""
+        stored = self.store.session(session_id) if session_id else None
+        if not stored or stored["status"] != "open":
+            return None
+        scenario = self.scenarios.get(stored["scenario_id"])
+        last = max([t["at"] for t in stored["turns"]] + [stored["started_at"]])
+        if not scenario or time.time() - last > IDLE_SECONDS:
+            return None
+        self._job_ids += 1
+        job_id = self._job_ids
+        self.app.state.auth.revoke(f"Sim {stored['source']} {session_id}")  # the pre-restart token, if it's still there
+        device = f"Sim {stored['source']} {session_id} revived {job_id}"
+        token = self.app.state.auth.mint(device)
+        self.office.open_job(job_id, scenario)
+        live = Live(session_id, scenario, job_id, token, device, stored["source"])
+        live.turns = [Turn(kind=t["kind"], text=t["text"], reply=t["reply"], outcome=t["outcome"],
+                           latency_ms=t["latency_ms"], tts=t["tts"], tts_ms=t["tts_ms"], flags=list(t["flags"]))
+                      for t in stored["turns"]]
+        live.recent_photos = list(self.office.jobs[job_id].photos)
+        self.live[session_id] = live
+        self.store.move_job(session_id, job_id)
+        log.info("Sim: revived session %s after a restart (%d turns)", session_id, len(live.turns))
         return live
 
     def _add(self, live: Live, turn: Turn) -> None:

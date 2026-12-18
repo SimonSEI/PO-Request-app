@@ -15,35 +15,41 @@ arrival: Client reports no water. Pump station located at southeast side of prop
 opening: I'm at the pump. Client reports no water.
 truth:
   fault: The 3" plastic check valve is intermittently failing, allowing water to drain back and causing the pump to lose prime.
+  after_fix: With the new check valve in, the pump holds prime after it stops and builds normal pressure on every start.
   diagnosis_any:
   - check ?valve|foot ?valve|drain(s|ing|ed)? ?back|back ?flow
 reveals:
 - match:
   - no water
   - pump station
-  see: Client reports no water; pump located at southeast side of property
+  - pressure
+  - gauge
+  see: The discharge gauge reads 0 psi and the pump is running but not moving water.
 - match:
-  - inspected system
-  - re-primed pump
-  see: Pump was re-primed and tested successfully after initial inspection
+  - prime
+  - re-prime
+  - reprime
+  - priming
+  see: After re-priming, the pump catches and builds pressure. About ten minutes after it stops, it won't pick up again.
 - match:
   - no visual leaks
   - fittings
-  see: No visible signs of leakage on fittings or connections
+  - leak
+  - suction line
+  see: No visible signs of leakage on the fittings or the suction line.
 - match:
-  - suspect check valve
   - 3" plastic
   - check valve
   - drain back
   - foot valve
-  see: Check valve identified as likely cause due to intermittent failure
+  - listen
+  see: With the pump off, you can hear water trickling back through the 3-inch plastic check valve, and the pump
+    housing slowly empties.
 - match:
-  - client contact
   - history
-  see: Client provided system history and confirmed understanding of issue
-- match:
-  - revised proposal
-  see: Client requested replacement of check valve with new one
+  - how often
+  - client
+  see: The client says it has done this every few days for the last month.
 default_see: Nothing out of the ordinary there.
 scada: null
 pass:

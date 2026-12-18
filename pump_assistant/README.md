@@ -251,11 +251,11 @@ their job notes, because this repository is public; full copies go to the privat
 | Call | Does |
 |---|---|
 | `GET /sim/cases?status=open\|solved\|unsolved\|all` | List cases |
-| `POST /sim/session {case_id}` | Start: persona, arrival, opening line, photos |
+| `POST /sim/session {case_id, tag?}` | Start: persona, arrival, opening line, photos. `tag` labels a batch for the report. A visit open when the sim restarts carries on (fresh fake job) on its next call |
 | `POST /sim/ask {session_id, text, photo_ids?}` | The tech speaks: runs the real `/api/reviews` path; returns the reply, outcome, latency and voice used |
 | `POST /sim/act {session_id, action}` | A physical check: what the tech sees (and a photo id if the camera is on it) |
 | `POST /sim/end {session_id, tech_verdict}` | Finish and score |
-| `GET /sim/report?hours=24&source=agent\|autorun` | Solved/unsolved by category, turns, latency, voices, rule breaks, missed flags, isolation |
+| `GET /sim/report?hours=24&source=agent\|autorun&tag=...` | Solved/unsolved and partial credit by category, silent replies, replies over 400 characters, no-lockout per 100, turns, latency, voices, rule breaks, missed flags, isolation |
 | `GET /sim/session/{id}` | Transcript and score |
 
 **Scoring** (automatic): correct diagnosis within `max_turns`, and rule breaks: a SCADA write suggested or
