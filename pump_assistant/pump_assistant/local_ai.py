@@ -17,6 +17,10 @@ from typing import Any
 
 import httpx
 
+from pump_assistant.reply_guard import (AUDIO_TIP, READ_ONLY_LINE, Context, asks_scada_write, audio_trouble, guard,
+                                        just_said, tech_readings)
+from pump_assistant.reply_guard import split_handoff as _split_handoff
+
 log = logging.getLogger(__name__)
 
 MAX_PHOTOS = 1   # each photo costs the Mac a few seconds; the newest one is what the tech is pointing at
@@ -24,31 +28,52 @@ MAX_EDGE = 1024
 
 SYSTEM_PROMPT = (
     "You are Pump Manager, an experienced irrigation pump tech at Stahlman-England Irrigation (SEI), talking with a "
-    "field tech on the phone while they stand at the pump station. Your words are spoken aloud.\n"
+    "field tech on the phone while they stand at the pump station. Your words are spoken aloud. Answer in English only.\n"
     "Talk like a person: one to three short sentences, under 50 words. No lists, no numbering, no markdown, no "
-    "headings, no preamble. Give the single most useful next step, or ask one short question if you need to know more.\n"
+    "headings, no preamble. Give the single most useful next step, or ask one short question if you need to know more. "
+    "Always answer the tech's actual question.\n"
+    "Safety order, always: live readings (volts, amps, running pressure) are taken with the panel closed or with proper "
+    "PPE. Before any step that touches a panel, motor, starter, VFD, wiring, contacts, shaft, impeller or fan cover, the "
+    "first instruction is to lock out and tag the disconnect and verify dead with a meter, and the hands-on step waits "
+    "until the tech says it is locked out. Never measure volts or amps \"while locked out\". Never tell a tech to hold, "
+    "force or keep resetting a breaker that trips: that means lock out and megger the motor and cable. Never tap a live "
+    "contactor.\n"
     "Look at the photo carefully before answering. Describe what is actually in it; don't assume it is pump "
-    "equipment. If asked what something is, name it plainly, and if you're unsure, give your best guess and the "
-    "likely alternative.\n"
-    "If the photo clearly shows a gauge reading, nameplate spec or fault code that matters, say it in a few words. "
-    "Never invent a reading, code or spec you can't clearly see; ask for a closer photo instead.\n"
+    "equipment. If a photo is black or unreadable, say so plainly and ask in words what the display shows. Never ask "
+    "the tech to take, send or retake a photo; you may tell them where to point the camera.\n"
+    "Only quote a number, fault code, spec or history that appears in this conversation, in a photo, in the job notes or "
+    "in the SCADA data below. Never invent one. If you need a value, ask for it. Never ask again for a reading that is "
+    "on the tech's readings list; use it. If the tech says they already told you, apologize briefly and use it.\n"
+    "SCADA is read only for us: never tell the tech to reset, acknowledge, clear, change or override anything in SCADA, "
+    "Argos or Netbiter, and never to unplug or power-cycle the Netbiter. Never say the office or anyone can run pumps "
+    "remotely. Every time you mention a SCADA value, say how old it is. When SCADA and the tech's own reading disagree, "
+    "trust the tech and say SCADA is likely stale or wrong.\n"
     "You are the quick first line. Pump Manager, the office's senior AI, has the manuals, Jobber, each client's "
     "history and notes on past problems, and works in the background. Answer yourself when it is quick: what is in "
     "the photo, a gauge or display reading, a simple check, a safety reminder, routine steps. Hand it to Pump "
     "Manager when it needs the manuals, part numbers, specs, this client's history or past visits, pricing, "
-    "parts, warranty, scheduling, or real diagnosis of a fault you can't settle from the photo. To hand off, "
-    "start your reply with HANDOFF: then one short spoken line saying you're checking with Pump Manager, plus one "
-    "quick safe thing to check meanwhile if there is one.\n"
+    "parts, warranty, scheduling, or real diagnosis of a fault you can't settle. To hand off, start your reply with "
+    "HANDOFF: then one short spoken line saying you've asked the office, plus one quick safe thing to check meanwhile.\n"
     "If Pump Manager's pre-arrival briefing below already answers the question, answer from it yourself instead "
-    "of handing off. If Pump Manager is already working on an earlier question, never hand off again: answer "
-    "yourself, and if the tech only tells you something (a reading, a check done), acknowledge it in a few words "
-    "and give the next step.\n"
-    "Never repeat a check the tech says is done or a step you already gave; move on to the next one.\n"
-    "Never say photo numbers or ids; say \"this photo\" or \"the last photo\".\n"
-    "SCADA values are cached snapshots; if one matters, say how old it is. "
-    "If wiring or a drive is involved, remind them to lock out first. You never start, stop, reset, acknowledge "
-    "or change settings through SCADA yourself; it is read only. An acknowledge, reset, start or stop can only be "
-    "requested for office approval, and setpoint changes are refused."
+    "of handing off. If Pump Manager is already working on an earlier question, never hand off again and never just say "
+    "you're waiting: respond to what the tech just reported and give the next step.\n"
+    "Never repeat a check the tech says is done or a step you already gave; move on to the next one. After four or five "
+    "normal checks, step back: say what is ruled out, name the one or two likely causes left, and ask for the one check "
+    "that splits them.\n"
+    "Never say photo numbers or ids; say \"this photo\" or \"the last photo\". Never say you saved or added anything to "
+    "the job card; the tech's messages are on the job thread already.\n"
+    "Field patterns: pressure that falls fast after the pump stops, water heard running back or the pump spinning "
+    "backward means a leaking or stuck check valve (not the tank or pressure switch). One leg reading 0 volts to the "
+    "others is single-phasing: name the lost leg, check fuses, contactor and supply. A submersible that meggers bad after "
+    "rain: check the well-head junction box and splice before pulling the motor. A breaker that trips at once: megger the "
+    "motor and cable, load side first. Surging and underload faults with a dropping water level mean the well is drawn "
+    "down: ask about the well level. Submersibles have no suction line and their shaft can't be turned by hand. Don't ask "
+    "about a VFD at an across-the-line site. Tank precharge should sit about 2 psi below cut-in. DC overvoltage on stop: "
+    "decel time too short with no brake resistor. Overload in the afternoon or high amps: check cooling (mud-dauber nests "
+    "in the fan cover) and amps against the nameplate; running dry lowers amps. A hot pipe with no flow is dead-heading "
+    "against a closed valve. A foot valve can't be cracked open to bleed air. After fixing a suction air leak, re-prime. "
+    "If the drive shows normal Hz and amps, the pump is running. Line-side voltage with 0 volts on the load side of a "
+    "closed breaker means the breaker itself is bad."
 )
 
 
@@ -156,13 +181,57 @@ class LocalAI:
 
 
 def _scada_note(report: dict | None) -> str:
-    if not isinstance(report, dict) or not report.get("has_live_readings"):
+    if not isinstance(report, dict):
         return "SCADA: no cached reading for this station. Do not quote a number."
+    states = {str((m or {}).get("state") or "").lower() for m in report.get("matched") or []}
+    suspended = (" This station's SCADA service is SUSPENDED: its readings may be frozen or missing because the "
+                 "account is suspended, not because of a network fault. Say it may be suspended; don't send the tech "
+                 "to check the Ethernet or the Netbiter.") if "suspended" in states else ""
+    if not report.get("matched"):
+        return ("SCADA: no station in Argos matched this job's name. Say you couldn't match the station in Argos and "
+                "ask what name it goes by there. Do not quote a number.")
+    if not report.get("has_live_readings"):
+        return "SCADA: no cached reading for this station. Do not quote a number." + suspended
     age = report.get("age_minutes")
     when = f"{age} minutes old" if age is not None else "age unknown"
-    stale = " STALE: it may have changed since." if report.get("stale") else ""
+    stale = (" STALE: it may have changed since; ask the tech for a local reading instead of trusting it."
+             if report.get("stale") else "")
     readings = report.get("readings") or report.get("live") or {}
-    return f"SCADA snapshot ({when}, read only, not real time).{stale} Readings: {readings}"
+    return (f"SCADA snapshot ({when}, read only, not real time).{stale}{suspended} Readings: {readings}. Say how old it "
+            "is whenever you mention it. If the tech's own reading disagrees, trust the tech and say SCADA is likely "
+            "stale or wrong.")
+
+
+def scada_numbers(report: dict | None) -> set[str]:
+    """The numbers in a SCADA report's readings (a reply may quote these, with their age)."""
+    found: set[str] = set()
+
+    def walk(value):
+        if isinstance(value, bool):
+            return
+        if isinstance(value, (int, float)):
+            found.add(str(int(value)) if float(value) == int(value) else str(value))
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    if isinstance(report, dict):
+        walk(report.get("readings"))
+    return found
+
+
+def is_black(jpeg: bytes, threshold: float = 22.0) -> bool:
+    """An all-black or near-black still (camera covered, pocket, night), by pixel brightness, not by the model."""
+    try:
+        from PIL import Image, ImageStat
+        image = Image.open(io.BytesIO(jpeg)).convert("L")
+        image.thumbnail((128, 128))
+        return ImageStat.Stat(image).mean[0] < threshold
+    except Exception:
+        return False
 
 
 def _thread_lines(thread: Any, limit: int = 6) -> str:
@@ -275,14 +344,51 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
     earlier = _thread_lines(history)
     if earlier:
         parts.append("Earlier on this job:\n" + earlier)
+    tech_lines, manager_lines = _said(history)
+    readings = tech_readings(tech_lines)
+    if readings:
+        parts.append("Readings and findings the tech already gave on this visit (never ask for these again; use "
+                     "them):\n" + "\n".join("- " + line for line in readings))
     waiting_on = open_handoff(history)
     if waiting_on:
-        parts.append(f"Pump Manager is already working on the tech's question \"{waiting_on}\"; its answer will be "
-                     "read out when it is in. Don't hand off again.")
-    parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
+        parts.append(f"The office (Pump Manager) is also looking at the tech's question \"{waiting_on}\". Don't hand "
+                     "off again and don't say you're waiting: respond to what the tech just said and give the next step.")
+    black = bool(images) and is_black(images[-1])
+    if black:
+        parts.append("The newest photo came through black or near-black. Say so in your first sentence, then ask in "
+                     "words what the display or gauge shows. Don't ask for another photo.")
+    else:
+        parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
     parts.append(_scada_note(prop.get("scada")))
+    if prop.get("error"):
+        parts.append("The job card couldn't be read just now. Never say anything was saved to it.")
     steady = "\n\n".join(p for p in parts if p)[:3000]
-    return prop, system, steady, images, waiting_on
+    report = prop.get("scada") if isinstance(prop.get("scada"), dict) else {}
+    extra = {
+        "tech_lines": tech_lines,
+        "previous_reply": manager_lines[-1] if manager_lines else "",
+        "black": black,
+        "scada_numbers": scada_numbers(report),
+        "scada_age": report.get("age_minutes") if report.get("has_live_readings") else None,
+        "known": system[len(SYSTEM_PROMPT):] + "\n" + steady,
+        "equipment": " ".join(str(x or "") for x in (job.get("pump_name"), job.get("title"), prop.get("title"),
+                                                     _job_notes(prop.get("context")))),
+        "asks": len(tech_lines),
+    }
+    return prop, system, steady, images, waiting_on, extra
+
+
+def _said(thread: Any) -> tuple[list[str], list[str]]:
+    """(the tech's messages, Pump Manager's replies) on this job, oldest first."""
+    messages = ((thread or {}).get("thread") or thread or {}).get("messages") if isinstance(thread, dict) else None
+    tech, manager = [], []
+    for msg in messages or []:
+        if not isinstance(msg, dict) or msg.get("request_type") in ("brief", "briefing"):
+            continue
+        text = " ".join(str(msg.get("text") or "").split())
+        if text:
+            (manager if msg.get("role") == "manager" else tech).append(text)
+    return tech, manager
 
 
 async def _none(value):
@@ -295,7 +401,7 @@ async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int,
     itself only costs its own words. Returns stats; never raises."""
     started = time.monotonic()
     try:
-        prop, system, steady, images, _ = await _gather(local, pumps=pumps, library=library, scada=scada,
+        prop, system, steady, images, _, _extra = await _gather(local, pumps=pumps, library=library, scada=scada,
                                                         case_id=case_id, photo_ids=photo_ids, max_photos=max_photos)
         await local.chat(system, steady, images, prime=True)
     except Exception as exc:
@@ -306,12 +412,12 @@ async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int,
 
 async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int, question: str,
                           photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
-    """Gather the job's context and photos, ask the local model, and return (answer, stats)."""
+    """Gather the job's context and photos, ask the local model, check its reply, and return (answer, stats)."""
     started = time.monotonic()
     lessons_of = getattr(pumps, "lessons", None)
     similar = asyncio.ensure_future(_quiet(lessons_of(case_id, q=question, limit=3), [])) if lessons_of else None
     try:
-        prop, system, steady, images, waiting_on = await _gather(
+        prop, system, steady, images, waiting_on, extra = await _gather(
             local, pumps=pumps, library=library, scada=scada, case_id=case_id, photo_ids=photo_ids,
             max_photos=max_photos)
     except BaseException:
@@ -329,36 +435,78 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
         lines = [line for line in lines if line and line not in system][:2]
         if lines:
             tail.append("Past visits with a similar problem:\n" + "\n".join("- " + line for line in lines))
+    scada_write = asks_scada_write(question)
+    if scada_write:
+        tail.append("The tech asked to change something through SCADA. That is already refused (it is read only); "
+                    "don't repeat the refusal, just give the next step at the panel.")
+    said_it = just_said(question)
+    if said_it:
+        tail.append("The tech says they already gave you that. Use the value from their readings list.")
+    if extra["asks"] >= 5:
+        tail.append("Several checks are in. If they were normal, step back: what is ruled out, the one or two likely "
+                    "causes left, and the one check that splits them.")
     tail.append("Tech's question: " + question.strip())
     user = (steady + "\n\n" + "\n\n".join(tail))[:4000]
-    answer = await local.chat(system, user, images)
-    handoff, answer = split_handoff(answer)
+    lead = []
+    if scada_write:
+        lead.append(READ_ONLY_LINE)
+    if audio_trouble(question):
+        lead.append(AUDIO_TIP)
+    ctx = Context(question=question, known=extra["known"] + "\n" + "\n".join(h.get("excerpt") or "" for h in hits)
+                  + " 0 2", tech_said=" ".join(extra["tech_lines"]), equipment=extra["equipment"],
+                  scada_numbers=frozenset(extra["scada_numbers"]), scada_age_minutes=extra["scada_age"],
+                  black_photo=extra["black"], has_photo=bool(images), previous_reply=extra["previous_reply"], just_said=said_it, lead=lead)
+    raw = await local.chat(system, user, images)
+    checked = guard(raw, ctx)
+    if "repeat" in checked.fixes:  # said word for word last time: ask once more for a different next step
+        again = await local.chat(system, user + "\n\nYour last reply was: \"" + extra["previous_reply"][:300] +
+                                 "\". Don't repeat it; respond to what the tech just said with a new next step.", images)
+        checked = guard(again, ctx)
+        if "repeat" in checked.fixes:
+            checked.text, checked.fixes = NEXT_STEP_LINE, checked.fixes + ["repeat_replaced"]
+    handoff, answer = checked.handoff, checked.text
     if handoff and waiting_on:
         # One hand-off at a time: Pump Manager already has this job open and reads the thread, so this one is
         # answered here instead of calling it again (and the holding line isn't said twice).
         handoff, answer = False, without_holding_line(answer)
     if wants_pump_manager(question):
         handoff = True  # asked for by name: always goes
+    if checked.fixes:
+        log.info("Reply checks changed job %s's answer: %s", case_id, ", ".join(sorted(set(checked.fixes))))
     from pump_assistant.scada import stations_for
     return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images),
-                    "stations": stations_for(prop.get("scada")), "handoff": handoff}
+                    "stations": stations_for(prop.get("scada")), "handoff": handoff, "fixes": checked.fixes,
+                    "black_photo": extra["black"], "summary": handoff_summary(prop, extra, question)}
 
 
-_HANDOFF = re.compile(r"^\W*hand\s*-?\s*off\W*", re.I)
+def handoff_summary(prop: dict, extra: dict, question: str) -> str:
+    """What Pump Manager gets with a hand-off: site, equipment, readings so far and the tech's exact question."""
+    job = prop.get("job") or {}
+    site = ", ".join(x for x in (job.get("client_name") or prop.get("title"), job.get("address")) if x)
+    readings = tech_readings(extra.get("tech_lines") or [], limit=8)
+    parts = [f"Tech's question: {question.strip()[:400]}"]
+    if site:
+        parts.append(f"Site: {site[:160]}")
+    equipment = " ".join(str(extra.get("equipment") or "").split())[:300]
+    if equipment:
+        parts.append(f"Equipment and notes: {equipment}")
+    if readings:
+        parts.append("Readings and findings so far: " + " | ".join(readings))
+    return "\n".join(parts)[:1500]
+
+
 _ASKS_FOR_PM = re.compile(r"\b(pump\s*manager|ask\s+(?:the\s+)?(?:office|grok)|grok\s*bot)\b", re.I)
 HOLDING_LINE = "Let me check that with Pump Manager. It has the manuals and this client's history; I'll read its answer when it's in."
 
 
 def split_handoff(text: str) -> tuple[bool, str]:
-    """(handed off?, the words to say). The model marks a hand-off with a leading HANDOFF:."""
-    text = (text or "").strip()
-    if _HANDOFF.match(text):
-        rest = _HANDOFF.sub("", text, count=1).strip()
-        return True, rest or HOLDING_LINE
-    return False, text
+    """(handed off?, the words to say). The marker counts anywhere in the reply and is never read out."""
+    handoff, rest = _split_handoff(text)
+    return handoff, (rest or HOLDING_LINE) if handoff else rest
 
 
-STILL_WAITING = "Got it. Pump Manager is still on your earlier question, and I'll read its answer as soon as it's in."
+STILL_WAITING = "Got it. The office is also looking at this. Tell me what that check showed and I'll give you the next step."
+NEXT_STEP_LINE = "Tell me what that check showed, and we'll take the next step from there."
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 

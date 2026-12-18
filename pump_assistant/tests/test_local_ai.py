@@ -106,7 +106,7 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     body = r.json()
     assert r.status_code == 200, body
     assert body["answered"] is True and body["source"] == "local_ollama" and body["webhook"] == "skipped"
-    assert body["message"]["text"] == "The keypad shows F004, low suction. 1. Check the intake screen."
+    assert body["message"]["text"] == "The keypad shows F004, low suction. Check the intake screen."
     assert health["local_ai_configured"] is True and health["local_ai_model"] == "qwen3-vl:30b-a3b-instruct"
 
     (sent,) = calls
@@ -134,7 +134,7 @@ def test_local_model_answers_in_seconds_and_the_reply_is_saved(settings, caplog)
     assert [a["type"] for a in actions] == ["request_review", "reply_to_tech"]
     assert actions[0]["notify"] is False
     assert actions[1] == {"type": "reply_to_tech", "case_id": 41, "request_id": 77, "source": "local_ollama",
-                          "text": "The keypad shows F004, low suction. 1. Check the intake screen."}
+                          "text": "The keypad shows F004, low suction. Check the intake screen."}
     assert "Local AI answered job 41 in" in caplog.text
     assert LOCAL_KEY not in caplog.text
 
@@ -278,7 +278,7 @@ def test_one_hand_off_at_a_time_follow_ups_are_answered_here(settings):
     assert actions[0]["notify"] is False and "interim" not in actions[1]  # closes this follow-up only
     assert body["message"]["text"] == "Check the breaker."  # the "checking with Pump Manager" part is dropped
     user = json.loads(calls[0].content)["messages"][-1]["content"]
-    assert 'already working on the tech\'s question "Do you see burn marks here?"' in user
+    assert 'also looking at the tech\'s question "Do you see burn marks here?"' in user
     system = json.loads(calls[0].content)["messages"][0]["content"]
     assert "Never repeat a check the tech says is done" in system
 
@@ -319,7 +319,8 @@ def test_weak_moments_are_reported_in_the_background(settings):
     # What the tech was reacting to: the last answer they heard on the thread.
     assert by_kind["repeat"]["answer"] == "Photograph the keypad"
     assert by_kind["repeat"]["question"] == "I just said it was locked out"
-    assert by_kind["handoff"]["answer"].startswith("Let me check the manual")
+    # "I just said it" is met with a short apology before the answer (Dec 2026 sim run).
+    assert by_kind["handoff"]["answer"].startswith("Sorry, I missed that. Let me check the manual")
     assert by_kind["repeat"]["device_name"] == "Tech phone"
 
 
