@@ -195,6 +195,29 @@ class LoginTest(unittest.TestCase):
         finally:
             A.app.config['SESSION_COOKIE_SECURE'] = False
 
+    def test_password_fields_techs_type_can_be_shown(self):
+        html = self.c.get('/login').get_data(as_text=True)
+        self.assertEqual(html.count('id="pw-toggle-boot"'), 1)
+        self.assertIn('type="password" name="password"', html)
+        self.assertNotIn('type="text" name="password"', html)
+        self.assertIn('Show password', html)
+        self.assertIn('min-width:44px', html)
+        self.assertIn('touch-action:manipulation', html)
+
+        conn = sqlite3.connect(A.DB_PATH)
+        uid = conn.execute("SELECT id FROM users WHERE username='fredymatias'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO password_reset_tokens (user_id, token, created_at, expires_at, used) "
+            "VALUES (?, 'tok-show', '2026-12-18 00:00:00', '2027-01-01 00:00:00', 0)",
+            (uid,))
+        conn.commit()
+        conn.close()
+        reset = self.c.get('/reset_password/tok-show').get_data(as_text=True)
+        self.assertIn('type="password" name="password"', reset)
+        self.assertIn('type="password" name="confirm_password"', reset)
+        self.assertEqual(reset.count('id="pw-toggle-boot"'), 1)
+        self.assertIn('min-width:44px', reset)
+
     def test_invisible_character_is_visible_in_the_failed_log(self):
         self.c.post('/login', data={'username': 'nope\u200b', 'password': WRONG},
                     headers={'User-Agent': 'ua', 'X-Forwarded-For': '198.51.100.7'})

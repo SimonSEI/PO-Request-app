@@ -191,6 +191,78 @@ def add_office_icon_tags(response):
     return response
 
 
+# Show/hide for every password field. Injected once so the login page, the
+# reset form, and the other password boxes share one control.
+_PW_TOGGLE = '''<style id="pw-toggle-css">
+.pw-field{position:relative;display:block;width:100%}
+.pw-field>input{width:100%;padding-right:56px!important;box-sizing:border-box;min-height:48px}
+button.pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:44px;height:44px;min-width:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:#64748B;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:2;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-appearance:none;appearance:none;font-family:inherit}
+button.pw-toggle:hover,button.pw-toggle:focus-visible{color:#2563EB;background:rgba(37,99,235,.08)}
+button.pw-toggle.is-shown{color:#2563EB;background:rgba(37,99,235,.08)}
+button.pw-toggle svg{display:block;width:22px;height:22px;pointer-events:none}
+</style><script id="pw-toggle-boot">
+(function(){
+  var EYE='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var OFF='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 10.6a3 3 0 0 0 4.2 4.2"/><path d="M9.9 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-3.2 4.2"/><path d="M6.1 6.1C3.8 7.8 2 12 2 12s3.5 7 10 7a10.8 10.8 0 0 0 4.1-.8"/></svg>';
+  function paint(btn, shown){
+    btn.classList.toggle('is-shown', shown);
+    btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
+    btn.setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+    btn.innerHTML = shown ? OFF : EYE;
+  }
+  function bind(input){
+    if (!input || input.closest('.pw-field')) return;
+    var wrap = document.createElement('span');
+    wrap.className = 'pw-field';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-toggle';
+    btn.innerHTML = EYE;
+    paint(btn, false);
+    btn.addEventListener('mousedown', function(e){ e.preventDefault(); });
+    btn.addEventListener('click', function(){
+      var shown = input.type === 'password';
+      var value = input.value, start = input.selectionStart, end = input.selectionEnd;
+      input.type = shown ? 'text' : 'password';
+      input.value = value;
+      try { input.setSelectionRange(start, end); } catch (err) {}
+      paint(btn, shown);
+      input.focus();
+    });
+    wrap.appendChild(btn);
+  }
+  window.syncPasswordToggle = function(input, shown){
+    if (!input) return;
+    bind(input);
+    input.type = shown ? 'text' : 'password';
+    var btn = input.parentNode && input.parentNode.querySelector('.pw-toggle');
+    if (btn) paint(btn, !!shown);
+  };
+  function scan(){ document.querySelectorAll('input[type="password"]').forEach(bind); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan);
+  else scan();
+})();
+</script>'''.encode()
+
+
+@app.after_request
+def add_password_toggles(response):
+    if (response.mimetype != 'text/html' or response.direct_passthrough
+            or response.is_streamed or response.status_code != 200):
+        return response
+    body = response.get_data()
+    if b'id="pw-toggle-boot"' in body:
+        return response
+    i = body.find(b'<head>')
+    if i == -1:
+        return response
+    i += len(b'<head>')
+    response.set_data(body[:i] + _PW_TOGGLE + body[i:])
+    return response
+
+
 def create_session_id():
     return str(uuid.uuid4())
 
@@ -8473,8 +8545,9 @@ function makeTempPassword() {
 }
 function genPasswordInto(inputId) {
     var el = document.getElementById(inputId);
-    el.type = 'text';
     el.value = makeTempPassword();
+    if (window.syncPasswordToggle) window.syncPasswordToggle(el, true);
+    else el.type = 'text';
 }
 function welcomeText(a, password) {
     var first = (a.name || a.username || '').split(' ')[0];
@@ -9282,7 +9355,7 @@ LOGIN_TEMPLATE = '''
         .fg label { display: block; font-size: 14px; font-weight: 600;
             color: var(--text-p); margin-bottom: 8px; }
         .fg input { width: 100%; padding: 14px 16px; background: #fff;
-            border: 1.5px solid var(--border); border-radius: 10px; font-size: 15px;
+            border: 1.5px solid var(--border); border-radius: 10px; font-size: 16px;
             font-family: inherit; color: var(--text-p); outline: none;
             transition: border-color .2s, box-shadow .2s; }
         .fg input::placeholder { color: var(--text-m); }
