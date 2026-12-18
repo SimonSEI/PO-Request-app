@@ -33,12 +33,13 @@ Required (Railway → the Office App service → Variables):
 | `QUOTE_PROCESSOR_WEBHOOK_SECRET` | Shared secret for HMAC-SHA256 signatures, used in both directions. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and give the same value to Quote Processor. It stays on the server and is never sent to the phone. |
 | `CALLBACK_URL` | The full public URL of this app's callback endpoint: `https://<your-office-app-domain>/quotes/api/callback`. Every request includes it as `callback_url`. |
 
-Voice (speech to text). One of these is needed:
+Voice (speech to text). One of these is needed; the first one set wins, in this order:
 
 | Variable | Default / notes |
 |---|---|
 | `GROQ_API_KEY` | Simplest. Uses Groq's `whisper-large-v3` (fast, handles accents and mixed Spanish/English). |
-| `QUOTES_STT_API_KEY`, `QUOTES_STT_URL`, `QUOTES_STT_MODEL` | Any OpenAI-compatible `/audio/transcriptions` endpoint, for example a self-hosted Whisper large-v3. With only `OPENAI_API_KEY` set, OpenAI's `gpt-4o-transcribe` is used. |
+| `XAI_API_KEY` | The xAI key Pumps' Grok already uses, so voice works with nothing new to set. Uses xAI's `grok-voice-transcribe-2.0` at `https://api.x.ai/v1/stt` (detects the language and follows switches between Spanish and English mid-sentence). `QUOTES_STT_KEYTERMS` (comma-separated, each at most 50 characters) replaces the built-in irrigation words it is steered toward. |
+| `QUOTES_STT_API_KEY`, `QUOTES_STT_URL`, `QUOTES_STT_MODEL` | Checked first. Any OpenAI-compatible `/audio/transcriptions` endpoint, for example a self-hosted Whisper large-v3. With only `OPENAI_API_KEY` set, OpenAI's `gpt-4o-transcribe` is used. |
 | `QUOTES_STT_LANGUAGE` | Leave unset so the language is detected per recording (best for mixed sentences). Set it to `es` to force Spanish. |
 | `QUOTES_STT_PROMPT` | Optional. Replaces the built-in bilingual irrigation vocabulary hint (pop-ups, rotores, válvula, Rain Bird, Hunter…). |
 
