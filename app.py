@@ -103,6 +103,61 @@ def set_security_headers(response):
                         httponly=False)
     return response
 
+# ── Home-screen / tab icon ──────────────────────────────────────────────────
+# The pages are many separate templates, so the icon tags are added to every
+# HTML page here instead of in each one.
+OFFICE_ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'office_assets')
+_OFFICE_ICON_FILES = {'icon-180.png', 'icon-192.png', 'icon-512.png',
+                      'icon-maskable-512.png', 'favicon-32.png'}
+_OFFICE_ICON_TAGS = (
+    '<link rel="icon" type="image/png" sizes="32x32" href="/office-icons/favicon-32.png">'
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+    '<link rel="manifest" href="/manifest.webmanifest">'
+    '<meta name="apple-mobile-web-app-title" content="Office App">'
+    '<meta name="theme-color" content="#13186F">'
+).encode()
+
+
+@app.route('/office-icons/<name>')
+def office_icon(name):
+    if name not in _OFFICE_ICON_FILES:
+        return 'Not found', 404
+    return send_from_directory(OFFICE_ICON_DIR, name, max_age=86400)
+
+
+@app.route('/apple-touch-icon.png')
+@app.route('/apple-touch-icon-precomposed.png')
+def apple_touch_icon():
+    return send_from_directory(OFFICE_ICON_DIR, 'icon-180.png', max_age=86400)
+
+
+@app.route('/favicon.ico')
+def favicon():
+    return send_from_directory(OFFICE_ICON_DIR, 'favicon-32.png', mimetype='image/png', max_age=86400)
+
+
+@app.route('/manifest.webmanifest')
+def office_manifest():
+    return send_from_directory(OFFICE_ICON_DIR, 'manifest.webmanifest',
+                               mimetype='application/manifest+json', max_age=3600)
+
+
+@app.after_request
+def add_office_icon_tags(response):
+    if (response.mimetype != 'text/html' or response.direct_passthrough
+            or response.is_streamed or response.status_code != 200):
+        return response
+    body = response.get_data()
+    if b'apple-touch-icon' in body:
+        return response
+    i = body.find(b'<head>')
+    if i == -1:
+        return response
+    i += len(b'<head>')
+    response.set_data(body[:i] + _OFFICE_ICON_TAGS + body[i:])
+    return response
+
+
 def create_session_id():
     return str(uuid.uuid4())
 
