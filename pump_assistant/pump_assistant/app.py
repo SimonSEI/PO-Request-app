@@ -19,6 +19,7 @@ from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
 from pump_assistant import argos_request, learning
+from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
 from pump_assistant.library_index import Library
 from pump_assistant.local_ai import (HOLDING_LINE, LocalAI, LocalAIError, answer_question, prime_question,
                                      wants_pump_manager)
@@ -32,6 +33,11 @@ from pump_assistant.speech import LocalVoice, Speech, XaiVoice, SpeechError, cle
 from pump_assistant.vision import build_vision
 
 log = logging.getLogger("pump_assistant")
+
+SAVE_FAILED = "I couldn't save that to the job card. Please note it yourself or tell the office."
+QWEN_AND_OFFICE_DOWN = ("I'm having trouble thinking right now, and I couldn't reach the office either, so call the "
+                        "office if it's urgent. While you wait: shut it off and lock out if anything looks unsafe, "
+                        "then check the water level, the intake screen, the breaker and the pressure gauge.")
 
 
 def _secret(settings: Settings) -> str:
@@ -643,20 +649,24 @@ def create_app(
                 return {"answered": True, "handoff": False, "argos": True, "filed": filed["filed"],
                         "request": filed["request"], "message": {"text": filed["say"]}}
         # Fast path: the office's own model answers a question in seconds. Visit done still goes to Pump
-        # Manager, which files the visit. Any failure falls through to the Pump Manager webhook below.
+        # Manager, which files the visit. If the model fails, the tech still hears a spoken answer at once.
+        local_failed = False
         if local_ai.configured and request_type in ("ask", "followup") and question.strip() and case_id > 0:
             try:
                 if wants_pump_manager(question):  # asked for Pump Manager by name: no need to wait for Qwen
-                    answer, stats = HOLDING_LINE, {"elapsed_ms": 0, "photos": 0, "stations": [], "handoff": True}
+                    answer, stats = HOLDING_LINE, {"elapsed_ms": 0, "photos": 0, "stations": [], "handoff": True,
+                                                   "summary": ""}
                 else:
                     answer, stats = await answer_question(
                         local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada,
                         case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos)
             except LocalAIError as exc:
+                local_failed = True
                 log.warning("Local AI failed for job %s (%s); falling back to Pump Manager", case_id, exc)
                 flag_later("local_ai_failed", case_id=case_id, question=question, detail=str(exc)[:200],
                            device_name=found["name"])
             except Exception as exc:  # context gathering trouble: still never leave the tech without an answer
+                local_failed = True
                 log.warning("Local AI path failed for job %s (%s); falling back to Pump Manager",
                             case_id, type(exc).__name__)
                 flag_later("local_ai_failed", case_id=case_id, question=question, detail=type(exc).__name__,
@@ -665,23 +675,33 @@ def create_app(
                 handoff = bool(stats.get("handoff"))
                 remember_stations(case_id, stats.get("stations") or [])
                 scada_watch.fire("watch", stats.get("stations") or [], ttl_seconds=300)
+                # Pump Manager gets the site, equipment, readings so far and the exact question with a hand-off.
+                asked = question
+                if handoff and stats.get("summary"):
+                    asked = (question.strip() + "\n\nFor Pump Manager:\n" + stats["summary"])[:2000]
+                saved, reply = None, None
                 try:
                     # Easy questions: Qwen's answer closes it and Pump Manager isn't bothered. Harder ones: Pump
                     # Manager is called as usual, and Qwen's holding line keeps the tech company meanwhile.
-                    saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=question,
+                    saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=asked,
                                                        photo_ids=ids, device_name=found["name"], notify=handoff)
                     review_id = int(((saved or {}).get("review") or {}).get("id") or 0)
                     if handoff and (saved or {}).get("webhook") != "sent":
-                        answer = ("I couldn't reach Pump Manager just now. Your question is saved on the job and "
-                                  "it will see it there.")
-                    speech.prepare(answer)  # Michael starts on it while it is being saved
+                        handoff = False  # never "Pump Manager is working on it" when it wasn't told
+                        answer = ("I couldn't reach the office just now. Your question is saved on the job, so call "
+                                  "the office if it's urgent. " + answer)[:400]
+                    speech.prepare(answer)  # the voice starts on it while it is being saved
                     reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer,
                                                           interim=handoff)
                 except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
                     flag_later("error", case_id=case_id, question=question, answer=answer,
                                detail="answer not saved: " + type(exc).__name__, device_name=found["name"])
-                    return JSONResponse({"error": "The answer was ready but could not be saved: " + str(exc)[:200]},
-                                        status_code=502)
+                    # Still say the answer, and say plainly it isn't on the job card.
+                    text = (answer + " " + SAVE_FAILED)[:450]
+                    speech.prepare(text)
+                    return {"answered": True, "handoff": False, "source": "local_ollama", "saved": False,
+                            "webhook": "error" if handoff else "skipped", "elapsed_ms": stats["elapsed_ms"],
+                            "message": {"text": text, "role": "manager"}}
                 if handoff:
                     flag_later("handoff", case_id=case_id, question=question, answer=answer, device_name=found["name"])
                 if stats["elapsed_ms"] > learning.SLOW_MS:
@@ -690,11 +710,14 @@ def create_app(
                 log.info("Local AI %s job %s in %d ms with %d photo(s) (model %s)",
                          "handed to Pump Manager" if handoff else "answered", case_id, stats["elapsed_ms"],
                          stats["photos"], local_ai.model)
+                message = (reply or {}).get("message") or {"text": answer, "role": "manager"}
+                if not str(message.get("text") or "").strip():
+                    message = {**message, "text": answer or GUARD_FALLBACK}
                 return {**saved, "webhook": (saved or {}).get("webhook") if handoff else "skipped", "answered": True,
                         "handoff": handoff, "source": "local_ollama", "elapsed_ms": stats["elapsed_ms"],
-                        "message": (reply or {}).get("message")}
+                        "message": message}
         try:
-            return await pumps.request_review(
+            saved = await pumps.request_review(
                 case_id=case_id,
                 request_type=request_type,
                 question=question,
@@ -702,7 +725,19 @@ def create_app(
                 device_name=found["name"],
             )
         except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            if local_failed:
+                speech.prepare(QWEN_AND_OFFICE_DOWN)
+                return {"answered": True, "handoff": False, "source": "fallback", "webhook": "error", "saved": False,
+                        "message": {"text": QWEN_AND_OFFICE_DOWN, "role": "manager"}}
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+        if not local_failed:
+            return saved
+        # The model is down: a canned spoken answer now, honest about whether the office was told.
+        told = (saved or {}).get("webhook") == "sent"
+        text = GUARD_FALLBACK if told else QWEN_AND_OFFICE_DOWN
+        speech.prepare(text)
+        return {**(saved or {}), "answered": True, "handoff": told, "source": "fallback",
+                "message": {"text": text, "role": "manager"}}
 
     @app.post("/api/argos-requests")
     async def post_argos_request(request: Request):

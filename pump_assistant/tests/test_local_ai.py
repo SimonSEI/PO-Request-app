@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from pump_assistant import reply_guard
 from pump_assistant.app import create_app
 from pump_assistant.vision import VisionRequest, build_vision
 
@@ -146,7 +147,9 @@ def test_any_local_failure_falls_back_to_the_pump_manager_webhook(settings, capl
         r = client.post("/api/reviews", json=ASK, headers=auth)
     body = r.json()
     assert r.status_code == 200, body
-    assert body["webhook"] == "sent" and "answered" not in body
+    # Never silent: the tech hears the spoken fallback while the office is notified.
+    assert body["webhook"] == "sent" and body["answered"] is True and body["handoff"] is True
+    assert body["message"]["text"] == reply_guard.FALLBACK
     assert len(calls) == 1
     assert [a["type"] for a in actions] == ["request_review"] and "notify" not in actions[0]
     assert "falling back to Pump Manager" in caplog.text

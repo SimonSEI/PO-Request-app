@@ -22,7 +22,7 @@ from pump_assistant.sim.scenario import Scenario
 from pump_assistant.sim.scoring import Turn, score
 from pump_assistant.sim.store import SimStore
 from pump_assistant.sim.world import World
-from pump_assistant.speech import SpeechError
+from pump_assistant.speech import SpeechError, audio_ms
 
 log = logging.getLogger(__name__)
 
@@ -294,12 +294,14 @@ class SimEngine:
         if not self.tts:
             return "skipped", 0
         speech = self.app.state.speech
-        started = time.monotonic()
         try:
-            await speech.mp3(reply)
+            audio = await speech.mp3(reply)
         except SpeechError:
-            return "phone", int((time.monotonic() - started) * 1000)  # the phone reads it in its own voice
-        return speech.source_of(reply) or "unknown", int((time.monotonic() - started) * 1000)
+            return "phone", -1  # the phone reads it in its own voice (no clip to measure)
+        ms = audio_ms(audio)
+        if ms is None:  # a format we can't read: all we know is whether there was any audio
+            ms = -1 if audio else 0
+        return speech.source_of(reply) or "unknown", ms
 
     def _expire_idle(self) -> None:
         now = time.time()

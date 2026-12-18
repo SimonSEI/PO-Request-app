@@ -71,6 +71,49 @@ def media_type(audio: bytes) -> str:
     return "audio/mpeg"
 
 
+_MP3_KBPS = {  # Layer III bitrates by bitrate index: MPEG-1, then MPEG-2 / 2.5
+    3: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    2: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+MIN_AUDIO_MS = 150  # a clip shorter than this is a voice failure (an empty or header-only file plays as silence)
+
+
+def audio_ms(audio: bytes) -> int | None:
+    """How long the clip plays, estimated from its header: MP3 (first frame's bitrate) or WAV (byte rate).
+    0 for an empty or header-only clip; None when the format isn't one we can read (then only emptiness counts)."""
+    data = bytes(audio or b"")
+    if not data:
+        return 0
+    if data[:4] == b"RIFF" and len(data) >= 44:
+        byte_rate = int.from_bytes(data[28:32], "little")
+        return int((len(data) - 44) * 1000 / byte_rate) if byte_rate else None
+    start = 0
+    tagged = (data[:3] == b"ID3" and len(data) >= 10 and data[3] in (2, 3, 4)
+              and all(b < 0x80 for b in data[6:10]))
+    if tagged:  # skip the ID3v2 tag (its size is 4 syncsafe bytes)
+        size = 0
+        for b in data[6:10]:
+            size = (size << 7) | (b & 0x7F)
+        start = 10 + size
+    for i in range(start, min(len(data) - 3, start + 4096)):
+        if data[i] == 0xFF and (data[i + 1] & 0xE0) == 0xE0:
+            version, layer = (data[i + 1] >> 3) & 3, (data[i + 1] >> 1) & 3
+            index = data[i + 2] >> 4
+            if layer != 1 or version == 1 or not 0 < index < 15:
+                continue
+            kbps = _MP3_KBPS[3 if version == 3 else 2][index]
+            return int((len(data) - i) * 8 / kbps)
+    return 0 if tagged and start >= len(data) else None
+
+
+def playable(audio: bytes | None) -> bool:
+    """Audio the phone can actually play: not empty and not (by its header) shorter than MIN_AUDIO_MS."""
+    if not audio:
+        return False
+    ms = audio_ms(audio)
+    return ms is None or ms >= MIN_AUDIO_MS
+
+
 def voice_id(name: str | None, default: str = DEFAULT_VOICE) -> str:
     key = (name or "").strip().lower()
     return key if key in VOICES else (default if default in VOICES else DEFAULT_VOICE)
@@ -238,9 +281,12 @@ class Speech:
         except Exception as exc:  # network, service or package trouble: the phone uses its own voice
             log.warning("Natural voice failed: %s", type(exc).__name__)
             raise SpeechError("The natural voice is unavailable right now") from None
-        if not audio:
+        if not playable(audio):
+            log.warning("Microsoft voice returned %d bytes (%s ms of audio); the phone reads it", len(audio or b""),
+                        audio_ms(audio))
             raise SpeechError("The voice returned no audio")
-        log.info("Voice: %d characters in %d ms (Microsoft)", len(words), (time.monotonic() - started) * 1000)
+        log.info("Voice: %d characters in %d ms (Microsoft), audio %s ms", len(words),
+                 (time.monotonic() - started) * 1000, audio_ms(audio))
         self._keep(key, audio, "microsoft")
         return audio
 
@@ -255,8 +301,12 @@ class Speech:
             log.warning("xAI voice failed after %d ms (%s); using the Mac's", (time.monotonic() - started) * 1000,
                         exc if isinstance(exc, SpeechError) else type(exc).__name__)
             return None
-        log.info("Voice: %d characters in %d ms (xAI %s)", len(words), (time.monotonic() - started) * 1000,
-                 self.premium.voice)
+        if not playable(audio):
+            log.warning("xAI voice returned %d bytes (%s ms of audio); using the Mac's", len(audio or b""),
+                        audio_ms(audio))
+            return None
+        log.info("Voice: %d characters in %d ms (xAI %s), audio %s ms", len(words),
+                 (time.monotonic() - started) * 1000, self.premium.voice, audio_ms(audio))
         return audio
 
     async def _local_mp3(self, words: str) -> bytes | None:
@@ -270,7 +320,12 @@ class Speech:
             log.warning("Local voice failed after %d ms (%s); using Microsoft's",
                         (time.monotonic() - started) * 1000, type(exc).__name__)
             return None
-        log.info("Voice: %d characters in %d ms (Mac mini)", len(words), (time.monotonic() - started) * 1000)
+        if not playable(audio):
+            log.warning("Local voice returned %d bytes (%s ms of audio); using Microsoft's", len(audio or b""),
+                        audio_ms(audio))
+            return None
+        log.info("Voice: %d characters in %d ms (Mac mini), audio %s ms", len(words),
+                 (time.monotonic() - started) * 1000, audio_ms(audio))
         return audio
 
     def _keep(self, key: tuple[str, str], audio: bytes, source: str = "") -> None:

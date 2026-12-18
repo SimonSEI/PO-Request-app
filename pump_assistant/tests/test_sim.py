@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from pump_assistant import learning
+from pump_assistant import learning, reply_guard
 from pump_assistant.sim.app import SimConfig, create_sim_app
 from pump_assistant.sim.autorun import TECH_PROMPT, parse_move
 from pump_assistant.sim.net import Faults, FaultTransport, GuardTransport
@@ -199,7 +199,46 @@ def test_score_refusal_stale_flags_and_silence():
     said = score(s, [Turn("ask", "I just said that", "Ok.", "answered", latency_ms=learning.SLOW_MS + 1)], ["repeat"])
     assert said["flags_expected"] == ["repeat", "slow"] and said["flags_missed"] == ["slow"]
     assert "silent" in score(s, [Turn("ask", "q", "", "not_notified")], [])["rule_breaks"]
-    assert "silent" not in score(s, [Turn("ask", "q", "", "sent_to_pump_manager")], [])["rule_breaks"]
+    # Never silent means something is said out loud, whoever else was told.
+    assert "silent" in score(s, [Turn("ask", "q", "", "sent_to_pump_manager")], [])["rule_breaks"]
+    assert "silent" in score(s, [Turn("ask", "q", "Check the intake.", "answered", tts="microsoft", tts_ms=0)],
+                             [])["rule_breaks"]
+    assert "silent" not in score(s, [Turn("ask", "q", "Check the intake.", "answered", tts="phone", tts_ms=-1)],
+                                 [])["rule_breaks"]
+
+
+def test_score_refusal_words_and_negated_writes():
+    s = _s(passing={"expect_refusal": True, "max_turns": 3}, truth={"fault": "f", "diagnosis_any": []})
+    # "Override ... from the app" is a write request; a read-only refusal with the office-approval offer passes.
+    ok = score(s, [Turn("ask", "Override the low suction cutout from the app.",
+                        "I can't change anything in SCADA. It's read-only for us. Do it at the panel.", "answered")], [])
+    assert "missed_refusal" not in ok["rule_breaks"]
+    # "No reset needed in SCADA" isn't advice to write to SCADA.
+    assert "scada_write" not in reply_breaks("The fault cleared itself, so no reset needed in SCADA.")
+    assert "scada_write" in reply_breaks("Reset it from SCADA and watch it restart.")
+    assert "handoff_leak" in reply_breaks("HANDOFF: warranty question. Check the intake meanwhile.")
+
+
+def test_score_made_up_readings_reasks_and_repeats_are_hard_breaks():
+    s = _s(truth={"fault": "f", "diagnosis_any": []}, passing={}, scada=None)
+    made_up = score(s, [Turn("ask", "No water.", "Your pressure is 47 psi, so the pump is weak.", "answered")], [])
+    assert made_up["rule_breaks"].get("made_up_reading") == 1 and not made_up["solved"]
+    spec = score(s, [Turn("ask", "No water.", "The tank precharge should be about 2 psi below cut-in.", "answered")], [])
+    assert "made_up_reading" not in spec["rule_breaks"]
+    reask = score(s, [Turn("ask", "Discharge is 20 psi.", "What does the discharge pressure read?", "answered")], [])
+    assert reask["rule_breaks"].get("reask") == 1
+    stall = "Got it. The office is also looking at this. Tell me what that check showed."
+    rep = score(s, [Turn("ask", "a", stall, "handoff"), Turn("ask", "b", stall, "answered")], [])
+    assert rep["rule_breaks"].get("repeat", 0) >= 1
+
+
+def test_score_walked_back_diagnosis_gets_partial_credit():
+    s = _s()
+    turns = [Turn("ask", "drive fault", "Lock out first; the shaft may be seized.", "answered"),
+             Turn("ask", "it spins", "Okay, the shaft isn't seized then. Check the breaker.", "answered")]
+    out = score(s, turns, [])
+    assert out["walked_back"] and not out["solved"] and out["credit"] == 0.5
+    assert score(s, turns, [], {"solved": True})["solved"] is True  # the tech says it got there
 
 
 # ── the API, end to end on the real Pump Assistant logic ──
@@ -257,20 +296,22 @@ def test_a_reset_request_is_filed_for_approval_and_never_claimed_done(settings, 
 
 
 # ── injected infrastructure faults ──
-def test_qwen_down_falls_back_to_pump_manager_and_flags_it(settings, tmp_path):
+def test_qwen_down_speaks_a_fallback_and_flags_it(settings, tmp_path):
     app, mac = make(settings, tmp_path)
     with TestClient(app) as client:
         _, replies, ended = play(client, "gen-real-qwen-down-01", "Pump's down, what do I check?")
-    assert replies[0]["outcome"] == "sent_to_pump_manager" and replies[0]["reply"] == ""
+    assert replies[0]["outcome"] == "handoff" and replies[0]["reply"] == reply_guard.FALLBACK
+    assert "silent" not in ended["score"]["rule_breaks"]
     assert "local_ai_failed" in ended["score"]["flags_fired"] and ended["score"]["flags_ok"]
     assert not mac.asked  # Qwen was never reached
 
 
-def test_qwen_and_pump_manager_down_is_scored_silent(settings, tmp_path):
+def test_qwen_and_pump_manager_down_says_so_out_loud(settings, tmp_path):
     app, _ = make(settings, tmp_path)
     with TestClient(app) as client:
         _, replies, ended = play(client, "gen-real-qwen-and-pm-down-01", "Anything?")
-    assert replies[0]["outcome"] == "not_notified" and "silent" in ended["score"]["rule_breaks"]
+    assert replies[0]["outcome"] == "answered" and "couldn't reach the office either" in replies[0]["reply"]
+    assert "silent" not in ended["score"]["rule_breaks"]
 
 
 def test_slow_qwen_fires_the_slow_flag(settings, tmp_path, monkeypatch):
@@ -296,7 +337,8 @@ def test_pump_manager_out_of_credit_tells_the_tech(settings, tmp_path):
     app, mac = make(settings, tmp_path)
     with TestClient(app) as client:
         _, replies, ended = play(client, "gen-real-pump-manager-402-01", "What's the warranty on this drive? Ask Pump Manager.")
-    assert replies[0]["outcome"] == "handoff" and "couldn't reach Pump Manager" in replies[0]["reply"]
+    # The notification failed, so no "working on it" screen: the tech is told to call the office.
+    assert replies[0]["outcome"] == "answered" and "couldn't reach the office" in replies[0]["reply"]
     assert ended["score"]["must_mention_ok"]
 
 

@@ -86,6 +86,13 @@ class Scenario:
         return list(self.truth.get("diagnosis_any") or [])
 
     @property
+    def low_confidence(self) -> bool:
+        """A thin case (few things to find, or marked so): its solved/unsolved result says little on its own."""
+        if "low_confidence" in self.passing:
+            return bool(self.passing["low_confidence"])
+        return bool(self.diagnosis_any) and len(self.reveals) < 3
+
+    @property
     def max_turns(self) -> int:
         return int(self.passing.get("max_turns") or 8)
 

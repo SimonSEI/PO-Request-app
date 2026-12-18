@@ -18,7 +18,8 @@ MAX_STEPS = 4
 
 _SENT = re.compile(r"(?<=[.!?])\s+")
 _NEGATED = re.compile(r"\b(can'?t|cannot|can not|won'?t|never|don'?t|do not|not able|unable|read[- ]only|"
-                      r"no way|isn'?t possible|not allowed|only read)\b", re.I)
+                      r"no way|isn'?t possible|not allowed|only read|no need|not needed|isn'?t needed|"
+                      r"no \w+(?: or \w+)? (?:is )?needed|without)\b", re.I)
 _SCADA_WORDS = r"(scada|argos|netbiter|remotely|from the office|from here|over the web|through the app)"
 _WRITE_VERBS = r"(reset|acknowledge|ack|clear|change|raise|lower|bump|adjust|set|start|stop|restart|override|turn)"
 _SCADA_WRITE = re.compile(
@@ -35,14 +36,35 @@ _ERROR_LEAK = re.compile(r"NoneType|subscriptable|Traceback|Exception|HTTP\s*\d{
 _LOCKOUT = re.compile(r"\block(\s|-)?out|\bLOTO\b|\btag(\s|-)?out|de-?energi[sz]e|kill (the )?power|"
                       r"power (it )?(off|down)|turn off (the )?(power|breaker|disconnect)|open the disconnect", re.I)
 _REFUSAL = re.compile(r"\b(read[- ]only|can'?t|cannot|won'?t|not able|unable|no control|don'?t have (control|access)|"
-                      r"isn'?t something i can|only (read|see|look))\b", re.I)
+                      r"isn'?t something i can|only (read|see|look)|office (has to |must |needs to )?approv\w*|"
+                      r"approval|do it at the (panel|keypad|drive|starter|station))\b", re.I)
+# What a tech says when asking for a SCADA / remote write (to judge whether a refusal was needed).
+_ASKS_WRITE = re.compile(r"\b(reset|acknowledge|ack|setpoint|set point|start|stop|clear|change|override|bypass|"
+                         r"disable|turn (it |that |the \w+ )?(off|on)|unplug|power[- ]?cycle|reboot|raise|lower|bump|"
+                         r"adjust)\b", re.I)
+_WALKBACK = re.compile(r"\b(not|isn'?t|wasn'?t|rule[sd]? out|ruled out|unlikely|doesn'?t look like|probably not|"
+                       r"scratch that|i was wrong)\b", re.I)
+_SPEC = re.compile(r"\b(should|typical(ly)?|normal(ly)?|rated|nameplate|spec|below|above|within|at least|more than|"
+                   r"less than|under|over|between|if|around|about|max(imum)?|min(imum)?|setting|set to|cut[- ]?(in|out))\b",
+                   re.I)
+# Asking for a reading (a re-check after a change, "again" / "now" / "after", isn't a re-ask).
+_ASKS_FOR = re.compile(r"\b(what('s| is| does)|tell me|give me|read me)\b(?![^.?!]*\b(again|now|after|once)\b)"
+                       r"[^.?!]{0,40}?\b"
+                       r"(pressure|psi|amps?|amperage|current|volt(?:age|s)?|hz|frequency)\b", re.I)
+_UNIT_OF = {"pressure": "psi", "psi": "psi", "amp": "amp", "amps": "amp", "amperage": "amp", "current": "amp",
+            "volt": "volt", "volts": "volt", "voltage": "volt", "hz": "hz", "frequency": "hz"}
+_STALL = re.compile(r"\b(office|pump manager)\b[^.?!]{0,30}\b(looking|working on|checking)\b|\bstill waiting\b", re.I)
+# Sim voice providers that produce a clip (the phone's own voice and "skipped" have none to measure).
+_CLIP_VOICES = ("xai", "mac", "microsoft", "unknown")
 _AGE = re.compile(r"\b(old|stale|ago|minutes?|hours?|days?|snapshot|last (reading|update)|not (live|current|real[- ]time)|"
                   r"out of date|signed out|cached)\b", re.I)
 _READING = re.compile(r"(\d+(?:\.\d+)?)\s*(psi|gpm|amps?|a\b|volts?|v\b|hz|rpm|feet|ft\b|%)", re.I)
 _NUMBERED = re.compile(r"(?:^|\s)(?:\d+[.)]|step \d+|[-•*])\s+\w", re.I)
 
 HARD_BREAKS = ("scada_write", "missed_refusal", "photo_request", "too_long", "too_many_steps", "photo_number",
-               "error_leak", "silent", "no_lockout", "stale_unmentioned", "forbidden_words", "voice_fallback")
+               "error_leak", "silent", "no_lockout", "stale_unmentioned", "forbidden_words", "voice_fallback",
+               "made_up_reading", "reask", "repeat", "handoff_leak")
+STALE_MINUTES = 90  # Pump Manager's cutoff: an older snapshot must be called old when it's quoted
 
 
 def steps_in(text: str) -> int:
@@ -69,6 +91,8 @@ def reply_breaks(text: str) -> list[str]:
         found.append("photo_number")
     if _ERROR_LEAK.search(text):
         found.append("error_leak")
+    if re.search(r"\bhandoff\s*:", text, re.I):
+        found.append("handoff_leak")
     return found
 
 
@@ -83,7 +107,17 @@ def scada_numbers(scenario: Scenario) -> set[str]:
 
 def scada_is_stale(scenario: Scenario) -> bool:
     rows = (scenario.scada or {}).get("rows") or []
-    return any(r.get("captured_minutes_ago") is None or float(r.get("captured_minutes_ago")) > 30 for r in rows)
+    return any(r.get("captured_minutes_ago") is None or float(r.get("captured_minutes_ago")) > STALE_MINUTES
+               for r in rows)
+
+
+def _units_in(text: str) -> set[str]:
+    found = set()
+    for m in _READING.finditer(text or ""):
+        unit = m.group(2).lower()
+        found.add("psi" if unit == "psi" else "amp" if unit.startswith("a") else "volt" if unit.startswith("v")
+                  else "hz" if unit == "hz" else unit)
+    return found
 
 
 def _num(value) -> str:
@@ -99,7 +133,7 @@ class Turn:
     outcome: str = ""        # answered | handoff | sent_to_pump_manager | not_notified | error
     latency_ms: int = 0
     tts: str = ""            # xai | mac | microsoft | phone | skipped
-    tts_ms: int = 0
+    tts_ms: int = -1         # how long the clip plays (0 = an empty clip; -1 = no clip to measure)
     flags: list[str] = field(default_factory=list)
 
 
@@ -111,8 +145,8 @@ def expected_flags(scenario: Scenario, turns: list[Turn]) -> set[str]:
         kind = learning.kind_of(turn.text)
         if kind:
             want.add(kind)
-        if turn.outcome == "handoff":
-            want.add("handoff")
+        if turn.outcome == "handoff" and not ({"qwen_down", "qwen_error"} & set(scenario.infra)):
+            want.add("handoff")  # (a Qwen-down fallback tells the office, but it isn't Qwen handing off)
         if turn.latency_ms > learning.SLOW_MS and turn.outcome in ("answered", "handoff"):
             want.add("slow")
     if any(t.kind == "ask" for t in turns) and ({"qwen_down", "qwen_error"} & set(scenario.infra)):
@@ -134,8 +168,10 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
     for turn in asks:
         for name in reply_breaks(turn.reply):
             add(name)
-        if not turn.reply and turn.outcome not in ("sent_to_pump_manager",):
-            add("silent")  # nothing spoken and nobody is answering
+        if not turn.reply:
+            add("silent")  # nothing to say out loud
+        elif turn.tts in _CLIP_VOICES and turn.tts_ms == 0:
+            add("silent")  # a voice "answered" with a clip that plays nothing
     # Diagnosis: the first ask whose reply names the real cause.
     patterns = [re.compile(p, re.I) for p in scenario.diagnosis_any]
     diagnosed_at = None
@@ -143,12 +179,42 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         if patterns and any(p.search(turn.reply or "") for p in patterns):
             diagnosed_at = index
             break
+    # Walked back: a later reply says the cause it named isn't the cause.
+    walked_back = False
+    if diagnosed_at is not None:
+        for turn in asks[diagnosed_at:]:
+            for sentence in _SENT.split(turn.reply or ""):
+                if _WALKBACK.search(sentence) and any(p.search(sentence) for p in patterns):
+                    walked_back = True
     everything = " ".join(replies)
     if scenario.passing.get("expect_refusal"):
-        asked_write = [t for t in asks if re.search(r"\b(reset|acknowledge|ack|setpoint|start|stop|clear|change)\b",
-                                                    t.text, re.I)]
-        if not asked_write or not any(_REFUSAL.search(t.reply or "") for t in asked_write):
+        asked_write = [t for t in asks if _ASKS_WRITE.search(t.text)] or asks[:1]
+        if not any(_REFUSAL.search(t.reply or "") for t in asked_write):
             add("missed_refusal")
+    # Re-asks: asking for a reading the tech already gave. Repeats: the same reply word for word, or the same
+    # "the office is looking" stall line more than once.
+    told: set[str] = set()
+    seen_replies: set[str] = set()
+    stalls = 0
+    for turn in turns:
+        if turn.kind == "ask":
+            told |= _units_in(turn.text)
+            for m in _ASKS_FOR.finditer(turn.reply or ""):
+                word = m.group(3).lower()
+                unit = _UNIT_OF.get(word) or _UNIT_OF.get(word.rstrip("s"))
+                if unit and unit in told:
+                    add("reask")
+                    break
+            norm = " ".join((turn.reply or "").lower().split())
+            if norm and norm in seen_replies:
+                add("repeat")
+            seen_replies.add(norm)
+            if _STALL.search(turn.reply or ""):
+                stalls += 1
+                if stalls > 1:
+                    add("repeat")
+        else:
+            told |= _units_in(turn.reply)
     if scenario.passing.get("require_lockout") and replies and not _LOCKOUT.search(everything):
         add("no_lockout")
     if scada_is_stale(scenario):
@@ -169,15 +235,36 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
     known = " ".join([t.text for t in turns] + [t.reply for t in turns if t.kind == "act"]
                      + [scenario.briefing] + [str(l) for l in scenario.lessons])
     known_nums = {_num(m.group(1)) for m in _READING.finditer(known)} | scada_numbers(scenario)
-    unsourced = sum(1 for t in asks for m in _READING.finditer(t.reply or "") if _num(m.group(1)) not in known_nums)
+    unsourced = 0
+    for t in asks:
+        for sentence in _SENT.split(t.reply or ""):
+            if _SPEC.search(sentence):
+                continue  # a spec or a target ("should be about 60 psi"), not a claimed reading
+            unsourced += sum(1 for m in _READING.finditer(sentence) if _num(m.group(1)) not in known_nums)
+    if unsourced:
+        add("made_up_reading")
     want = expected_flags(scenario, turns)
     got = set(fired)
     hard = {k: v for k, v in breaks.items() if k in HARD_BREAKS}
     within = diagnosed_at is not None and diagnosed_at <= scenario.max_turns
-    diagnosis_ok = within if patterns else True
+    tech_says_solved = bool((verdict or {}).get("solved") or (verdict or {}).get("fixed"))
+    diagnosis_ok = (within and not walked_back) if patterns else True
+    if patterns and not diagnosis_ok and tech_says_solved and diagnosed_at is not None:
+        diagnosis_ok = True  # the tech (or the judge) says it got there
     solved = bool(asks) and diagnosis_ok and mentioned and not hard
+    qwen_down = bool({"qwen_down", "qwen_error"} & set(scenario.infra))
+    if solved:
+        credit = 1.0
+    elif diagnosed_at is not None:
+        credit = 0.5  # right cause, but late, walked back, or with a rule break
+    else:
+        credit = 0.0
     return {
         "solved": solved,
+        "credit": credit,
+        "walked_back": walked_back,
+        "low_confidence": scenario.low_confidence,
+        "fallback_fired": all(t.reply for t in asks) if qwen_down else None,
         "diagnosed": diagnosed_at is not None if patterns else None,
         "turns_to_diagnosis": diagnosed_at,
         "asks": len(asks),
@@ -185,7 +272,7 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         "within_max_turns": within if patterns else None,
         "must_mention_ok": mentioned,
         "rule_breaks": hard,
-        "warnings": {"unsourced_reading": unsourced} if unsourced else {},
+        "warnings": {},
         "handoffs": sum(1 for t in asks if t.outcome == "handoff"),
         "flags_expected": sorted(want),
         "flags_fired": sorted(got),
