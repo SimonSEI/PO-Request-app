@@ -410,3 +410,19 @@ def test_a_failed_save_never_claims_the_question_was_saved(settings):
     text = body["message"]["text"]
     assert body["answered"] is True and body["saved"] is False
     assert "saved your question" not in text and "couldn't reach the office" in text
+
+
+def test_a_handoff_left_unanswered_for_10_minutes_tells_the_tech_to_call_once(settings):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from pump_assistant import local_ai
+    old = (datetime.now(ZoneInfo("America/New_York")) - timedelta(minutes=12)).strftime("%Y-%m-%d %H:%M:%S")
+    pending = [{"id": 70, "status": "pending", "request_type": "ask", "question": "Warranty?", "created_at": old}]
+    assert 11 < local_ai.handoff_age_minutes({"reviews": pending}) < 13
+    app, auth, actions, calls = make(settings, reviews=pending)
+    with TestClient(app) as client:
+        text = client.post("/api/reviews", json=ASK, headers=auth).json()["message"]["text"]
+    assert text.startswith(local_ai.HANDOFF_TIMED_OUT)
+    fresh = [{**pending[0], "created_at": datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M:%S")}]
+    assert local_ai.handoff_age_minutes({"reviews": fresh}) < 1
+    assert local_ai.handoff_age_minutes({"reviews": [{**pending[0], "status": "answered"}]}) is None

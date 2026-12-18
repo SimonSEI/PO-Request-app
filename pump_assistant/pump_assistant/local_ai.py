@@ -13,6 +13,8 @@ import io
 import logging
 import re
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import httpx
@@ -274,6 +276,29 @@ def open_handoff(thread: Any) -> str:
     return ""
 
 
+OFFICE_TZ = "America/New_York"  # the Office App writes review times in its own local time, without a zone
+HANDOFF_TIMEOUT_MIN = 10.0
+HANDOFF_TIMED_OUT = ("The office hasn't answered in over 10 minutes, so call the office if you need them now. "
+                     "I'll keep helping meanwhile.")
+
+
+def handoff_age_minutes(thread: Any, now: datetime | None = None) -> float | None:
+    """How long the open hand-off has waited for Pump Manager, or None (none open, or no readable time)."""
+    if not isinstance(thread, dict):
+        return None
+    zone = ZoneInfo(OFFICE_TZ)
+    for review in (thread.get("thread") or thread).get("reviews") or []:
+        if isinstance(review, dict) and review.get("status") == "pending" \
+                and review.get("request_type") in ("ask", "followup", "visit_done"):
+            try:
+                at = datetime.strptime(str(review.get("created_at") or "")[:19], "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                return None
+            now = now or datetime.now(zone)
+            return max(0.0, (now - at.replace(tzinfo=zone)).total_seconds() / 60.0)
+    return None
+
+
 def lesson_line(lesson: dict) -> str:
     """One past-visit lesson as a short line (the same shape as the office's)."""
     line = str(lesson.get("symptom") or "")
@@ -378,6 +403,9 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
         "equipment": " ".join(str(x or "") for x in (job.get("pump_name"), job.get("title"), prop.get("title"),
                                                      _job_notes(prop.get("context")))),
         "asks": len(tech_lines),
+        # The open hand-off has waited 10+ minutes and the tech hasn't been told to call: tell them once.
+        "handoff_timed_out": bool(waiting_on) and (handoff_age_minutes(history) or 0) >= HANDOFF_TIMEOUT_MIN
+                             and not any(HANDOFF_TIMED_OUT[:40] in line for line in manager_lines),
     }
     return prop, system, steady, images, waiting_on, extra
 
@@ -452,6 +480,8 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     tail.append("Tech's question: " + question.strip())
     user = (steady + "\n\n" + "\n\n".join(tail))[:4000]
     lead = []
+    if extra.get("handoff_timed_out"):
+        lead.append(HANDOFF_TIMED_OUT)
     if scada_write:
         lead.append(READ_ONLY_LINE)
     if audio_trouble(question):
