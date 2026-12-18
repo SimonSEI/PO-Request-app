@@ -1133,7 +1133,7 @@ function photosHtml(c){
     : `<div class="pempty">${PH_IC.camera}<span>${all.length ? 'Every photo on this job is hidden. They are still kept below.' : 'No photos yet. Stills from the tech\'s phone show up here.'}</span></div>`;
   const hiddenBlock = hidden.length ? `<details class="fold" style="margin-top:10px"><summary><h4>Hidden photos</h4> <span class="note">${hidden.length} collapsed, still kept</span></summary><div style="margin-top:8px">${grid(hidden)}</div></details>` : '';
   return `<div class="sec"><div class="phead"><h4>Field photos${all.length ? ` <span class="note" style="font-weight:500">${all.length}</span>` : ''}</h4>
-    <span class="note">Click a photo to open it. Hidden ones stay on the job. Nothing here deletes a photo.</span></div>${body}${hiddenBlock}</div>`;
+    <span class="note">The 5 most useful stills show here; the rest are hidden, not deleted. Un-hide one to keep it shown.</span></div>${body}${hiddenBlock}</div>`;
 }
 function flagBtn(p, key, label){
   const on = key === 'for_invoice' ? p.for_invoice : p[key];

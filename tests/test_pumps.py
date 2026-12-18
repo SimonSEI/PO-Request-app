@@ -9819,8 +9819,8 @@ class PhotoApiTest(unittest.TestCase):
         tap = act({'type': 'upload_photo', 'case_id': cid, 'content_base64': self._jpeg((200, 10, 10)), 'source': 'tap',
                    'caption': 'nameplate'})
         self.assertFalse(tap.get_json()['skipped'])
-        listed = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos', headers=self.H).get_json()
-        self.assertEqual(len(listed['photos']), 2)
+        listed = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos?all=1', headers=self.H).get_json()
+        self.assertEqual(len(listed['photos']), 2)  # ?all=1: shown and hidden (only the top 5 are shown)
         self.assertTrue(listed['photos'][0]['url'].startswith('/pumps/api/agent/photos/'))
         img = self.c.get(photo['url'], headers=self.H)
         self.assertEqual(img.status_code, 200)
@@ -9834,8 +9834,10 @@ class PhotoApiTest(unittest.TestCase):
         self.assertEqual([p['id'] for p in invoice], [photo['id']])
         hidden = act({'type': 'set_photo_flags', 'photo_id': tap.get_json()['photo_id'], 'hidden': True, 'reviewed': True})
         self.assertTrue(hidden.get_json()['photo']['hidden'])
-        still = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos', headers=self.H).get_json()['photos']
-        self.assertEqual(len(still), 2)
+        still = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos?all=1', headers=self.H).get_json()['photos']
+        self.assertEqual(len(still), 2)  # hidden is never deleted
+        shown = self.c.get(f'/pumps/api/agent/jobs/{cid}/photos', headers=self.H).get_json()['photos']
+        self.assertNotIn(tap.get_json()['photo_id'], [p['id'] for p in shown])
         self.assertEqual(self.c.delete(f'/pumps/api/agent/photos/{photo["id"]}', headers=self.H).status_code, 405)
         self.assertEqual(act({'type': 'delete_photo', 'photo_id': photo['id']}).status_code, 400)
         office = self.c.get(f'/pumps/api/cases/{cid}').get_json()['case']
