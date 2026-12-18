@@ -21,8 +21,8 @@ from pump_assistant.latency import LatencyLog
 from pump_assistant import argos_request, learning
 from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
 from pump_assistant.library_index import Library
-from pump_assistant.local_ai import (HOLDING_LINE, LocalAI, LocalAIError, answer_question, prime_question,
-                                     wants_pump_manager)
+from pump_assistant.local_ai import (HOLDING_LINE, STILL_WAITING, LocalAI, LocalAIError, answer_question,
+                                     prime_question, wants_pump_manager, without_holding_line)
 from pump_assistant.notes import NoteLedger
 from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
@@ -35,6 +35,24 @@ from pump_assistant.vision import build_vision
 log = logging.getLogger("pump_assistant")
 
 SAVE_FAILED = "I couldn't save that to the job card. Please note it yourself or tell the office."
+OFFICE_UNREACHED = "I couldn't reach the office just now, so call them if it's urgent; your question is saved on the job."
+BASIC_CHECKS = ("the water level at the intake", "the intake screen for debris", "the breaker and the overloads",
+                "the pressure gauge and the tank", "the drive keypad for a fault code")
+
+
+def fallback_line(count: int, told: bool, question: str) -> str:
+    """The canned answer while the model is down, never the same words twice in a row on one job."""
+    if count == 0:
+        return GUARD_FALLBACK if told else QWEN_AND_OFFICE_DOWN
+    heard = " ".join(str(question or "").split())[:90].rstrip(".?! ")
+    check = BASIC_CHECKS[(count - 1) % len(BASIC_CHECKS)]
+    if told:
+        return (f"Got it, \"{heard}\" is on the job for the office. I still can't think it through right now. "
+                f"Next basic check: {check}.")
+    return (f"Got it, \"{heard}\". I still can't think it through or reach the office, so call the office. "
+            f"Next basic check: {check}.")
+
+
 QWEN_AND_OFFICE_DOWN = ("I'm having trouble thinking right now, and I couldn't reach the office either, so call the "
                         "office if it's urgent. While you wait: shut it off and lock out if anything looks unsafe, "
                         "then check the water level, the intake screen, the breaker and the pressure gauge.")
@@ -613,6 +631,8 @@ def create_app(
         except (PumpsError, DisallowedAction, ValueError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
 
+    fallbacks: dict[int, int] = {}  # per job: canned answers said in a row while the model is down
+
     @app.post("/api/reviews")
     async def post_review(request: Request):
         found = _device(request)
@@ -690,9 +710,11 @@ def create_app(
                         handoff = False  # never "Pump Manager is working on it" when it wasn't told
                         if answer == GUARD_FALLBACK:
                             answer = QWEN_AND_OFFICE_DOWN
-                        else:
-                            answer = ("I couldn't reach the office just now. Your question is saved on the job, so "
-                                      "call the office if it's urgent. " + answer)[:400]
+                        else:  # and never "let me check with Pump Manager" either
+                            rest = without_holding_line(answer)
+                            if rest == STILL_WAITING:
+                                rest = "Tell me what you've found so far and I'll give you the next step."
+                            answer = (OFFICE_UNREACHED + " " + rest)[:400]
                     speech.prepare(answer)  # the voice starts on it while it is being saved
                     reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer,
                                                           interim=handoff)
@@ -705,6 +727,7 @@ def create_app(
                     return {"answered": True, "handoff": False, "source": "local_ollama", "saved": False,
                             "webhook": "error" if handoff else "skipped", "elapsed_ms": stats["elapsed_ms"],
                             "message": {"text": text, "role": "manager"}}
+                fallbacks.pop(case_id, None)  # the model is back: the next outage starts with the full line
                 if handoff:
                     flag_later("handoff", case_id=case_id, question=question, answer=answer, device_name=found["name"])
                 if stats["elapsed_ms"] > learning.SLOW_MS:
@@ -729,15 +752,20 @@ def create_app(
             )
         except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
             if local_failed:
-                speech.prepare(QWEN_AND_OFFICE_DOWN)
+                count = fallbacks.get(case_id, 0)
+                fallbacks[case_id] = count + 1
+                text = fallback_line(count, False, question)
+                speech.prepare(text)
                 return {"answered": True, "handoff": False, "source": "fallback", "webhook": "error", "saved": False,
-                        "message": {"text": QWEN_AND_OFFICE_DOWN, "role": "manager"}}
+                        "message": {"text": text, "role": "manager"}}
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
         if not local_failed:
             return saved
         # The model is down: a canned spoken answer now, honest about whether the office was told.
         told = (saved or {}).get("webhook") == "sent"
-        text = GUARD_FALLBACK if told else QWEN_AND_OFFICE_DOWN
+        count = fallbacks.get(case_id, 0)
+        fallbacks[case_id] = count + 1
+        text = fallback_line(count, told, question)
         speech.prepare(text)
         return {**(saved or {}), "answered": True, "handoff": told, "source": "fallback",
                 "message": {"text": text, "role": "manager"}}

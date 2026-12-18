@@ -103,6 +103,8 @@ class SimEngine:
         device = f"Sim {source} {session_id}"
         token = self.app.state.auth.mint(device)
         self.office.open_job(job_id, scenario)
+        if any(f.endswith("_voice_down") or f.startswith("xai_voice") for f in scenario.infra):
+            self.app.state.speech.forget()  # a clip cached by an earlier visit would hide the voice outage
         live = Live(session_id, scenario, job_id, token, device, source)
         live.recent_photos = list(self.office.jobs[job_id].photos)
         self.live[session_id] = live

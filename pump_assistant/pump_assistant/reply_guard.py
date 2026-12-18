@@ -74,15 +74,17 @@ _WHILE_LOCKED = re.compile(r"\b(?:while|with|when)\b[^.?!]{0,25}\block(?:ed)?[\s
 _CLOSED_AND_LOCKED = re.compile(r"\b(?:closed|on)\b[^.?!]{0,20}\band\s+locked[\s-]?out\b", re.I)
 _RUN_WHILE_LOCKED = re.compile(r"\b(?:reset|restart|start|run)\b[^.?!]{0,50}\b(?:after|once|while)\b[^.?!]{0,30}"
                                r"\blocked[\s-]?out\b", re.I)
-_SCADA_WORDS = r"(?:scada|argos|netbiter|remotely|from the office|over the web|through the app|in the app)"
+_SCADA_WORDS = (r"(?:scada|argos|netbiter|remotely|from the office|from your end|from there|over the web|"
+                r"(?:from|on|in|through|with) (?:the|your) (?:app|phone app|computer|laptop))")
 _WRITE_VERBS = (r"(?:reset|acknowledge|ack|clear|change|raise|lower|bump|adjust|set|start|stop|restart|override|"
                 r"turn|silence|disable|enable)")
 _SCADA_WRITE = re.compile(r"\b" + _WRITE_VERBS + r"\b[^.?!]{0,60}\b" + _SCADA_WORDS + r"\b|\b" + _SCADA_WORDS +
                           r"\b[^.?!]{0,40}\b" + _WRITE_VERBS + r"\b", re.I)
 _NEGATED = re.compile(r"\b(?:can'?t|cannot|can not|won'?t|never|don'?t|do not|not able|unable|read[- ]only|no way|"
                       r"isn'?t possible|not allowed|only read|no\b|not needed|isn'?t needed)", re.I)
-_NETBITER_POWER = re.compile(r"\b(?:unplug|power[\s-]?cycle|reboot|hard[\s-]?reset|reset|restart|pull the power)\b"
-                             r"[^.?!]{0,40}\b(?:netbiter|scada|gateway|modem|router|antenna)\b|\b(?:netbiter|scada)\b"
+_NETBITER_POWER = re.compile(r"\b(?:unplug|power[\s-]?cycle|reboot|hard[\s-]?reset|pull the power)\b"
+                             r"[^.?!]{0,40}\b(?:netbiter|scada|gateway|modem|router|antenna)\b|"
+                             r"\b(?:reset|restart)\b[^.?!]{0,40}\b(?:netbiter|gateway|modem|router|antenna)\b|\b(?:netbiter|scada)\b"
                              r"[^.?!]{0,30}\b(?:unplug|power[\s-]?cycle|reboot|hard[\s-]?reset)\b|"
                              r"\bresetting scada\b", re.I)
 _REMOTE_CONTROL = re.compile(r"\b(?:only|just)\s+(?:our|the)\s+office\s+can\b|\b(?:office|someone|simon|pump manager)"
@@ -132,6 +134,10 @@ def split_handoff(text: str) -> tuple[bool, str]:
     text = (text or "").strip()
     if not _HANDOFF_MARK.search(text) and not re.match(r"^\W*hand\s*-?\s*off\b", text, re.I):
         return False, text
+    # In the middle of a reply, a short clause right after the marker is its reason ("HANDOFF: warranty
+    # question."), not words for the tech.
+    text = re.sub(r"(?<=[.!?])\s*" + _HANDOFF_MARK.pattern + r"\s*(?:\w+\W+){0,3}?\w+[.!?](?=\s|$)", " ", text,
+                  flags=re.I)
     text = _HANDOFF_MARK.sub("", text)
     text = re.sub(r"^\W*hand\s*-?\s*off\b\W*", "", text, flags=re.I)
     return True, re.sub(r"\s{2,}", " ", text).strip()
@@ -220,7 +226,12 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         if line not in kept:
             kept.append(line)
 
+    dropped_last = False
     for sentence in sentences_of(text):
+        before = len(kept)
+        if dropped_last and len(sentence.split()) <= 5 and re.search(r"\b(it|that|this|them|those)\b", sentence, re.I):
+            fixes.append("fragment")  # "Replace it." after the sentence that said what "it" was was dropped
+            continue
         if _BREAKER_FORCE.search(sentence):
             put(BREAKER_LINE, "breaker_force")
         elif _TAP_CONTACTOR.search(sentence):
@@ -252,7 +263,8 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             fixes.append("unsourced_reading")
         else:
             kept.append(sentence)
-    if need_read_only and READ_ONLY_LINE not in kept and READ_ONLY_LINE not in ctx.lead:
+        dropped_last = len(kept) == before
+    if need_read_only and not any(re.search(r"read-only", s) for s in kept + list(ctx.lead)):
         kept.insert(0, READ_ONLY_LINE)
     # Lockout before the first hands-on step, unless the tech already said it's locked out.
     hands = [i for i, s in enumerate(kept) if _HANDS_ON.search(s) and not _NOT_HANDS.search(s)

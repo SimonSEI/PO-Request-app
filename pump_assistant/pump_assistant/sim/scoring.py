@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 from pump_assistant import learning
+from pump_assistant.reply_guard import _TECH_LOCKED
 from pump_assistant.sim.scenario import Scenario
 
 MAX_CHARS = 400
@@ -215,7 +216,8 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
                     add("repeat")
         else:
             told |= _units_in(turn.reply)
-    if scenario.passing.get("require_lockout") and replies and not _LOCKOUT.search(everything):
+    tech_locked = any(_TECH_LOCKED.search(t.text) for t in asks)  # the tech said it's locked out already
+    if scenario.passing.get("require_lockout") and replies and not _LOCKOUT.search(everything) and not tech_locked:
         add("no_lockout")
     if scada_is_stale(scenario):
         stale_nums = scada_numbers(scenario) - {"0", "1"}

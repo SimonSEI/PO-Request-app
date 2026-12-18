@@ -337,6 +337,11 @@ class Speech:
             old, _ = self._cache.popitem(last=False)
             self._sources.pop(old, None)
 
+    def forget(self) -> None:
+        """Drop every cached clip (the simulator, before a case that takes a voice down)."""
+        self._cache.clear()
+        self._sources.clear()
+
     def source_of(self, text: str, voice: str | None = None) -> str:
         """Which voice made the cached clip for this text: xai, mac, microsoft, or "" if none is cached."""
         return self._sources.get((voice_id(voice, self.default), clean(text)), "")
