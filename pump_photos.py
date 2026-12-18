@@ -1,7 +1,9 @@
 """Field stills, the tech/Pump Manager thread, and pump-site pins.
 
 Photos are JPEG stills on the Pumps volume (DATA_DIR/pump_photos). Nothing in
-this module deletes a photo, a site pin, or a thread message. A confirmed GPS
+this module deletes a photo, a site pin, or a thread message. Only the TOP_PHOTOS
+best stills of a job are shown (curate); the rest are hidden, never deleted, and
+stay in the job's "Hidden photos" fold. A confirmed GPS
 point updates that pump's one row; it is not a location trail.
 
 Jobber's property address can include coordinates (address.coordinates). When
@@ -29,6 +31,8 @@ THUMB_EDGE = 360
 FINGER_PX = 16
 DEFAULT_DUP_THRESHOLD = 18.0
 DEFAULT_RECENT = 8
+TOP_PHOTOS = 5          # a job shows its 5 most useful stills; the rest are hidden (kept, never deleted)
+BLACK_BRIGHTNESS = 22.0  # mean brightness (0-255) below this: a covered lens or a pocket, never shown on its own
 REVIEW_CAP = 24
 MAX_IMAGE_PIXELS = 40_000_000
 MAX_RAW_BYTES = 12 * 1024 * 1024
@@ -113,6 +117,20 @@ def ensure_tables(conn):
                       reviewed_at TEXT DEFAULT '',
                       reviewer_note TEXT DEFAULT '')''')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_pump_photos_case ON pump_photos(case_id, id)')
+    # Dec 2026: only the best TOP_PHOTOS stills of a job are shown. quality is the still's sharpness (0-1, or -1 for a
+    # black frame); auto_hidden marks what curate hid (it may show it again); kept marks a photo a person un-hid
+    # (always shown); archived marks the stills hidden in the Dec 2026 clear-out (curate leaves them hidden).
+    have = {r[1] for r in conn.execute('PRAGMA table_info(pump_photos)')}
+    for column, kind in (('quality', 'REAL'), ('auto_hidden', 'INTEGER DEFAULT 0'), ('kept', 'INTEGER DEFAULT 0'),
+                         ('archived', 'INTEGER DEFAULT 0')):
+        if column not in have:
+            conn.execute(f'ALTER TABLE pump_photos ADD COLUMN {column} {kind}')
+    conn.execute('CREATE TABLE IF NOT EXISTS pump_photo_migrations (name TEXT PRIMARY KEY, done_at TEXT NOT NULL)')
+    if not conn.execute("SELECT 1 FROM pump_photo_migrations WHERE name='hide_all_2026_12'").fetchone():
+        # The office asked for a clean start (Dec 2026): every still saved so far is hidden, not deleted. A person can
+        # still open the job's "Hidden photos" and un-hide one.
+        conn.execute('UPDATE pump_photos SET hidden=1, archived=1')
+        conn.execute("INSERT INTO pump_photo_migrations (name, done_at) VALUES ('hide_all_2026_12', ?)", (now_text(),))
     conn.execute('CREATE INDEX IF NOT EXISTS idx_pump_photos_reviewed ON pump_photos(reviewed, id)')
     conn.execute('''CREATE TABLE IF NOT EXISTS pump_tech_messages (
                       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,6 +232,19 @@ def is_near_duplicate(a, b, threshold=None):
     return mean_abs_diff(a, b) < (dup_threshold() if threshold is None else threshold)
 
 
+def still_quality(thumb):
+    """Sharpness of a still from its thumbnail, 0 (flat or blurred) to 1 (crisp), or -1 for a black frame."""
+    try:
+        from PIL import Image, ImageFilter, ImageStat
+        image = Image.open(io.BytesIO(thumb)).convert('L')
+    except Exception:  # noqa: BLE001 - an unreadable thumb just isn't ranked up
+        return 0.0
+    if ImageStat.Stat(image).mean[0] < BLACK_BRIGHTNESS:
+        return -1.0
+    edges = ImageStat.Stat(image.filter(ImageFilter.FIND_EDGES)).mean[0]
+    return round(min(edges / 25.0, 1.0), 3)
+
+
 def compress_still(data):
     """JPEG still, thumbnail, width, height, fingerprint. Raises ValueError if it is not a still."""
     from PIL import Image, ImageOps, UnidentifiedImageError
@@ -306,8 +337,11 @@ def get_photo(conn, photo_id):
     return conn.execute('SELECT * FROM pump_photos WHERE id=?', (int(photo_id),)).fetchone()
 
 
-def list_photos(conn, case_id=None, *, for_invoice=False, unreviewed=False, url_for=office_photo_url, limit=300):
+def list_photos(conn, case_id=None, *, for_invoice=False, unreviewed=False, url_for=office_photo_url, limit=300,
+                include_hidden=True):
     where, args = [], []
+    if not include_hidden:
+        where.append('hidden=0')
     if case_id is not None:
         where.append('case_id=?')
         args.append(int(case_id))
@@ -383,9 +417,9 @@ def save_photo(conn, data_dir, *, case_id, raw, device_name='', caption='', sour
     sha = hashlib.sha256(jpeg).hexdigest()
     cur = conn.execute(
         '''INSERT INTO pump_photos (case_id, created_at, device_name, caption, source, width, height, byte_size,
-             sha, fingerprint, lat, lng) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+             sha, fingerprint, lat, lng, quality) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (case_id, created, device_name, caption, source, width, height, len(jpeg), sha,
-         base64.b64encode(finger).decode('ascii'), lat, lng))
+         base64.b64encode(finger).decode('ascii'), lat, lng, still_quality(thumb)))
     photo_id = cur.lastrowid
     folder = os.path.join(_photos_root(data_dir), str(case_id))
     os.makedirs(folder, exist_ok=True)
@@ -397,8 +431,58 @@ def save_photo(conn, data_dir, *, case_id, raw, device_name='', caption='', sour
         fh.write(thumb)
     conn.execute('UPDATE pump_photos SET rel_path=?, thumb_path=? WHERE id=?', (rel.replace(os.sep, '/'),
                                                                                  thumb_rel.replace(os.sep, '/'), photo_id))
+    curate(conn, case_id)
     row = get_photo(conn, photo_id)
     return {'skipped': False, 'photo': photo_public(row, agent_photo_url(photo_id))}
+
+
+def _asked_with(conn, case_id):
+    """Photo ids the tech sent with a question (the stills they meant), from the job's messages and reviews."""
+    ids = set()
+    for table in ('pump_tech_messages', 'pump_photo_reviews'):
+        for row in conn.execute(f"SELECT photo_ids FROM {table} WHERE case_id=? AND photo_ids NOT IN ('', '[]')",
+                                (int(case_id),)):
+            ids.update(i for i in _json_list(row['photo_ids']) if isinstance(i, int))
+    return ids
+
+
+def curate(conn, case_id, keep=TOP_PHOTOS):
+    """Show only a job's `keep` most useful stills and hide the rest (hidden, never deleted). Does not commit.
+
+    Ranked by: a person un-hid it, Pump Manager or the office marked it relevant, the tech sent it with a question
+    (or captioned it), tapped or uploaded rather than an automatic still, then sharpness, then newest. Black frames
+    and near-duplicates of a photo already shown are left out. A photo a person hid stays hidden, and the Dec 2026
+    clear-out's photos stay hidden unless a person un-hides one."""
+    rows = [r for r in conn.execute('SELECT * FROM pump_photos WHERE case_id=? ORDER BY id DESC', (int(case_id),))
+            if (r['kept'] or not r['archived']) and not (r['hidden'] and not r['auto_hidden'] and not r['kept'])]
+    asked = _asked_with(conn, case_id)
+
+    def rank(r):
+        quality = r['quality'] if r['quality'] is not None else 0.0
+        return ((1000 if r['kept'] else 0) + (500 if r['relevant'] else 0)
+                + (50 if r['id'] in asked or (r['caption'] or '').strip() else 0)
+                + (30 if (r['source'] or '') in ('tap', 'upload') else 0)
+                + (-1000 if quality < 0 else 20 * quality), r['id'])
+    chosen, fingers = set(), []
+    for r in sorted(rows, key=rank, reverse=True):
+        must = bool(r['kept'] or r['relevant'])
+        if not must and (len(chosen) >= keep or (r['quality'] is not None and r['quality'] < 0)):
+            continue
+        try:
+            finger = base64.b64decode(r['fingerprint'] or '')
+        except (ValueError, TypeError):
+            finger = b''
+        if not must and finger and any(is_near_duplicate(f, finger) for f in fingers):
+            continue
+        chosen.add(r['id'])
+        if finger:
+            fingers.append(finger)
+    for r in rows:
+        if r['id'] in chosen and r['hidden']:
+            conn.execute('UPDATE pump_photos SET hidden=0, auto_hidden=0 WHERE id=?', (r['id'],))
+        elif r['id'] not in chosen and not r['hidden']:
+            conn.execute('UPDATE pump_photos SET hidden=1, auto_hidden=1 WHERE id=?', (r['id'],))
+    return sorted(chosen)
 
 
 def _flag_bit(value):
@@ -439,8 +523,13 @@ def set_flags(conn, photo_id, *, relevant=None, hidden=None, for_invoice=None, r
     if note_given:
         sets.append('reviewer_note=?')
         args.append(str(note).strip()[:500])
+    if bits['hidden'] is not None:  # a person's choice: un-hidden stays shown, hidden stays hidden
+        sets.append('kept=?')
+        args.append(1 - bits['hidden'])
+        sets.append('auto_hidden=0')
     args.append(row['id'])
     conn.execute(f"UPDATE pump_photos SET {', '.join(sets)} WHERE id=?", args)
+    curate(conn, row['case_id'])
     return photo_public(get_photo(conn, row['id']), agent_photo_url(row['id']))
 
 
