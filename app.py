@@ -3269,7 +3269,8 @@ def dashboard():
                                  pumps_ok=pumps_allowed(),
                                  receivables_ok=receivables_allowed(),
                                  filemaker_ok=filemaker_allowed(),
-                                 vendor_invoices_ok=vendor_invoices_allowed())
+                                 vendor_invoices_ok=vendor_invoices_allowed(),
+                                 quotes_ok=quotes_allowed())
 
 @app.route('/office_admin')
 def office_admin():
@@ -9491,6 +9492,15 @@ DASHBOARD_MENU_TEMPLATE = '''
         </a>
         {% endif %}
 
+        {% if quotes_ok %}
+        <a class="app-card card-green" href="{{ url_for('quotes.page') }}">
+            <div class="card-icon-wrap">🎤</div>
+            <div class="card-title" data-i18n="quotes_title">Quotes</div>
+            <div class="card-desc" data-i18n="quotes_desc">Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.</div>
+            <button class="card-cta" data-i18n="quotes_cta">Open Quotes →</button>
+        </a>
+        {% endif %}
+
         {% if receivables_ok %}
         <a class="app-card card-blue" href="{{ url_for('receivables.page') }}">
             <div class="card-icon-wrap">💵</div>
@@ -9621,7 +9631,7 @@ DASHBOARD_MENU_TEMPLATE = '''
     const greet=h<12?'Good morning':h<17?'Good afternoon':'Good evening';
     document.getElementById('greet-time').textContent=greet;
 
-    const T={en:{greeting:'Welcome back,',hero_sub:'What would you like to do today?',section_label:'Your Applications',po_title:'PO Requests',po_desc:'Submit and manage purchase orders, track invoices, and monitor project costs in real time.',po_cta:'Open PO App →',admin_title:'Admin Panel',admin_desc:'Manage technician accounts, reset passwords, and configure system settings.',admin_cta:'Open Admin →',cm_title:'Community Maintenance',cm_desc:'Enter and review equipment installation data, billing, and community records.',cm_cta:'Open Community →',logout:'Sign Out'},es:{greeting:'Bienvenido de nuevo,',hero_sub:'¿Qué le gustaría hacer hoy?',section_label:'Sus Aplicaciones',po_title:'Solicitudes de PO',po_desc:'Enviar y gestionar órdenes de compra, rastrear facturas y monitorear costos del proyecto.',po_cta:'Abrir App de PO →',admin_title:'Panel Admin',admin_desc:'Gestionar cuentas de técnicos, contraseñas y configuraciones del sistema.',admin_cta:'Abrir Admin →',cm_title:'Mantenimiento Comunitario',cm_desc:'Ingresar y revisar datos de instalación de equipos y facturación.',cm_cta:'Abrir Comunidad →',logout:'Cerrar Sesión'}};
+    const T={en:{greeting:'Welcome back,',hero_sub:'What would you like to do today?',section_label:'Your Applications',po_title:'PO Requests',po_desc:'Submit and manage purchase orders, track invoices, and monitor project costs in real time.',po_cta:'Open PO App →',admin_title:'Admin Panel',admin_desc:'Manage technician accounts, reset passwords, and configure system settings.',admin_cta:'Open Admin →',cm_title:'Community Maintenance',cm_desc:'Enter and review equipment installation data, billing, and community records.',cm_cta:'Open Community →',quotes_title:'Quotes',quotes_desc:'Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.',quotes_cta:'Open Quotes →',logout:'Sign Out'},es:{greeting:'Bienvenido de nuevo,',hero_sub:'¿Qué le gustaría hacer hoy?',section_label:'Sus Aplicaciones',po_title:'Solicitudes de PO',po_desc:'Enviar y gestionar órdenes de compra, rastrear facturas y monitorear costos del proyecto.',po_cta:'Abrir App de PO →',admin_title:'Panel Admin',admin_desc:'Gestionar cuentas de técnicos, contraseñas y configuraciones del sistema.',admin_cta:'Abrir Admin →',cm_title:'Mantenimiento Comunitario',cm_desc:'Ingresar y revisar datos de instalación de equipos y facturación.',cm_cta:'Abrir Comunidad →',quotes_title:'Cotizaciones',quotes_desc:'Diga lo que necesita el trabajo y Quote Processor prepara la cotización en Jobber. Revísela, muéstrela al cliente, envíela o márquela aprobada.',quotes_cta:'Abrir Cotizaciones →',logout:'Cerrar Sesión'}};
     let lang={{ user_lang|tojson }};
     localStorage.setItem('techDashLang',lang);
     function applyLang(l){const t=T[l];document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k]!==undefined)el.textContent=t[k];});const b=document.getElementById('langToggleBtn');if(b){b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';l==='es'?b.classList.add('es-active'):b.classList.remove('es-active');}}
@@ -9870,6 +9880,15 @@ OFFICE_ADMIN_TEMPLATE = '''
             <p>Manage office administrator accounts. Add new administrators or remove existing ones. Each administrator can manage all other administrator accounts.</p>
             <div class="card-buttons">
                 <a href="{{ url_for('manage_office_admins') }}" class="btn btn-primary">Manage Admins</a>
+            </div>
+        </div>
+
+        <!-- Quotes module: what each tech may do -->
+        <div class="card">
+            <h2>🎤 Quotes (Cotizaciones)</h2>
+            <p>Turn "Send to client" and "Client approved" on or off for each technician (new technicians can only save drafts), set who the office alerts go to, and see the scheduling queue and every quote request with its audit log.</p>
+            <div class="card-buttons">
+                <a href="{{ url_for('quotes.admin_page') }}" class="btn btn-primary">Quotes Settings</a>
             </div>
         </div>
     </div>
@@ -39857,6 +39876,20 @@ init_vendor_invoices(app, DB_PATH, data_dir=DATA_DIR, get_christian_email=get_ch
                      jobber_connected=(_pumps_jobber.connected if PUMPS_URL else
                                        lambda: _pumps.jobber_status()['connected']),
                      scheduler_cls=BackgroundScheduler if SCHEDULER_AVAILABLE else None, website_url=WEBSITE_URL)
+
+# Quotes (Cotizaciones): technicians request quotes by voice from their phones; the AI assistant
+# Quote Processor drafts them in Jobber. Uses the Jobber app connected in Pumps (same as Receivables)
+# and sends office emails through send_app_email. See QUOTES_README.md.
+from quotes import init_quotes, quotes_allowed
+init_quotes(app, csrf, DB_PATH, data_dir=DATA_DIR, secret_key=app.secret_key, website_url=WEBSITE_URL,
+            jobber_token=_pumps_jobber.token if PUMPS_URL else _pumps._access_token,
+            jobber_version=_pumps.JOBBER_API_VERSION,
+            jobber_connected=(_pumps_jobber.connected if PUMPS_URL else
+                              lambda: _pumps.jobber_status()['connected']),
+            anthropic_client=(anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+                              if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY else None),
+            notify=send_app_email, log_activity=log_activity,
+            scheduler_cls=BackgroundScheduler if SCHEDULER_AVAILABLE else None)
 
 # Off-site backups (database every few minutes + uploaded files) live in backups.py.
 # Same people as full backup downloads: office, and only Cash Flow users once that list is set.
