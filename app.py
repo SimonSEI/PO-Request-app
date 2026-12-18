@@ -195,6 +195,8 @@ def cleanup_expired_sessions():
 @app.before_request
 def before_request():
     cleanup_expired_sessions()
+    # Persistent cookie (see PERMANENT_SESSION_LIFETIME), not a browser-session
+    # cookie. iOS drops session cookies when a home-screen web app is closed.
     session.permanent = True
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -3225,15 +3227,48 @@ def ratelimit_error(e):
         return redirect(url_for('login'))
     return jsonify({'success': False, 'error': 'Too many requests. Please slow down.'}), 429
 
+# Zero-width characters iOS and Mac autofill sometimes insert into a username.
+# str.strip() already removes spaces, tabs, newlines, and non-breaking spaces.
+_INVISIBLE_USERNAME_CHARS = dict.fromkeys(map(ord, '\u200b\u200c\u200d\ufeff\u2060'), None)
+
+
+def normalize_login_username(raw):
+    """Case-fold a username and drop whitespace or invisible autofill characters."""
+    return (raw or '').translate(_INVISIBLE_USERNAME_CHARS).strip().lower()
+
+
+def _client_ip():
+    """Client address for the activity log. Railway sends it in X-Forwarded-For."""
+    forwarded = (request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+    return (forwarded or request.remote_addr or '')[:80]
+
+
+def _failed_login_details(reason, raw_username, normalized):
+    """Why a sign-in failed. Never includes the password."""
+    ua = (request.headers.get('User-Agent') or '')[:300]
+    parts = [reason, f'ip={_client_ip()}', f'ua={ua}']
+    raw = raw_username or ''
+    if raw != normalized:
+        parts.append('submitted=' + repr(raw[:120]))
+    return ' | '.join(parts)
+
+
 @app.route('/')
 def index():
+    # The home-screen icon opens start_url "/". A signed-in user belongs on
+    # the dashboard; this used to send them to the login page with no logout.
+    if session.get('username'):
+        return redirect(url_for('dashboard'))
     return redirect(url_for('login'))
 
 @app.route('/login', methods=['GET', 'POST'])
 @limiter.limit("10 per minute")
 def login():
+    if request.method == 'GET' and session.get('username'):
+        return redirect(url_for('dashboard'))
     if request.method == 'POST':
-        username = request.form['username'].lower()
+        raw_username = request.form['username']
+        username = normalize_login_username(raw_username)
         password = request.form['password']
 
         conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -3299,7 +3334,15 @@ def login():
             # Redirect all users to the dashboard menu
             return redirect(url_for('dashboard'))
         else:
+            if user:
+                log_name = user[1]
+                reason = 'Wrong password'
+            else:
+                log_name = (username or '(blank)')[:80]
+                reason = 'Unknown username'
             conn.close()
+            log_activity(log_name, 'LOGIN_FAILED', 'session', None,
+                         _failed_login_details(reason, raw_username, username))
             flash('Invalid credentials')
     return render_template_string(LOGIN_TEMPLATE)
 
@@ -14505,6 +14548,7 @@ ACTIVITY_LOG_TEMPLATE = '''
         .action-approved { background: #28a745; color: white; }
         .action-denied { background: #dc3545; color: white; }
         .action-login { background: #17a2b8; color: white; }
+        .action-login-failed { background: #dc3545; color: white; }
         .action-registered { background: #1A5FA6; color: white; }
         .action-bulk { background: #ffc107; color: #000; }
 
