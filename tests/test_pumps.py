@@ -7860,13 +7860,15 @@ Phone # Total $2,543.29
         self.extracts['b-paid1.pdf'] = extraction('bill', '40011', client='Paid Lakes HOA', subtotal=500)
         self.extracts['b-paid2.pdf'] = extraction('bill', '40012', client='Paid Pines HOA', subtotal=300)
         b1, b2 = self.upload('b-paid1.pdf'), self.upload('b-paid2.pdf')
+        # Paid 10 days ago - inside the 60-day "recently paid" list whatever today is (was a fixed Oct 16 2026).
+        recent = (P._today() - P.timedelta(days=10)).isoformat()
         r = self.c.post('/pumps/api/bills_to_pay/paid', json={'case_ids': [b1['case_id'], b2['case_id']],
-                                                              'paid_on': '2026-10-16'}).get_json()
+                                                              'paid_on': recent}).get_json()
         self.assertEqual(r['marked'], 2, r)
         left = {b['case_id'] for g in self.c.get('/pumps/api/bills_to_pay').get_json()['vendors'] for b in g['bills']}
         self.assertFalse({b1['case_id'], b2['case_id']} & left)
         case = self.c.get(f"/pumps/api/cases/{b1['case_id']}").get_json()
-        self.assertEqual((case.get('case') or case).get('vendor_paid_on'), '2026-10-16')
+        self.assertEqual((case.get('case') or case).get('vendor_paid_on'), recent)
         self.assertFalse(self.c.post('/pumps/api/bills_to_pay/paid', json={'case_ids': []}).get_json().get('success', True))
         # Marked paid by mistake: it's in the recently paid list, and Undo puts it back.
         j = self.c.get('/pumps/api/bills_to_pay').get_json()
@@ -8815,7 +8817,8 @@ Phone # Total $2,543.29
         self.extracts['b-psq1.pdf'] = extraction('bill', '41101', client='Paidsearch Lakes', subtotal=200)
         self.extracts['b-psq2.pdf'] = extraction('bill', '41102', client='Paidsearch Pines', subtotal=300)
         a, b = self.upload('b-psq1.pdf'), self.upload('b-psq2.pdf')
-        self.c.post('/pumps/api/bills_to_pay/paid', json={'case_ids': [a['case_id']], 'paid_on': '2026-10-16'})
+        recent = (P._today() - P.timedelta(days=10)).isoformat()   # inside the 60 days, whatever today is
+        self.c.post('/pumps/api/bills_to_pay/paid', json={'case_ids': [a['case_id']], 'paid_on': recent})
         # Paid long ago: not in the last 60 days, but found by the search.
         self.c.post('/pumps/api/bills_to_pay/paid', json={'case_ids': [b['case_id']], 'paid_on': '2025-01-10'})
         found = lambda q='': [x['case_id'] for x in self.c.get(f'/pumps/api/bills_to_pay/paid_list?q={q}').get_json()['paid']]
