@@ -521,5 +521,59 @@ class PagesTest(Base):
         self.assertEqual(self.q('SELECT request_id FROM quote_photos WHERE id=?', pid)[0]['request_id'], rid)
 
 
+class VoiceTest(unittest.TestCase):
+    def _pick(self, **env):
+        import subprocess
+        e = {k: v for k, v in os.environ.items()
+             if k not in ('QUOTES_STT_API_KEY', 'QUOTES_STT_URL', 'QUOTES_STT_MODEL', 'GROQ_API_KEY',
+                          'XAI_API_KEY', 'OPENAI_API_KEY')}
+        e.update(env)
+        code = 'import quotes as Q; print(Q.STT_PROVIDER, Q.STT_URL, Q.STT_MODEL, Q.stt_configured())'
+        out = subprocess.run([sys.executable, '-c', code], env=e, capture_output=True, text=True,
+                             cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        return out.stdout.strip().splitlines()[-1].split()
+
+    def test_provider_is_picked_from_the_keys_that_are_set(self):
+        self.assertEqual(self._pick(), ['https://api.groq.com/openai/v1/audio/transcriptions', 'whisper-large-v3', 'False'])
+        self.assertEqual(self._pick(XAI_API_KEY='x'), ['xai', 'https://api.x.ai/v1/stt', 'grok-voice-transcribe-2.0', 'True'])
+        self.assertEqual(self._pick(XAI_API_KEY='x', GROQ_API_KEY='g')[:3],
+                         ['groq', 'https://api.groq.com/openai/v1/audio/transcriptions', 'whisper-large-v3'])
+        self.assertEqual(self._pick(OPENAI_API_KEY='o')[:3],
+                         ['openai', 'https://api.openai.com/v1/audio/transcriptions', 'gpt-4o-transcribe'])
+        self.assertEqual(self._pick(XAI_API_KEY='x', OPENAI_API_KEY='o')[0], 'xai')
+
+    def test_xai_request_shape_and_regional_language(self):
+        sent = {}
+
+        class Resp:
+            status_code = 200
+            headers = {}
+            text = ''
+
+            def json(self):
+                return {'text': ' Cambiar dos válvulas ', 'language': 'es-mx'}
+
+        def post(url, headers=None, data=None, files=None, timeout=None):
+            sent.update(url=url, headers=headers, data=data, files=files)
+            return Resp()
+
+        saved = (Q.STT_PROVIDER, Q.STT_API_KEY, Q.STT_URL, Q.STT_MODEL, Q.STT_LANGUAGE, Q.http_requests.post)
+        try:
+            Q.STT_PROVIDER, Q.STT_API_KEY, Q.STT_URL = 'xai', 'k', 'https://api.x.ai/v1/stt'
+            Q.STT_MODEL, Q.STT_LANGUAGE, Q.http_requests.post = 'grok-voice-transcribe-2.0', '', post
+            out = Q.transcribe(b'abc', 'speech.webm', 'audio/webm')
+        finally:
+            (Q.STT_PROVIDER, Q.STT_API_KEY, Q.STT_URL, Q.STT_MODEL, Q.STT_LANGUAGE, Q.http_requests.post) = saved
+        self.assertEqual(out, {'text': 'Cambiar dos válvulas', 'language': 'es'})
+        self.assertEqual(sent['url'], 'https://api.x.ai/v1/stt')
+        self.assertEqual(sent['headers']['Authorization'], 'Bearer k')
+        names = [k for k, _ in sent['data']]
+        self.assertEqual(names[0], 'model')
+        self.assertIn('keyterm', names)
+        self.assertNotIn('prompt', names)
+        self.assertTrue(all(len(v) <= 50 for k, v in sent['data'] if k == 'keyterm'))
+        self.assertIn('file', sent['files'])
+
+
 if __name__ == '__main__':
     unittest.main()

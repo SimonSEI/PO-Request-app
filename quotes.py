@@ -63,17 +63,34 @@ MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_PHOTO_BYTES = 15 * 1024 * 1024
 MAX_PHOTOS = 12
 
-# Speech to text: any OpenAI-compatible /audio/transcriptions endpoint. Default: Groq's
-# Whisper large-v3 (fast, robust to accents and Spanish/English mixed in one sentence).
-_GROQ_KEY = os.environ.get('GROQ_API_KEY', '')
-_OPENAI_KEY = os.environ.get('OPENAI_API_KEY', '')
-STT_API_KEY = os.environ.get('QUOTES_STT_API_KEY', '') or _GROQ_KEY or _OPENAI_KEY
-STT_URL = os.environ.get('QUOTES_STT_URL', '') or (
-    'https://api.openai.com/v1/audio/transcriptions' if (_OPENAI_KEY and not _GROQ_KEY
-                                                          and not os.environ.get('QUOTES_STT_API_KEY'))
-    else 'https://api.groq.com/openai/v1/audio/transcriptions')
-STT_MODEL = os.environ.get('QUOTES_STT_MODEL', '') or (
-    'gpt-4o-transcribe' if 'api.openai.com' in STT_URL else 'whisper-large-v3')
+# Speech to text. Picked from the keys that are set, first match wins:
+#   QUOTES_STT_API_KEY (+ QUOTES_STT_URL / QUOTES_STT_MODEL): any OpenAI-compatible /audio/transcriptions
+#   GROQ_API_KEY: Groq's Whisper large-v3 (fast, robust to accents and mixed Spanish/English)
+#   XAI_API_KEY: xAI's grok-voice-transcribe-2.0 (the same key Pumps' Grok uses; follows language switches)
+#   OPENAI_API_KEY: OpenAI's gpt-4o-transcribe
+_GROQ_KEY = os.environ.get('GROQ_API_KEY', '').strip()
+_XAI_KEY = os.environ.get('XAI_API_KEY', '').strip()
+_OPENAI_KEY = os.environ.get('OPENAI_API_KEY', '').strip()
+_STT_KEY = os.environ.get('QUOTES_STT_API_KEY', '').strip()
+if _STT_KEY:
+    STT_PROVIDER, STT_API_KEY = 'custom', _STT_KEY
+elif _GROQ_KEY:
+    STT_PROVIDER, STT_API_KEY = 'groq', _GROQ_KEY
+elif _XAI_KEY:
+    STT_PROVIDER, STT_API_KEY = 'xai', _XAI_KEY
+elif _OPENAI_KEY:
+    STT_PROVIDER, STT_API_KEY = 'openai', _OPENAI_KEY
+else:
+    STT_PROVIDER, STT_API_KEY = '', ''
+STT_URL = os.environ.get('QUOTES_STT_URL', '').strip() or {
+    'xai': 'https://api.x.ai/v1/stt',
+    'openai': 'https://api.openai.com/v1/audio/transcriptions',
+}.get(STT_PROVIDER, 'https://api.groq.com/openai/v1/audio/transcriptions')
+if STT_PROVIDER != 'custom' and 'api.x.ai' in STT_URL:
+    STT_PROVIDER = 'xai'
+STT_MODEL = os.environ.get('QUOTES_STT_MODEL', '').strip() or (
+    'grok-voice-transcribe-2.0' if STT_PROVIDER == 'xai'
+    else 'gpt-4o-transcribe' if 'api.openai.com' in STT_URL else 'whisper-large-v3')
 STT_LANGUAGE = os.environ.get('QUOTES_STT_LANGUAGE', '').strip()   # unset = detect (best for mixed speech)
 # Steers spelling toward our words. Bilingual on purpose: Whisper keeps code-switching when the prompt does.
 STT_PROMPT = os.environ.get('QUOTES_STT_PROMPT', '') or (
@@ -81,6 +98,12 @@ STT_PROMPT = os.environ.get('QUOTES_STT_PROMPT', '') or (
     "de una pulgada, 6 pop-ups, popis, rotores, rotors, spray heads, nozzles, boquillas, drip, goteo, 50 ft of "
     "wire, 50 pies de cable, alambre, solenoide, controller, timer, reloj, backflow, PVC, cople, codo, tee, "
     "zona, válvula maestra, Rain Bird, Hunter, Toro, two men four hours, dos hombres cuatro horas.")
+
+# xAI takes key terms (each at most 50 characters) instead of a prompt.
+STT_KEYTERMS = [t.strip() for t in (os.environ.get('QUOTES_STT_KEYTERMS', '') or (
+    'pop-up, popis, rotor, rotores, spray head, nozzle, boquilla, drip, goteo, válvula, valve, solenoide, '
+    'controller, reloj, backflow, PVC, cople, codo, zona, válvula maestra, Rain Bird, Hunter, Toro, '
+    'cotización, Stahlman-England')).split(',') if t.strip()][:100]
 
 JOBBER_GQL = 'https://api.getjobber.com/api/graphql'
 
@@ -1060,12 +1083,19 @@ def stt_configured():
 def transcribe(audio, filename='speech.webm', content_type='audio/webm'):
     """{'text', 'language'} for a recording. Raises RuntimeError when the speech service fails."""
     if not stt_configured():
-        raise RuntimeError('Voice is not set up yet (QUOTES_STT_API_KEY / GROQ_API_KEY). Type the request instead.')
-    verbose = 'whisper' in STT_MODEL
-    data = {'model': STT_MODEL, 'prompt': STT_PROMPT, 'temperature': '0',
-            'response_format': 'verbose_json' if verbose else 'json'}
-    if STT_LANGUAGE:
-        data['language'] = STT_LANGUAGE
+        raise RuntimeError('Voice is not set up yet (XAI_API_KEY, GROQ_API_KEY or QUOTES_STT_API_KEY). '
+                           'Type the request instead.')
+    if STT_PROVIDER == 'xai':
+        # A list of pairs so key terms can repeat; requests puts these before the file, as xAI requires.
+        data = [('model', STT_MODEL)] + [('keyterm', t[:50]) for t in STT_KEYTERMS]
+        if STT_LANGUAGE:
+            data.append(('language', STT_LANGUAGE))
+    else:
+        verbose = 'whisper' in STT_MODEL
+        data = {'model': STT_MODEL, 'prompt': STT_PROMPT, 'temperature': '0',
+                'response_format': 'verbose_json' if verbose else 'json'}
+        if STT_LANGUAGE:
+            data['language'] = STT_LANGUAGE
     last = ''
     for attempt in range(3):
         try:
@@ -1083,7 +1113,8 @@ def transcribe(audio, filename='speech.webm', content_type='audio/webm'):
             raise RuntimeError(f'Speech service said HTTP {r.status_code}: {r.text[:200]}')
         out = r.json()
         text = (out.get('text') or '').strip()
-        return {'text': text, 'language': _LANG_NAMES.get(str(out.get('language') or '').lower(), '')}
+        lang = str(out.get('language') or '').lower()
+        return {'text': text, 'language': _LANG_NAMES.get(lang) or _LANG_NAMES.get(lang.split('-')[0], '')}
     raise RuntimeError(f'Speech service is not answering ({last}). Your recording is kept; try again.')
 
 
