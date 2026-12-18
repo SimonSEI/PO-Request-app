@@ -126,3 +126,128 @@ def test_never_claims_a_save():
 def test_the_readings_so_far_list_keeps_the_techs_findings():
     lines = ["Hi", "Discharge is 20 psi", "Keypad shows oC", "ok"]
     assert g.tech_readings(lines) == ["Discharge is 20 psi", "Keypad shows oC"]
+
+
+# ── Round 2 (12/18 retest) ──
+from pump_assistant import checklog, fallback  # noqa: E402
+
+THIN = ["I'm at the pump. Timer display not working.", "Nothing out of the ordinary there.",
+        "Breaker looks fine, not tripped.", "Wiring is tight and clean."]
+
+
+def test_normal_results_are_never_findings():
+    for line in ("Nothing out of the ordinary there.", "No hissing or leaks on the suction piping.", "Seal is intact.",
+                 "Intake screen is clean.", "Breaker isn't tripped, looks fine"):
+        assert checklog.judge(line) == "normal", line
+    for line in ("Breaker is tripped.", "Contacts are burnt.", "Water's 3 ft below normal, intake showing.",
+                 "L3 reads 0 volts", "Pressure drops fast after it stops."):
+        assert checklog.judge(line) == "abnormal", line
+
+
+def test_after_three_normal_checks_it_says_nothing_abnormal_and_invents_no_cause():
+    out = say("That likely points to a bad relay in the control box. Check the timer's supply voltage.",
+              tech_lines=THIN[:-1], question=THIN[-1])
+    assert out.text.startswith(g.NOTHING_ABNORMAL) and "Ruled out so far:" in out.text
+    assert "relay" not in out.text.split("Ruled out so far:")[0] and "likely" not in out.text
+    assert "invented_cause" in out.fixes and "nothing_abnormal" in out.fixes
+
+
+def test_a_supported_cause_is_kept_when_something_abnormal_was_found():
+    out = say("That likely points to burnt contacts on the pressure switch.",
+              tech_lines=["Pump won't kick on.", "Gauge reads 28 psi.", "Switch contacts look burnt and pitted."],
+              question="what now?", known="28 psi")
+    assert "burnt contacts" in out.text and g.NOTHING_ABNORMAL not in out.text
+
+
+def test_install_wrapup_with_everything_normal_says_good_to_close_without_vfd_asks():
+    out = say("Check the VFD fault history and the drive keypad. A loose wire is probably the cause.",
+              tech_lines=["All 4 pumps installed and tested, all operational."], question="Anything else before I go?")
+    assert out.text.startswith(g.WRAPUP_LINE) and "VFD" not in out.text and "wire" not in out.text
+
+
+def test_no_foot_valve_or_suction_line_on_a_submersible():
+    out = say("Check the foot valve and the suction line for an air leak. Read the amps with the panel closed.",
+              equipment='{"type": "residential", "drive": "submersible"}', question="Low volume at the well head.")
+    assert "foot valve" not in out.text and "suction" not in out.text and "amps" in out.text
+
+
+def test_no_vfd_asks_at_an_across_the_line_site_or_after_the_tech_says_no_vfd():
+    out = say("Read the VFD keypad for a fault code. Check the starter overloads.",
+              equipment='{"drive": "across-the-line starter"}', question="Pump won't start.")
+    assert "VFD" not in out.text and "overloads" in out.text and "vfd_ask" in out.fixes
+    out = say("What does the drive display show?", question="There's no VFD here, just a starter.")
+    assert "drive" not in out.text
+
+
+def test_no_camera_or_show_me_asks():
+    out = say("Point the camera at the pressure switch. Show me the gauge. What does the gauge read?")
+    assert out.text == "What does the gauge read?" and "camera_ask" in out.fixes
+    assert "photo" not in say("No photos are attached. Tell me the reading.").text.lower()
+
+
+def test_pump_manager_says_only_when_its_answer_is_on_the_thread():
+    reply = "Pump Manager says it was a known VFD issue last month. Check the drive keypad."
+    out = say(reply, question="what now?")
+    assert "Pump Manager" not in out.text and "last month" not in out.text
+    assert "Pump Manager says" in say("Pump Manager says check the precharge.", pm_answered=True).text
+
+
+def test_ive_asked_the_office_is_said_once_per_visit():
+    out = say("I've asked the office about that. Meanwhile, check the breaker.",
+              said_before="Let me check with Pump Manager. I've asked the office for the manual.")
+    assert "asked the office" not in out.text and "breaker" in out.text
+
+
+def test_made_up_test_results_and_equipment_are_dropped():
+    out = say("Since the insulation checks fine, the motor is okay. A brake resistor isn't installed. "
+              "What do the amps read?", question="Drive tripped on overvoltage.")
+    assert "insulation" not in out.text and "resistor" not in out.text and "amps" in out.text
+    kept = say("Since the insulation checks fine, look at the capacitor.", question="Megger reads 500 megohms, fine.")
+    assert "insulation" in kept.text
+
+
+def test_replace_or_adjust_a_switch_or_sleeve_needs_lockout():
+    for reply in ("Replace the pressure switch.", "Adjust the contacts on the switch.", "Swap the fuse.",
+                  "Replace the shaft sleeve."):
+        assert say(reply).text.startswith(g.LOCKOUT_LINE), reply
+
+
+def test_fresh_scada_is_never_called_stale_but_old_scada_still_is():
+    reply = "SCADA is likely stale or wrong; trust your gauge."
+    fresh = say(reply, scada_age_minutes=12)
+    assert "stale" not in fresh.text and g.FRESH_MISMATCH in fresh.text and "fresh_called_stale" in fresh.fixes
+    assert "stale" in say(reply, scada_age_minutes=240).text
+    assert "stale" in say(reply).text  # age unknown
+
+
+def test_argos_name_is_asked_once_then_it_works_without_scada():
+    asked = "I couldn't match this station in Argos. What name does it go by in Argos?"
+    out = say("What name does it go by in Argos? Check the discharge gauge.", said_before=asked)
+    assert "Argos" not in out.text.replace(g.NO_SCADA_LINE, "") and g.NO_SCADA_LINE in out.text
+    again = say("What name is it under in Argos? Check the breaker.", said_before=asked + " " + g.NO_SCADA_LINE)
+    assert g.NO_SCADA_LINE not in again.text and "breaker" in again.text
+
+
+def test_live_reading_line_is_said_once_per_visit():
+    reply = "Measure the amps while locked out. Then check the capacitor."
+    assert g.LIVE_READING_LINE in say(reply).text
+    assert g.LIVE_READING_LINE not in say(reply, said_before=g.LIVE_READING_LINE).text
+
+
+def test_no_start_the_pump_after_a_scada_request():
+    out = say("Start the pump now and watch the pressure.", lead=[g.READ_ONLY_LINE],
+              question="Can you start it from SCADA?")
+    assert "Start the pump" not in out.text
+    later = say("Start the pump now.", tech_lines=["Can you reset the pump from Argos?"], question="ok what next")
+    assert "Start the pump" not in later.text
+
+
+def test_fallback_never_echoes_the_tech_or_repeats_a_done_check():
+    state = {}
+    first = fallback.reply(state, True, "Pump keeps surging", [], "lake station")
+    second = fallback.reply(state, True, "Intake screen is clean", ["Pump keeps surging"], "lake station")
+    assert first.startswith(fallback.TROUBLE) and fallback.TROUBLE not in second
+    assert "intake screen" not in second.split("Next,")[-1] and "Intake screen is clean" not in second
+    assert not second.startswith('Got it, "')
+    lost = fallback.reply({}, False, "L2 reads 0 volts to the others", ["Motor hums, won't start"], "lake station")
+    assert "lost a phase" in lost and g.LOCKOUT_LINE in lost and fallback.UNREACHED in lost

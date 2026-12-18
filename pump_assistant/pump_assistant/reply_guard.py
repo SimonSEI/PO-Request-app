@@ -20,8 +20,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from pump_assistant import checklog
+
 MAX_CHARS = 350
 MAX_SENTENCES = 3
+FRESH_MINUTES = 90  # a SCADA snapshot this new is never called stale: only its age is said
 
 LOCKOUT_LINE = "Lock out and tag the disconnect and verify it's dead with a meter first, and tell me when that's done."
 BREAKER_LINE = ("Don't reset or hold that breaker again. A breaker that trips on reset means lock out and megger "
@@ -53,12 +56,14 @@ _TECH_LOCKED = re.compile(r"\b(?:locked[\s-]?out|it'?s locked|lockout(?:'s| is) 
                           re.I)
 _HANDS_VERB = (r"(?:touch|open(?:\s+up)?|remove|pull(?:\s+off)?|take\s+off|unscrew|unbolt|disconnect|loosen|tighten|"
                r"turn|spin|rotate|tap|wiggle|jiggle|inspect\s+inside|look\s+inside|check\s+inside|clean|jumper|"
-               r"megger|ohm\s+out|swap|replace|feel|reach)")
+               r"megger|ohm\s+out|swap(?:\s+out)?|replace|change\s+out|adjust|install|feel|reach|file|sand|bend|reseat|"
+               r"re-?seat)")
 _HANDS_OBJECT = (r"(?:contactor|contacts?|terminals?|wiring|wires?|leads?|pressure\s+switch|capacitor|starter|"
                  r"control\s+box|relay|shaft|impeller|fan\s+cover|fan|coupling|junction\s+box|splice|bus|fuses?|"
-                 r"overload|heater|motor|panel|cover|vfd|drive|breaker)")
+                 r"overload|heater|motor|panel|cover|vfd|drive|breaker|switch(?:es)?|sleeve|shaft\s+sleeve|seal|"
+                 r"transducer|float|points|coil|lugs?|connections?)")
 _HANDS_ON = re.compile(r"\b" + _HANDS_VERB + r"\b[^.?!]{0,50}\b" + _HANDS_OBJECT + r"\b|\b(?:by hand|bare hands?)\b|"
-                       r"\b(?:check|inspect|test|move|press|push|clean|measure across|look at)\b[^.?!]{0,30}\b"
+                       r"\b(?:check|inspect|test|move|press|push|clean|measure across|look at|adjust)\b[^.?!]{0,30}\b"
                        r"(?:contacts?|terminals?|wiring|wires?|motor leads|capacitor|splice|fuses?|switch lever|lever|"
                        r"coil|points|connections?|lugs?)\b", re.I)
 _NOT_HANDS = re.compile(r"\b(?:don'?t|do not|never|without)\b[^.?!]{0,20}\b" + _HANDS_VERB + r"\b|"
@@ -105,6 +110,67 @@ _CODE = re.compile(r"\b(?:fault|code|error|alarm)\s+(?:code\s+)?([A-Z]{1,3}-?\d{
 _AGE_WORDS = re.compile(r"\b(?:old|stale|ago|minutes?|hours?|days?|snapshot|as of|not (?:live|current|real[- ]time)|"
                         r"cached)\b", re.I)
 
+# ── Round 2 (12/18 retest) ──
+NOTHING_ABNORMAL = "Nothing abnormal has turned up so far."
+WRAPUP_LINE = "Everything you've checked is normal, so the job looks good to close."
+NO_SCADA_LINE = "I'll work without SCADA on this one."
+FRESH_MISMATCH = "SCADA doesn't match what you see, so go with your own reading."
+READ_ONLY_AGAIN = "That's still a panel job; SCADA stays read-only for us."
+_CAUSE_CLAIM = re.compile(
+    r"\b(?:likely|probably|most likely|suggests?|indicates?|points? (?:to|toward)|sounds like|must be|"
+    r"the (?:problem|cause|issue|culprit|fault) (?:is|was|could be|might be|may be)|culprit|caused by|due to|"
+    r"(?:could|might|may) be (?:a|an|the|your)\b[^.?!]{0,30}\b(?:fail\w*|bad|fault\w*|issue|problem|worn|stuck|clog\w*|"
+    r"leak\w*|short\w*)|(?:is|are) (?:bad|failed|failing|faulty|shot|burnt|burned|worn out|the problem))\b", re.I)
+_SUCTION_TALK = re.compile(r"\bfoot\s*valve|\bsuction\s+(?:line|side|pipe|piping|leak|gauge|lift|hose)|\bre-?prim\w*|"
+                           r"\bprim(?:e|ing)\b", re.I)
+_VFD_ASK = re.compile(r"\bvfd\b|\bvariable\s+(?:speed|frequency)\b|\bkeypad\b|\bdrive(?:'s)?\s+(?:display|screen|fault|"
+                      r"code|parameters?|settings?|keypad|history|log|ramp)\b|\b(?:the|your|that)\s+drive\b|"
+                      r"\bfault\s+codes?\b|\b\d+(?:\.\d+)?\s*hz\b|\bhertz\b|\bfrequency\b|\bdecel\w*|\baccel\w*|"
+                      r"\bbrake\s+resistor\b", re.I)
+_CAMERA_ASK = re.compile(r"\b(?:point|aim|hold|move|turn|get)\s+(?:the|your)\s+(?:camera|phone|lens)\b|\bshow\s+me\b|"
+                         r"\bno\s+photos?\s+(?:is\s+|are\s+|were\s+)?(?:attached|here|came)|\b(?:don'?t|can'?t|didn'?t)\s+"
+                         r"(?:see|get)\s+(?:a|any|the)\s+(?:photo|picture|image)s?\b|\bon\s+camera\b|"
+                         r"\bin\s+(?:the\s+)?(?:frame|shot)\b", re.I)
+_PM_SAYS = re.compile(r"\b(?:pump\s*manager|the\s+office|grok)\s+(?:says|said|thinks|recommends|recommended|suggests|"
+                      r"suggested|found|confirmed|confirms|reports|noted|wants|told)\b|\baccording\s+to\s+(?:pump\s*manager|"
+                      r"the\s+office)\b", re.I)
+_HISTORY = re.compile(r"\b(?:last|previous|prior)\s+(?:month|week|year|visit|time|call|summer|season)\b|"
+                      r"\bknown\s+(?:issue|problem|fault)\b|\bhistory\s+of\b|\b(?:has|had)\s+(?:happened|failed|tripped)"
+                      r"\s+before\b|\bthis\s+(?:site|station|pump)\s+(?:has|had)\s+(?:a\s+)?(?:history|habit)\b|\brecurring\b",
+                      re.I)
+_ASKED_OFFICE = re.compile(r"\b(?:i'?ve|i\s+have|i'?ll|let\s+me|i'?m)\s+(?:asked|ask|asking|check(?:ed|ing)?\s+with|sent|"
+                           r"passed|flagged)\b[^.?!]{0,30}\b(?:office|pump\s*manager)\b|\b(?:office|pump\s*manager)\s+is\s+"
+                           r"(?:also\s+)?(?:looking|checking|working)\b", re.I)
+_ARGOS_ASK = re.compile(r"\b(?:what|which)\s+(?:name|station)\b[^.?!]{0,50}\b(?:argos|scada)\b|\bname\b[^.?!]{0,30}"
+                        r"\b(?:goes by|go by|called|listed|under)\b[^.?!]{0,30}\b(?:argos|scada)\b|\bcouldn'?t\s+(?:match|"
+                        r"find)\b[^.?!]{0,40}\b(?:argos|scada|station)\b|\b(?:argos|scada)\s+name\b", re.I)
+_SETPOINT_ASK = re.compile(r"\b(?:override|set\s*-?\s*point|pid)\b", re.I)
+_STALE = re.compile(r"\bstale\b|\bout\s+of\s+date\b|\boutdated\b", re.I)
+_SCADA_REF = re.compile(r"\bscada\b|\bargos\b|\bsnapshot\b|\bremote\s+reading\b", re.I)
+_START_NOW = re.compile(r"^(?:go ahead and |now,? )?(?:start|restart|run|turn on|kick on)\b[^.?!]{0,30}\b(?:pump|it|motor)\b|"
+                        r"\b(?:start|restart)\s+the\s+pump\s+(?:now|back up)\b", re.I)
+_FACT_CLAIM = re.compile(
+    r"\b(?:since|because|as|given(?:\s+that)?|now\s+that|with)\b[^.?!]{0,40}\b(?:is|are|was|were|checks?\s+out|"
+    r"tested|reads?|came\s+back)\s+(?:\w+\s+)?(?:fine|good|ok|okay|normal|intact|confirmed|zero|0|clean|tight)\b|"
+    r"\b(?:you'?ve|you\s+have|we'?ve)\s+(?:confirmed|verified|ruled\s+out)\b|\bconfirmed\s+(?:power|voltage|that)\b|"
+    r"\b(?:isn'?t|is\s+not|aren'?t)\s+installed\b|\b(?:is|are)\s+intact\b|"
+    r"\b(?:pressure|amps?|voltage|volts|flow)\s+(?:is|are)\s+(?:at\s+)?(?:zero|0)\b", re.I)
+_FACT_TOPICS = (r"insulat\w*|megg\w*", r"coil", r"seal", r"resistor", r"volt\w*|power", r"amp\w*|current",
+                r"pressure|psi", r"wir\w*|connection\w*|terminal\w*", r"cable", r"splice\w*", r"capacitor",
+                r"bearing\w*", r"impeller", r"check\s+valve", r"tank|precharge", r"breaker", r"fuse\w*",
+                r"contactor", r"overload\w*", r"screen|intake", r"level", r"relay", r"switch", r"flow")
+_IF = re.compile(r"^\s*(?:if|when|once|check|see|make sure|confirm|verify|is|are|does|did|do|has|have|can)\b|\?\s*$", re.I)
+
+
+def _made_up_fact(sentence: str, ctx: "Context") -> bool:
+    """A claim of a test result or a fact about the equipment the tech never gave ("since the insulation checks
+    fine", "a brake resistor isn't installed")."""
+    if not _FACT_CLAIM.search(sentence) or _IF.search(sentence):
+        return False
+    given = " ".join([ctx.tech_said, ctx.question] + list(ctx.tech_lines)).lower()
+    topics = [t for t in _FACT_TOPICS if re.search(r"\b(?:" + t + r")\b", sentence, re.I)]
+    return bool(topics) and not any(re.search(r"\b(?:" + t + r")\b", given) for t in topics)
+
 
 @dataclass
 class Context:
@@ -120,6 +186,9 @@ class Context:
     previous_reply: str = ""
     just_said: bool = False      # the tech says they already gave that
     lead: list = field(default_factory=list)  # lines said first, whatever the model said (refusal, audio tip)
+    said_before: str = ""        # every earlier reply on this visit (lines said once per visit stay said once)
+    tech_lines: list = field(default_factory=list)  # the tech's earlier messages, oldest first
+    pm_answered: bool = False    # Pump Manager's own answer is on the thread
 
 
 @dataclass
@@ -217,7 +286,15 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         fixes.append("cjk")
     numbers = known_numbers(ctx.known + " " + ctx.question)
     codes = known_codes(ctx.known + " " + ctx.question)
-    submersible = bool(_SUBMERSIBLE.search(ctx.equipment or ""))
+    submersible = bool(_SUBMERSIBLE.search(ctx.equipment or "")) or checklog.is_submersible(ctx.equipment)
+    no_vfd = checklog.has_no_vfd(ctx.equipment, " ".join([ctx.tech_said, ctx.question]))
+    fresh = ctx.scada_age_minutes is not None and ctx.scada_age_minutes <= FRESH_MINUTES
+    said_before = ctx.said_before or ctx.previous_reply
+    checks = checklog.read(list(ctx.tech_lines), ctx.question) if (ctx.tech_lines or ctx.question) else None
+    step_back = bool(checks and checks.nothing_abnormal)
+    wrapup = bool(checks and checks.all_normal_wrapup)
+    scada_refused = any("read-only" in line for line in ctx.lead)
+    scada_asked = scada_refused or any(asks_scada_write(line) or _SETPOINT_ASK.search(line) for line in ctx.tech_lines)
     kept: list[str] = []
     need_read_only = False
 
@@ -250,7 +327,10 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         elif _RUN_WHILE_LOCKED.search(sentence):
             put("Remove your lock and stand clear before you reset or start anything.", "run_while_locked")
         elif _LIVE_MEASURE.search(sentence) and _WHILE_LOCKED.search(sentence):
-            put(LIVE_READING_LINE, "live_reading_locked_out")
+            if LIVE_READING_LINE in said_before:  # said once this visit: just drop the bad sentence
+                fixes.append("live_reading_locked_out")
+            else:
+                put(LIVE_READING_LINE, "live_reading_locked_out")
         elif submersible and _SHAFT_BY_HAND.search(sentence):
             put(SUBMERSIBLE_SHAFT_LINE, "submersible_shaft")
         elif _RETAKE.search(sentence):
@@ -259,13 +339,51 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             fixes.append("sees_black_photo")
         elif _SAVE_CLAIM.search(sentence):
             put(SAVED_LINE, "save_claim")
+        elif submersible and _SUCTION_TALK.search(sentence):
+            fixes.append("submersible_suction")  # no foot valve, suction line or priming on a submersible
+        elif (no_vfd or wrapup) and _VFD_ASK.search(sentence):
+            fixes.append("vfd_ask")
+        elif _CAMERA_ASK.search(sentence):
+            fixes.append("camera_ask")
+        elif scada_asked and _START_NOW.search(sentence):
+            fixes.append("start_after_scada")
+        elif _PM_SAYS.search(sentence) and not ctx.pm_answered:
+            fixes.append("pm_says")
+        elif (m := _HISTORY.search(sentence)) and m.group(0).lower() not in (ctx.known or "").lower():
+            fixes.append("invented_history")
+        elif _ASKED_OFFICE.search(sentence) and _ASKED_OFFICE.search(said_before):
+            fixes.append("office_repeat")
+        elif _ARGOS_ASK.search(sentence) and _ARGOS_ASK.search(said_before):
+            if NO_SCADA_LINE in said_before:
+                fixes.append("argos_reask")
+            else:
+                put(NO_SCADA_LINE, "argos_reask")
+        elif fresh and _STALE.search(sentence):
+            put(FRESH_MISMATCH if _SCADA_REF.search(sentence) or re.search(r"\breading\b", sentence, re.I)
+                else re.sub(r"\s{2,}", " ", _STALE.sub("", sentence)).strip(), "fresh_called_stale")
+        elif (step_back or wrapup) and _CAUSE_CLAIM.search(sentence):
+            fixes.append("invented_cause")  # every check is normal: no cause to name yet
+        elif _made_up_fact(sentence, ctx):
+            fixes.append("made_up_fact")
         elif _unsourced(sentence, ctx, numbers, codes):
             fixes.append("unsourced_reading")
         else:
             kept.append(sentence)
         dropped_last = len(kept) == before
     if need_read_only and not any(re.search(r"read-only", s) for s in kept + list(ctx.lead)):
-        kept.insert(0, READ_ONLY_LINE)
+        kept.insert(0, READ_ONLY_AGAIN if READ_ONLY_LINE in said_before else READ_ONLY_LINE)
+    if wrapup and WRAPUP_LINE not in said_before:
+        # All checks normal on an install or repair: say it's good to close, with at most one thing to confirm.
+        kept = [WRAPUP_LINE] + [s for s in kept if s.endswith("?")][:1]
+        fixes.append("wrapup")
+    elif step_back:
+        ruled = checklog.ruled_out_phrase(checks)
+        line = NOTHING_ABNORMAL + (f" Ruled out so far: {ruled}." if ruled else "")
+        if line not in said_before:
+            kept = [line] + kept[:1]
+            fixes.append("nothing_abnormal")
+        if len(kept) == 1:
+            kept.append("If you're out of checks, I can put it to the office.")
     # Lockout before the first hands-on step, unless the tech already said it's locked out.
     hands = [i for i, s in enumerate(kept) if _HANDS_ON.search(s) and not _NOT_HANDS.search(s)
              and s not in (BREAKER_LINE, CONTACTOR_LINE, SUBMERSIBLE_SHAFT_LINE)]
@@ -288,8 +406,8 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
     if not kept and text.strip():  # everything said was dropped: ask, don't go quiet
         kept = [ASK_IN_WORDS if "retake" in fixes else ASK_FOR_READING]
     if ctx.lead:
-        if READ_ONLY_LINE in ctx.lead:  # the refusal is said once, in our words
-            kept = [s for s in kept if s == READ_ONLY_LINE or not re.search(r"read[- ]only|can'?t do that|"
+        if scada_refused:  # the refusal is said once, in our words
+            kept = [s for s in kept if s in ctx.lead or not re.search(r"read[- ]only|can'?t do that|"
                                                                             r"\bcan'?t (?:change|reset|clear)", s, re.I)]
         kept = [line for line in ctx.lead if line not in kept] + [s for s in kept if s not in ctx.lead]
         if not text.strip() and len(kept) == len(ctx.lead):

@@ -104,3 +104,12 @@ def reply(state: dict, told: bool, question: str, tech_lines: list[str], equipme
         if not text.endswith("."):
             text += "."
     return text
+
+
+def with_lead(lead: str, text: str) -> str:
+    """lead, then as much of text as fits in a spoken reply (whole sentences)."""
+    out = lead
+    for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+        if sentence and len(out) + 1 + len(sentence) <= MAX_CHARS:
+            out += " " + sentence
+    return out

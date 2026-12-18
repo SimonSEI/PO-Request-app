@@ -632,7 +632,10 @@ def create_app(
                                                         str(prop.get("context") or "")[:1200]))
         except Exception as exc:
             log.info("Fallback for job %s without the job card (%s)", case_id, type(exc).__name__)
-        return fallback.reply(fallbacks.setdefault(case_id, {}), told, question, lines, equipment)
+        text = fallback.reply(fallbacks.setdefault(case_id, {}), told, question, lines, equipment)
+        if argos_request.wants_setpoint_change(question):  # the refusal still comes first
+            text = fallback.with_lead(argos_request.SETPOINT_REPLY, text)
+        return text
 
     @app.post("/api/reviews")
     async def post_review(request: Request):
@@ -660,7 +663,8 @@ def create_app(
                        heard=True)
         if request_type in ("ask", "followup") and question.strip():
             # A setpoint change is refused; acknowledge/reset/start/stop is filed for office approval, never done.
-            if argos_request.wants_setpoint_change(question):
+            # With the local model up, the refusal goes in front of its answer and the diagnosis carries on.
+            if argos_request.wants_setpoint_change(question) and not (local_ai.configured and case_id > 0):
                 return {"answered": True, "handoff": False, "argos": True, "filed": False,
                         "message": {"text": argos_request.SETPOINT_REPLY}}
             want = argos_request.wants_argos_action(question)

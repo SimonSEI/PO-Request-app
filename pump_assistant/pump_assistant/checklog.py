@@ -167,8 +167,8 @@ def has_no_vfd(equipment: str, tech_said: str = "") -> bool:
     if NO_VFD.search(text):
         return True
     # A centrifugal pump with a plain "pump" drive and no drive named anywhere: no VFD to ask about.
-    return bool(re.search(r"\bdrive:\s*['\"]?(?:pump|centrifugal|none|starter)\b", text, re.I)) and \
-        not _VFD_ON_SITE.search(re.sub(r"\bdrive:", " ", text, flags=re.I))
+    return bool(re.search(r"\bdrive['\"]?\s*:\s*['\"]?(?:pump|centrifugal|none|starter|n/?a)\b", text, re.I)) and \
+        not _VFD_ON_SITE.search(re.sub(r"\bdrive['\"]?\s*:", " ", text, flags=re.I))
 
 
 # ── Field patterns plain enough to name without the model ────────────────────────────────────────────
