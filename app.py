@@ -1,4 +1,5 @@
 from flask import Flask, render_template_string, request, redirect, url_for, session, flash, jsonify, send_from_directory, send_file
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from flask_wtf.csrf import CSRFProtect, generate_csrf, CSRFError
@@ -69,9 +70,41 @@ APP_VERSION = "1.2.0"
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_SECURE'] = os.environ.get('SESSION_COOKIE_SECURE', 'true').lower() != 'false'
 app.config['SESSION_COOKIE_HTTPONLY'] = True
+# 24 hours, refreshed on each visit (before_request marks the session permanent).
+# A cookie with no lifetime is dropped when iOS closes a home-screen web app.
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
 MAX_CONCURRENT_SESSIONS_PER_USER = 80  # Support up to 80 concurrent users per account
 active_sessions = {}
+
+
+class PersistentSessionInterface(SecureCookieSessionInterface):
+    """Permanent sessions set Expires. Also set Max-Age for the same lifetime.
+
+    Flask's cookie writer leaves Max-Age off. iPhone home-screen web apps are
+    more reliable about keeping a cookie that has Max-Age after the icon is closed.
+    """
+
+    def save_session(self, app, session, response):
+        super().save_session(app, session, response)
+        if not session.permanent:
+            return
+        name = self.get_cookie_name(app)
+        lifetime = int(app.permanent_session_lifetime.total_seconds())
+        prefix = name + '='
+        cookies = response.headers.getlist('Set-Cookie')
+        if not any(c.startswith(prefix) and 'Max-Age=' not in c for c in cookies):
+            return
+        updated = [
+            f'{c}; Max-Age={lifetime}' if c.startswith(prefix) and 'Max-Age=' not in c else c
+            for c in cookies
+        ]
+        # remove() drops every Set-Cookie, including the CSRF cookie. Put them all back.
+        response.headers.remove('Set-Cookie')
+        for cookie in updated:
+            response.headers.add('Set-Cookie', cookie)
+
+
+app.session_interface = PersistentSessionInterface()
 
 app.config['WTF_CSRF_TIME_LIMIT'] = 43200  # 12 hour token lifetime
 app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken', 'X-CSRF-Token']
@@ -195,6 +228,7 @@ def cleanup_expired_sessions():
 @app.before_request
 def before_request():
     cleanup_expired_sessions()
+    # Keep the cookie past the moment iOS suspends a home-screen web app.
     session.permanent = True
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -887,6 +921,76 @@ def log_activity(username, action, target_type, target_id, details=''):
         print(f"✓ Logged: {username} - {action}")
     except Exception as e:
         print(f"✗ Activity log error: {e}")
+
+
+# Password managers and iOS autofill insert these. They are not part of a username.
+_INVISIBLE_USERNAME_CHARS = {
+    '\u200b': '\\u200b',  # zero-width space
+    '\u200c': '\\u200c',
+    '\u200d': '\\u200d',
+    '\ufeff': '\\ufeff',  # BOM
+    '\u2060': '\\u2060',
+    '\u00a0': '\\u00a0',  # nbsp; looks like a normal space in the log
+}
+_INVISIBLE_USERNAME_STRIP = {ord(ch): None for ch in _INVISIBLE_USERNAME_CHARS}
+
+
+def normalize_login_username(raw):
+    """Username used for lookup: lowercase, no stray whitespace or invisible characters.
+
+    The account row is not changed. A space in the middle is kept, so two
+    different names are not folded together.
+    """
+    if not raw:
+        return ''
+    return raw.translate(_INVISIBLE_USERNAME_STRIP).strip().lower()
+
+
+def quote_typed_username(raw):
+    """Wrap the username exactly as typed so a trailing space is visible.
+
+    Invisible characters are spelled out. A very long value keeps its end,
+    which is where a stray space usually sits.
+    """
+    text = '' if raw is None else str(raw)
+    note = ''
+    if len(text) > 200:
+        text = text[:160] + text[-20:]
+        note = ' (truncated)'
+    text = text.replace('\\', '\\\\')
+    for ch, shown in _INVISIBLE_USERNAME_CHARS.items():
+        text = text.replace(ch, shown)
+    text = text.replace('\r', '\\r').replace('\n', '\\n').replace('\t', '\\t')
+    return '"' + text + '"' + note
+
+
+def _client_ip():
+    forwarded = (request.headers.get('X-Forwarded-For') or '').strip()
+    if forwarded:
+        return forwarded.split(',')[0].strip()
+    return request.remote_addr or ''
+
+
+def log_failed_login(conn, raw_username, reason, account=None, email=None):
+    """Activity-log row for a rejected sign-in. Never store the password."""
+    shown = quote_typed_username(raw_username)
+    ua = (request.headers.get('User-Agent') or '').replace('\r', ' ').replace('\n', ' ')[:500]
+    account_bit = f' Account {account}.' if account else ''
+    details = f'Failed login: {reason}. Username {shown}.{account_bit} IP {_client_ip()}. User-Agent: {ua}'
+    try:
+        conn.execute("""INSERT INTO activity_log
+                        (username, user_email, action, target_type, target_id, details, timestamp)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                     (shown, email or 'N/A', 'LOGIN_FAILED', 'session', None, details,
+                      datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+        conn.commit()
+        print(f"✓ Logged failed login: {reason}")
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        print(f"✗ Failed-login log error: {e}")
 
 # ============================================================
 # Microsoft Graph API Email Functions (OAuth2)
@@ -3227,14 +3331,23 @@ def ratelimit_error(e):
 
 @app.route('/')
 def index():
+    # The home-screen icon opens / (manifest start_url). Always sending that
+    # to /login made a signed-in tech look signed out, and it is not a logout.
+    if session.get('username'):
+        return redirect(url_for('dashboard'))
     return redirect(url_for('login'))
 
 @app.route('/login', methods=['GET', 'POST'])
 @limiter.limit("10 per minute")
 def login():
+    if request.method == 'GET' and session.get('username'):
+        return redirect(url_for('dashboard'))
     if request.method == 'POST':
-        username = request.form['username'].lower()
-        password = request.form['password']
+        # Lookup is tolerant of case and stray whitespace. The typed value is
+        # what gets logged when the attempt fails.
+        raw_username = request.form.get('username', '')
+        username = normalize_login_username(raw_username)
+        password = request.form.get('password', '')
 
         conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
@@ -3299,6 +3412,15 @@ def login():
             # Redirect all users to the dashboard menu
             return redirect(url_for('dashboard'))
         else:
+            if user:
+                reason = 'wrong password'
+                account = user[1]
+                email = user[4] if len(user) > 4 and user[4] else None
+            else:
+                reason = 'unknown username'
+                account = None
+                email = None
+            log_failed_login(conn, raw_username, reason, account=account, email=email)
             conn.close()
             flash('Invalid credentials')
     return render_template_string(LOGIN_TEMPLATE)
@@ -14505,8 +14627,10 @@ ACTIVITY_LOG_TEMPLATE = '''
         .action-approved { background: #28a745; color: white; }
         .action-denied { background: #dc3545; color: white; }
         .action-login { background: #17a2b8; color: white; }
+        .action-login-failed { background: #dc3545; color: white; }
         .action-registered { background: #1A5FA6; color: white; }
         .action-bulk { background: #ffc107; color: #000; }
+        .log-text { white-space: pre-wrap; word-break: break-word; }
 
         /* ── Premium White Header ── */
         .se-header {
@@ -14620,14 +14744,14 @@ ACTIVITY_LOG_TEMPLATE = '''
                 {% for log in logs %}
                 <tr>
                     <td>{{ log[7] }}</td>
-                    <td><strong>{{ log[1] }}</strong></td>
+                    <td class="log-text"><strong>{{ log[1] }}</strong></td>
                     <td>{{ log[2] }}</td>
                     <td>
                         <span class="action-badge action-{{ log[3].lower().replace('_', '-') }}">
                             {{ log[3] }}
                         </span>
                     </td>
-                    <td>{{ log[6] }}</td>
+                    <td class="log-text">{{ log[6] }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
