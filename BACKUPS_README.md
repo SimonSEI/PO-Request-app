@@ -1,7 +1,7 @@
 # Backups
 
 The Office App keeps everything in one SQLite file, `/data/po_requests.db`. Uploaded
-files (invoices, photos, receipts, pump reports, receivables files) are stored alongside it in `/data`.
+files (invoices, photos, receipts, pump reports, HR files) are stored alongside it in `/data`.
 `/data` is a Railway volume. If the volume is lost, corrupted or wiped, all of that is gone.
 
 `backups.py` copies it all to separate storage:

@@ -48,7 +48,7 @@ Without a speech key, the big button tells the tech to type instead.
 Already in the Office App and reused here:
 
 - **Login, roles, sessions:** technicians use Quotes; office/admin logins can see every request and change settings; property managers never see it. `QUOTES_USERS=jose,luis` optionally limits which technicians see it.
-- **Jobber:** the Jobber app connected in **Pumps** (`PUMPS_JOBBER_CLIENT_ID/SECRET`, or through the Pumps service when `PUMPS_URL` is set), the same connection Receivables uses. Tokens stay on the server. Quotes needs read access to Clients/Properties/Quotes, and write access to Quotes/Jobs if Send/Approve should go straight through Jobber's API (see below).
+- **Jobber:** the Jobber app connected in **Pumps** (`PUMPS_JOBBER_CLIENT_ID/SECRET`, or through the Pumps service when `PUMPS_URL` is set), the same connection Vendor Invoices uses. Tokens stay on the server. Quotes needs read access to Clients/Properties/Quotes, and write access to Quotes/Jobs if Send/Approve should go straight through Jobber's API (see below).
 - **`ANTHROPIC_API_KEY`:** Claude translates Spanish into English for Quote Processor, picks the client name and address out of the transcript, and translates line items for the Spanish client view. Without it, the transcript is sent as spoken and a simpler rule finds the name and address.
 - **Email** (Microsoft 365 or SMTP, via `send_app_email`): delay alerts, drafts saved for review, approvals to schedule, follow-up reminders.
 
