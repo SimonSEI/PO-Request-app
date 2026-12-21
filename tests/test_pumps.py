@@ -2117,6 +2117,126 @@ class PumpsTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
+    # ── Dec 2026: the "Pumps today" email had stale and wrong lines ──────────────────────────────────────────
+    def test_invoice_before_quote_clears_when_settled(self):
+        conn = P._conn()
+        ids = []
+        for n, (status, jobber) in enumerate((('closed', {}), ('open', {'quote': {'id': 'Q-DG1', 'number': '9991'}}),
+                                              ('open', {'invoice': {'id': 'I-DG1', 'number': '39991'}}), ('open', {}))):
+            cid = P.create_case(conn, {'title': f'Digestissue {n}', 'client_name': 'Digestissue Gardens'}, 'test')
+            conn.execute('UPDATE pump_cases SET status=?, jobber=? WHERE id=?', (status, json.dumps(jobber), cid))
+            P.open_issue(conn, cid, 'no_quote', "Wettech's invoice came before their quote")
+            ids.append(cid)
+        conn.commit()
+        try:
+            q = P.work_queue(conn)
+            listed = {i['case_id'] for i in q['issues']}
+            self.assertEqual([c in listed for c in ids], [False, False, False, True])
+            open_ = {r[0] for r in conn.execute("SELECT case_id FROM pump_issues WHERE kind='no_quote' AND resolved_at IS NULL")}
+            self.assertEqual([c in open_ for c in ids], [False, False, False, True], 'settled ones are resolved')
+            # The agent can resolve a false one.
+            iid = conn.execute("SELECT id FROM pump_issues WHERE case_id=? AND resolved_at IS NULL", (ids[3],)).fetchone()[0]
+            a = P.agent_action(conn, {'type': 'resolve_issue', 'issue_id': iid, 'resolution': 'T&M - no quote coming'})
+            self.assertEqual((a['method'], a['path']), ('POST', f'/issues/{iid}/resolve'))
+            self.assertFalse(P._AGENT_NEVER.search(a['path']))
+            with self.assertRaises(ValueError):
+                P.agent_action(conn, {'type': 'resolve_issue', 'issue_id': iid})
+        finally:
+            conn.execute(f"UPDATE pump_cases SET status='cancelled' WHERE id IN ({','.join('?' * len(ids))})", ids)
+            conn.commit()
+            conn.close()
+
+    def test_monthly_invoice_flagged_only_after_the_jobber_visit(self):
+        today = date(2026, 12, 21)
+        visits = {'Visitlater Run': '2026-12-25'}
+        row = lambda name: {'account': name, 'vendor': 'Wettech'}
+        self.assertFalse(P._maint_due(row('Visitlater Run'), visits, today, False), 'visit on the 25th: not yet')
+        self.assertFalse(P._maint_due(row('Visitlater Run'), visits, date(2026, 12, 28), False), 'grace days')
+        self.assertTrue(P._maint_due(row('Visitlater Run'), visits, date(2026, 12, 29), False))
+        self.assertTrue(P._maint_due(row('Novisit Lakes'), visits, today, False), 'no visit date: from the 20th')
+        self.assertFalse(P._maint_due(row('Novisit Lakes'), visits, date(2026, 12, 19), False))
+        saved = (P.maint_schedule, P.maint_visit_dates)
+        mk = lambda name: {'account': name, 'vendor': 'Wettech', 'frequency': 'monthly', 'hold': '', 'done': None,
+                           'billed': '', 'report': '', 'notified': None, 'what': 'Pump', 'where': ''}
+        P.maint_schedule = lambda conn, m: [mk('Visitlater Run'), mk('Novisit Lakes')] if m.month == 12 else []
+        P.maint_visit_dates = lambda conn, m, today=None: visits
+        try:
+            P.check_maintenance_done(today=today)
+            conn = P._conn()
+            t = conn.execute("SELECT detail FROM pump_todos WHERE key='maint-check:2026-12:Wettech:monthly'").fetchone()
+            conn.close()
+            self.assertIn('Novisit Lakes', t['detail'])
+            self.assertNotIn('Visitlater Run', t['detail'])
+        finally:
+            P.maint_schedule, P.maint_visit_dates = saved
+            conn = P._conn()
+            conn.execute("DELETE FROM pump_todos WHERE key LIKE 'maint-check:2026-1%'")
+            conn.commit()
+            conn.close()
+
+    def test_scada_last_renewal_is_the_real_issue_date(self):
+        conn = P._conn()
+        try:
+            r = {'id': 0, 'years': {'2026': '39992'}, 'renewal_date': '2026-03-08'}
+            P._state_set('scada_invoice_dates', {}, conn=conn)
+            self.assertEqual(P._scada_last_invoiced(conn, r), {'since': '2026-01-01', 'label': '2026 (date not recorded)'})
+            P._state_set('scada_invoice_dates', {'39992': '2026-02-12'}, conn=conn)
+            self.assertEqual(P._scada_last_invoiced(conn, r)['label'], '2026-02-12')
+            self.assertEqual(P._scada_last_invoiced(conn, {'years': {}})['label'], '')
+        finally:
+            P._state_set('scada_invoice_dates', {}, conn=conn)
+            conn.close()
+
+    def test_follow_up_says_where_the_date_came_from(self):
+        case = {'id': 1, 'status': 'open', 'stage': 'work_done', 'category': 'repair', 'vendor': 'Wettech',
+                'opened_on': '2026-11-10', 'steps': {'client_approved': {'at': '2026-11-15'}},
+                'vendor_follow': {'phase': 'job', 'at': '2026-11-20 10:00:00', 'by': 'Office', 'who': 'Tom', 'how': '',
+                                  'said': 'Waiting on the vendor', 'expect_by': '2026-11-25', 'check_on': ''}}
+        ch = P.vendor_chase(case, today=P.date(2026, 12, 1))
+        self.assertNotIn('Tom said by', ch['reason'])
+        self.assertIn('expected 2026-11-25 (status update)', ch['reason'])
+        # A Jobber visit booked later wins, and a note since is the latest word.
+        ch = P.vendor_chase({**case, 'visit_on': '2026-12-19',
+                             'job_status': {'kind': 'note', 'text': 'should be done first of next week',
+                                            'at': '2026-12-17 09:00:00'}}, today=P.date(2026, 12, 10))
+        self.assertIn('visit 2026-12-19', ch['reason'])
+        ch = P.vendor_chase({**case, 'job_status': {'kind': 'note', 'text': 'should be done first of next week',
+                                                    'at': '2026-12-17 09:00:00'}}, today=P.date(2026, 12, 18))
+        self.assertIn('note 2026-12-17: "should be done first of next week"', ch['reason'])
+        vendor = {**case, 'vendor_follow': {**case['vendor_follow'], 'how': 'call'}}
+        self.assertIn('Tom said by 2026-11-25', P.vendor_chase(vendor, today=P.date(2026, 11, 22))['reason'])
+
+    def test_digest_amounts_names_cuts_and_subject(self):
+        def q(**kw):
+            base = {k: [] for k in ('todos', 'vendor_bills_to_pay', 'issues', 'needs_scheduling', 'vendor_follow_ups',
+                                    'scada_attention', 'to_quote_client', 'waiting_approval', 'waiting_assessment',
+                                    'waiting_vendor_quote', 'scheduling_asked', 'waiting_work', 'waiting_bill',
+                                    'ready_to_close', 'review_docs')}
+            base.update(open_count=7, **kw)
+            return base
+        long = ('Wettech (Justin / Tom). No invoice yet: Somewhere Lakes, Other Gardens, Third Place, Fourth Pines, '
+                'Fifth Landing, Sixth Point, Seventh Cove, Eighth Harbor, Ninth Village, Tenth Reserve, Eleventh Park.')
+        bills = [{'id': 1, 'title': 'x', 'client_name': 'intake screen at the Digest irrigation pump station as per',
+                  'account_name': 'Digestspring Comm.', 'short_title': '', 'vendor': 'Naples Electric',
+                  'vendor_bill_number': '28700', 'bill_amount': 2543.29, 'jobber': {}},
+                 {'id': 2, 'title': 'y', 'client_name': 'Digestmemorial', 'short_title': 'Pump station PM',
+                  'vendor': 'SiteOne', 'vendor_bill_number': '172800000-001', 'bill_amount': None, 'jobber': {}}]
+        saved = P.work_queue
+        P.work_queue = lambda conn: q(todos=[{'title': 'December monthly pump invoices: 11 not in', 'detail': long}],
+                                      vendor_bills_to_pay=bills)
+        try:
+            d = P.build_digest(P._conn())
+        finally:
+            P.work_queue = saved
+        self.assertEqual(d['subject'], 'Pumps today - 3 action items')
+        self.assertIn('Digestspring Comm. - Naples Electric bill #28700', d['html'])
+        self.assertNotIn('intake screen', d['html'])
+        self.assertIn('Digestmemorial - Pump station PM - SiteOne bill #172800000-001', d['html'])
+        self.assertIn('(amount missing - enter amount to include in pay email)', d['html'])
+        self.assertEqual(d['html'].count('amount missing'), 1)
+        self.assertEqual(P._clip(long, 60), 'Wettech (Justin / Tom). No invoice yet: Somewhere Lakes…')
+        self.assertEqual(P._clip('short', 60), 'short')
+
     def test_failed_sync_does_not_stay_running(self):
         real = P._sync_jobber
         def boom(full=False, actor='system'):

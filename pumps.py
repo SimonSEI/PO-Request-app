@@ -947,6 +947,7 @@ def init_db():
     # A stand-in date until the next sync fills in Jobber's own (it only replaces an empty one).
     c.execute("UPDATE pump_jobber_items SET created_at=COALESCE(NULLIF(updated_at, ''), synced_at, '') "
               "WHERE created_at IS NULL")
+    clear_settled_no_quote(conn, 'startup')
     conn.commit()
     _migrate_old_sheet(conn)
     _backfill_visit_step(conn)
@@ -1273,6 +1274,13 @@ def _case_dict(row, conn=None):
         d['idle_days'] = (_now().replace(tzinfo=None) - datetime.strptime(last[:19], '%Y-%m-%d %H:%M:%S')).days
     except ValueError:
         d['idle_days'] = 0
+    if conn is not None:
+        # The one-off Jobber job's date (its visit) - the latest plan for the work (Dec 2026).
+        jid = ((d.get('jobber') or {}).get('job') or {}).get('id')
+        it = conn.execute("SELECT start_at, job_type FROM pump_jobber_items WHERE jobber_id=?", (jid,)).fetchone() \
+            if jid else None
+        if it and (it['job_type'] or '') != 'recurring' and it['start_at']:
+            d['visit_on'] = it['start_at'][:10]
     d['chase'] = vendor_chase(d)
     d['short_title'] = short_title(d)
     if conn is not None:
@@ -1679,6 +1687,28 @@ def resolve_issues(conn, case_id, kind, actor, resolution):
                  (_now_text(), actor, resolution, case_id, kind))
 
 
+def _no_quote_settled(case):
+    """A job whose "invoice came before quote" no longer needs anyone: closed or cancelled, or with our Jobber quote
+    or invoice linked (billed T&M +30% has the invoice)."""
+    if case.get('status') in ('closed', 'cancelled'):
+        return True
+    j = case.get('jobber') if isinstance(case.get('jobber'), dict) else json.loads(case.get('jobber') or '{}')
+    return bool((j.get('quote') or {}).get('id') or (j.get('invoice') or {}).get('id'))
+
+
+def clear_settled_no_quote(conn, actor='system'):
+    """Every open "invoice came before quote" problem on a job that's settled since (Dec 2026: closed or quoted jobs
+    stayed under Problems in the daily email for weeks). Returns how many were resolved."""
+    n = 0
+    for r in conn.execute("SELECT i.id, c.status, c.jobber FROM pump_issues i JOIN pump_cases c ON c.id=i.case_id "
+                          "WHERE i.kind='no_quote' AND i.resolved_at IS NULL").fetchall():
+        if _no_quote_settled({'status': r['status'], 'jobber': r['jobber']}):
+            conn.execute('UPDATE pump_issues SET resolved_at=?, resolved_by=?, resolution=? WHERE id=?',
+                         (_now_text(), actor, 'Settled - closed, quoted or invoiced in Jobber', r['id']))
+            n += 1
+    return n
+
+
 def _check_bill(conn, case_id, actor='system'):
     """Compare the bill with the quote; raise or clear the mismatch issue."""
     case = dict(conn.execute('SELECT * FROM pump_cases WHERE id=?', (case_id,)).fetchone())
@@ -1705,6 +1735,9 @@ def _check_bill(conn, case_id, actor='system'):
                  f"Our invoice is drafted at the quoted price. {email}", {'case_id': case_id})
         if not (steps.get('bill_checked') or {}).get('at'):
             _set_step(conn, case_id, 'bill_checked', at=_today().isoformat(), by='system (see the to-do)')
+    elif cmp['state'] == 'no_quote' and _no_quote_settled(case):
+        # Closed, quoted in Jobber or invoiced in Jobber (T&M +30% included): nothing left to wait for (Dec 2026).
+        resolve_issues(conn, case_id, 'no_quote', 'system', 'Settled - closed, quoted or invoiced in Jobber')
     elif cmp['state'] == 'no_quote' and not (steps.get('vendor_quote') or {}).get('na') \
             and not (steps.get('bill_checked') or {}).get('na'):
         open_issue(conn, case_id, 'no_quote',
@@ -9204,11 +9237,21 @@ def vendor_chase(case, today=None):
         return None   # the office said no follow-up is needed at this step
     if f.get('phase') != phase:
         f = {}   # what they said was about the quote; the job has moved on
-    expect = _iso_date(f.get('expect_by'))
-    if not expect and phase == 'job':
-        expect = _iso_date(case.get('scheduled_for'))
-    if not expect and case.get('stage') == 'assessment':
-        expect = _iso_date(((case.get('steps') or {}).get('assessment') or {}).get('due'))
+    # Where the date came from (Dec 2026: a job read "Tom said by <date>" - a status the office set, while the
+    # Jobber visit was Dec 19): 'vendor' (they said), 'status' (the office's update) or 'visit' (booked / Jobber).
+    dates = []
+    if _iso_date(f.get('expect_by')):
+        dates.append((_iso_date(f['expect_by']), f.get('source') or ('vendor' if f.get('how') else 'status')))
+    if phase == 'job':
+        for v in (case.get('scheduled_for'), case.get('visit_on')):
+            if _iso_date(v):
+                dates.append((_iso_date(v), 'visit'))
+    if case.get('stage') == 'assessment' and _iso_date(((case.get('steps') or {}).get('assessment') or {}).get('due')):
+        dates.append((_iso_date(case['steps']['assessment']['due']), 'visit'))
+    # The latest date wins: a visit booked after an older promise is what's planned now. On the same day the vendor's
+    # own word comes first (a date they gave is also the job's scheduled date).
+    rank = {'vendor': 2, 'status': 1, 'visit': 0}
+    expect, expect_src = max(dates, key=lambda x: (x[0], rank.get(x[1], 0))) if dates else ('', '')
     last = _iso_date((f.get('at') or '')[:10])
     since = date.fromisoformat(last) if last else _phase_since(case)
     # Approved: the vendor orders the parts, and gives a date once they are in -
@@ -9241,19 +9284,27 @@ def vendor_chase(case, today=None):
     contact = _vendor_contact(vendor)[0]
     who = f.get('who') or contact
     what = {'assessment': 'visit to look', 'vendor_quote': 'quote', 'scheduled': 'date', 'work_done': 'work'}[case['stage']]
+    said_by = {'vendor': f"{who} said by {expect}", 'status': f"expected {expect} (status update)",
+               'visit': f"visit {expect}"}.get(expect_src, f"by {expect}")
     if floor and today < floor:
         reason = (f"parts take {ready[1]} from {ready[2]} - in by {ready[0].isoformat()}; ask {who} after that")
     elif expect and date.fromisoformat(expect) < today:
-        reason = f"{who} said by {expect} - the {what} isn't in yet"
+        reason = f"{said_by} - the {what} isn't in yet"
     elif expect:
-        reason = f"{who} said by {expect}"
+        reason = said_by
     elif parts_wait and not last:
         reason = (f"approved {approved}; {'parts take ' + parts if parts else 'waiting on parts'} - ask {who} "
                   f"if the parts are in and when they can schedule it")
+    elif last and service_call and not f.get('at'):
+        reason = f"approved {last}, no date from {who} yet"
     elif last:
         reason = f"asked {who} {last}, no date given"
     else:
         reason = f"nobody has asked {vendor} yet"
+    # A note written since (the pinned one) is the latest word on the job.
+    js = case.get('job_status') or {}
+    if js.get('kind') == 'note' and js.get('text') and (js.get('at') or '')[:10] >= max(last or '', expect_src and expect or ''):
+        reason += f" · note {(js.get('at') or '')[:10]}: \"{js['text'][:120]}\""
     return {'phase': phase, 'state': 'follow_up' if today >= check else 'waiting', 'check_on': check.isoformat(),
             'expect_by': expect or '', 'last_at': last or '', 'said': f.get('said') or '', 'who': who,
             'how': f.get('how') or '', 'by': f.get('by') or '', 'days': (today - since).days, 'reason': reason,
@@ -9337,10 +9388,14 @@ def work_queue(conn):
     merge_all_report_items(conn)
     move_early_bills(conn)
     merge_billed_duplicates(conn)
-    cases = list_cases(conn, 'open')
+    cases = add_account_names(conn, list_cases(conn, 'open'))
+    clear_settled_no_quote(conn)
+    # Problems on closed or cancelled jobs aren't today's problems (Dec 2026).
     issues = [dict(r) for r in conn.execute('''SELECT i.*, c.title, c.client_name FROM pump_issues i
                                                LEFT JOIN pump_cases c ON c.id = i.case_id
-                                               WHERE i.resolved_at IS NULL ORDER BY i.id''')]
+                                               WHERE i.resolved_at IS NULL
+                                                 AND COALESCE(c.status, 'open') NOT IN ('closed', 'cancelled')
+                                               ORDER BY i.id''')]
     # Jobs where someone needs to chase the vendor come out of the waiting lists
     # into their own (To do); the rest wait, with what the vendor said.
     # (An approved job still to be scheduled stays a "Schedule" to-do until the
@@ -9416,6 +9471,13 @@ def work_queue(conn):
     vendor_bills_to_pay = [{**c, 'pay_email': _state_get(f"pay_email:{c['id']}", conn=conn) or {}}
                            for c in list_cases(conn, 'all') if c['status'] != 'cancelled'
                            and c['vendor_pay']['state'] == 'due']
+    for c in vendor_bills_to_pay:
+        bill = conn.execute("SELECT total, subtotal FROM pump_docs WHERE case_id=? AND kind='bill' AND status != 'dismissed' "
+                            "ORDER BY id DESC", (c['id'],)).fetchone()
+        c['bill_amount'] = next((v for v in (c.get('vendor_bill_total'), c.get('vendor_bill_amount'),
+                                             bill['total'] if bill else None, bill['subtotal'] if bill else None)
+                                 if v is not None), None)
+    add_account_names(conn, vendor_bills_to_pay)
     reports_to_log = [_doc_dict(r) for r in conn.execute(
         "SELECT * FROM pump_docs WHERE kind='report' AND status != 'dismissed' "
         "AND (jobber IS NULL OR jobber NOT LIKE '%note_id%') ORDER BY id")]
@@ -12024,7 +12086,7 @@ def set_job_status(conn, case_id, actor, kind, text='', on=''):
         # Nobody needs to chase the vendor before the date they gave - or, with no
         # date, for the usual few working days (then it's a follow-up again).
         conn.execute('UPDATE pump_cases SET vendor_follow=? WHERE id=?', (json.dumps(
-            {'phase': CHASE_PHASES[c['stage']], 'at': _now_text(), 'by': actor or '',
+            {'phase': CHASE_PHASES[c['stage']], 'at': _now_text(), 'by': actor or '', 'source': 'status',
              'who': _vendor_contact(c.get('vendor') or 'Wettech')[0], 'how': '',
              'said': f"{JOB_STATUSES[kind]}{': ' + text if text else ''}", 'expect_by': on,
              'check_on': '' if on else _workdays_after(_today(), VENDOR_FOLLOW_DAYS).isoformat()}), case_id))
@@ -15695,6 +15757,12 @@ def record_scada_invoice(conn, inv):
     rows = [dict(r) for r in conn.execute('SELECT * FROM pump_scada_accounts')]
     client = (inv.get('client') or {}).get('name') or ''
     issued = (inv.get('issuedDate') or inv.get('createdAt') or '')[:10]
+    if issued:
+        # Its real issue date, kept for "last renewal" (Dec 2026: a site showed a made-up date).
+        dates = _state_get('scada_invoice_dates', conn=conn) or {}
+        if dates.get(number) != issued:
+            dates[number] = issued
+            _state_set('scada_invoice_dates', dates, conn=conn)
     row = _scada_match(rows, client, text)
     year = scada_invoice_year(text, issued, (row or {}).get('renewal_date') or '')
     now = _now_text()
@@ -17856,23 +17924,24 @@ def _scada_recorded(r):
 
 
 def _scada_last_invoiced(conn, r):
-    """When the site's latest recorded renewal was invoiced: its invoice's date from the sync, else ~60 days before
-    that year's renewal date. '' when nothing is recorded."""
+    """When the site's latest recorded renewal was invoiced: its invoice's real issue date (the SCADA scan's, else
+    the sync's). With no date on record it's the renewal year - '2026 (date not recorded)' - never a made-up date
+    (Dec 2026: an invoice issued Feb 12 showed as Jan 7). {'since': for comparing, 'label': to show};
+    both '' when nothing is recorded."""
     filled = sorted(int(y) for y, v in (r.get('years') or {}).items() if y.isdigit() and re.fullmatch(r'#?\d{4,7}', str(v).strip()))
     if not filled:
-        return ''
+        return {'since': '', 'label': ''}
     nums = [str(r['years'][str(y)]).strip().lstrip('#') for y in filled]
-    dates = [(x[0] or '')[:10] for x in conn.execute(
-        f"SELECT COALESCE(NULLIF(start_at, ''), created_at) FROM pump_jobber_items WHERE kind='invoice' AND number IN "
-        f"({','.join('?' * len(nums))})", nums)]
+    issued = _state_get('scada_invoice_dates', conn=conn) or {}
+    dates = [issued[n] for n in nums if issued.get(n)]
+    if not dates:
+        dates = [(x[0] or '')[:10] for x in conn.execute(
+            f"SELECT COALESCE(NULLIF(start_at, ''), created_at) FROM pump_jobber_items WHERE kind='invoice' AND number IN "
+            f"({','.join('?' * len(nums))})", nums)]
     dates = [d for d in dates if d]
     if dates:
-        return max(dates)
-    try:
-        base = datetime.strptime((r.get('renewal_date') or '')[:10], '%Y-%m-%d').date()
-        return (_anniversary(base, filled[-1]) - timedelta(days=SCADA_SUGGEST_DAYS)).isoformat()
-    except ValueError:
-        return f'{filled[-1]}-01-01'
+        return {'since': max(dates), 'label': max(dates)}
+    return {'since': f'{filled[-1]}-01-01', 'label': f'{filled[-1]} (date not recorded)'}
 
 
 def _scada_dismissed():
@@ -17936,7 +18005,8 @@ def scada_find_renewals(force=False):
         recorded = _scada_recorded(r)
         names = [n.strip() for n in re.split(r'[;,\n]', r.get('jobber_names') or '') if n.strip()] + [r['client']]
         mine = lambda client: any(_same_account(n, client or '') or fuzzy_has(_core_name(n), client or '') for n in names)
-        since = last[r['id']] or (_today() - timedelta(days=400)).isoformat()
+        since = last[r['id']]['since'] or (_today() - timedelta(days=400)).isoformat()
+        since_label = last[r['id']]['label']
         due_soon = r.get('days_left') is not None and r['days_left'] <= SCADA_SUGGEST_DAYS
         quotes, jobs = [], []
         for n in names:
@@ -18002,7 +18072,7 @@ def scada_find_renewals(force=False):
             conn.execute('UPDATE pump_scada_accounts SET suggestion=? WHERE id=?', (json.dumps(best), r['id']))
             what = f"Jobber {best['kind']} #{best['number']} ({best['status'].replace('_', ' ')}, {best['client']})"
             add_todo(conn, key, f"SCADA renewal in Jobber - {r['client']}: {what}",
-                     f"New since the last renewal recorded here ({since or 'none'}) and not on the SCADA tab yet. "
+                     f"New since the last renewal recorded here ({since_label or 'none'}) and not on the SCADA tab yet. "
                      f"Confirm it there (Use it) or Not it.", {'scada_id': r['id'], 'uri': best['uri'], 'tab': 'scada', 'label': 'SCADA'})
             conn.commit()
         finally:
@@ -18164,24 +18234,27 @@ def build_digest(conn=None):
             sections.append(f'<h3 style="margin:16px 0 6px;font:600 15px Arial">{e(title)} ({len(rows)})</h3><ul '
                             f'style="margin:0;padding-left:18px;font:14px Arial">' +
                             ''.join(f'<li style="margin:3px 0">{r}</li>' for r in rows) + '</ul>')
-    sec('To do', [e(t['title']) + (f" <span style='color:#666'>- {e(t['detail'][:140])}</span>" if t['detail'] else '')
+    sec('To do', [e(t['title']) + (f" <span style='color:#666'>- {e(_clip(t['detail'], 300))}</span>" if t['detail'] else '')
                   for t in q['todos']])
-    sec('Pay the vendor - the client has paid', [f"{e(c['title'] or c['client_name'])} - {e(c['vendor'])} bill "
-                                                 f"#{e(c.get('vendor_bill_number'))}" for c in q['vendor_bills_to_pay']])
+    sec('Pay the vendor - the client has paid', [f"{e(digest_name(c))} - {e(c['vendor'])} bill "
+                                                 f"#{e(c.get('vendor_bill_number'))}"
+                                                 + (' <b>(amount missing - enter amount to include in pay email)</b>'
+                                                    if c.get('bill_amount') is None else '')
+                                                 for c in q['vendor_bills_to_pay']])
     sec('Problems', [f"{e(i.get('title') or i.get('client_name'))}: {e(i['message'])}" for i in q['issues']])
-    sec('Follow up with the vendor', [f"{e(c['title'] or c['client_name'])} - {e(c['chase']['phase'])}: "
+    sec('Follow up with the vendor', [f"{e(digest_name(c))} - {e(c['chase']['phase'])}: "
                                       f"{e(c['chase']['reason'])}" for c in q['needs_scheduling'] + q['vendor_follow_ups']
                                       if c.get('chase')])
     sec('SCADA renewals', [f"{e(s['client_name'])} - {'overdue since' if s['state'] == 'overdue' else 'due'} "
                            f"{e(s['next_due_on'])}" for s in q['scada_attention']])
     sec('Quotes to send / waiting on the client', [e(c['title'] or c['client_name']) for c in
                                                    q['to_quote_client'] + q['waiting_approval']])
-    sec('Waiting on the vendor', [e(c['title'] or c['client_name'])
+    sec('Waiting on the vendor', [e(digest_name(c))
                                   + (f" <span style='color:#666'>- {e(c['chase']['reason'])}, check back "
                                      f"{e(c['chase']['check_on'])}</span>" if c.get('chase') else '') for c in
                                   q['waiting_assessment'] + q['waiting_vendor_quote'] + q['scheduling_asked']
                                   + q['waiting_work'] + q['waiting_bill']])
-    sec('Ready to invoice / close', [e(c['title'] or c['client_name']) for c in q['ready_to_close']])
+    sec('Ready to invoice / close', [e(digest_name(c)) for c in q['ready_to_close']])
     sec('Documents that need a look', [e(d.get('client_name') or d.get('file_name')) + f" - {e(d.get('review_reason'))}"
                                        for d in q['review_docs'][:15]])
     day = _today().strftime('%A %B %d').replace(' 0', ' ')
@@ -18190,7 +18263,30 @@ def build_digest(conn=None):
             + (f' <a href="{link}">Open Pumps</a>' if link else '') + f'</p>{body}</div>')
     n = len(q['todos']) + len(q['vendor_bills_to_pay']) + len(q['issues']) + len(q['vendor_follow_ups']) \
         + len(q['needs_scheduling'])
-    return {'subject': f'Pumps today - {n} to do' if n else 'Pumps today - nothing urgent', 'html': html}
+    # "Action items", not "to do": it isn't the open-jobs count in the first line (Dec 2026).
+    return {'subject': f"Pumps today - {n} action item{'s' if n != 1 else ''}" if n else 'Pumps today - nothing urgent',
+            'html': html}
+
+
+def _clip(text, n):
+    """text cut to about n characters at a word, with '…' - never mid-word."""
+    text = ' '.join(str(text or '').split())
+    if len(text) <= n:
+        return text
+    cut = text[:n].rsplit(' ', 1)[0].rstrip(' ,;:-')
+    return (cut or text[:n]) + '…'
+
+
+def digest_name(c):
+    """A job as the daily email names it: its Jobber account / client, then what the work is - not a client name
+    read wrong off a vendor bill (Dec 2026: a bill's client showed as "intake screen at the ... irrigation
+    pump station as per")."""
+    j = c.get('jobber') if isinstance(c.get('jobber'), dict) else {}
+    who = c.get('account_name') or (j.get('client') or {}).get('name') or c.get('client_name') or ''
+    what = (c.get('short_title') or '').strip()
+    if not who:
+        return c.get('title') or c.get('client_name') or f"item {c.get('id')}"
+    return f'{who} - {what}' if what and what.lower() not in who.lower() and who.lower() not in what.lower() else who
 
 
 def send_digest(force=False, actor='Pumps (8am)'):
@@ -19315,7 +19411,47 @@ def _maint_why_missing(acct, vendor, docs, what, window, when):
     return {'why': f"no {what} email received from {vendor}", 'doc_id': None}
 
 
-MAINT_CHECK_FROM_DAY = 20   # from this day of the month, visits with no report yet are a to-do
+MAINT_CHECK_FROM_DAY = 20   # from this day of the month, visits with no report yet are a to-do (no visit date known)
+MAINT_VISIT_GRACE_DAYS = 4  # after a site's Jobber visit, this long for the invoice to come in
+
+
+def maint_visit_dates(conn, month_date, today=None):
+    """{account: 'YYYY-MM-DD'} - each pump account's visit that month on its recurring Jobber job (Accounts tab),
+    read once a day (Dec 2026: a site's visit is the 25th, flagged on the 20th). {} when Jobber isn't connected."""
+    today = today or _today()
+    ym = month_date.strftime('%Y-%m')
+    key = f'maint_visit_dates:{ym}'
+    cached = _state_get(key, conn=conn) or {}
+    if cached.get('day') == today.isoformat():
+        return cached.get('dates') or {}
+    if not jobber_status()['connected']:
+        return cached.get('dates') or {}
+    dates = {}
+    for a in accounts(conn):
+        job_id = (a.get('pump') or {}).get('jobber_job_id')
+        if not job_id:
+            continue
+        try:
+            visits = job_visits(job_id)
+        except JobberError:
+            continue
+        days = sorted((v.get('startAt') or '')[:10] for v in visits if (v.get('startAt') or '')[:7] == ym)
+        if days:
+            dates[a['name']] = days[0]
+    _state_set(key, {'day': today.isoformat(), 'dates': dates}, conn=conn)
+    return dates
+
+
+def _maint_due(r, visits, today, over):
+    """Is a site's missing invoice/report a to-do yet: MAINT_VISIT_GRACE_DAYS after its Jobber visit, else (no
+    visit date) from MAINT_CHECK_FROM_DAY - and any time for a month that's over."""
+    d = visits.get(r['account']) if r['vendor'] == 'Wettech' else None
+    if d:
+        try:
+            return today >= date.fromisoformat(d) + timedelta(days=MAINT_VISIT_GRACE_DAYS)
+        except ValueError:
+            pass
+    return over or today.day >= MAINT_CHECK_FROM_DAY
 
 
 def check_maintenance_done(today=None):
@@ -19327,14 +19463,19 @@ def check_maintenance_done(today=None):
     the to-do closes when both lists are empty. Only Wettech's (and Jordan's) sites are checked."""
     today = today or _today()
     first = today.replace(day=1)
-    months = [((first - timedelta(days=1)).replace(day=1), True)]   # last month: anything left was missed
-    if today.day >= MAINT_CHECK_FROM_DAY:
-        months.append((first, False))
+    # Last month (anything left was missed) and this month - each site once its Jobber visit date has passed (with a
+    # few days for the invoice), else from MAINT_CHECK_FROM_DAY (Dec 2026).
+    months = [((first - timedelta(days=1)).replace(day=1), True), (first, False)]
     conn = _conn()
     try:
         for m, over in months:
             ym, label = m.strftime('%Y-%m'), m.strftime('%B')
-            rows = [r for r in maint_schedule(conn, m) if not r['hold']]
+            try:
+                visits = maint_visit_dates(conn, m, today)
+            except Exception as e:
+                print(f'  ⚠ Pumps: maintenance visit dates: {e}')
+                visits = {}
+            rows = [r for r in maint_schedule(conn, m) if not r['hold'] and _maint_due(r, visits, today, over)]
             for vendor, who in (('Wettech', 'Wettech (Justin / Tom)'), ('Gulfshore', 'Jordan (Gulfshore)')):
                 # The first version's one list per vendor is replaced by the split lists.
                 conn.execute("UPDATE pump_todos SET done_at=?, done_by='Pumps' WHERE key=? AND done_at IS NULL",
@@ -19519,6 +19660,14 @@ def h_maint_notified(actor):
         _event(conn, actor, f"{vendor} {'told' if on else 'not told'} of {month_date.strftime('%B')} maintenance",
                ', '.join(names))
         conn.commit()
+    finally:
+        conn.close()
+    try:
+        check_maintenance_done()   # the to-do's "Not told of the visit" says what the tab says, now (Dec 2026)
+    except Exception as e:
+        print(f'  ⚠ Pumps: maintenance check: {e}')
+    conn = _conn()
+    try:
         return _schedule_payload(conn, month_date)
     finally:
         conn.close()
@@ -19862,6 +20011,8 @@ PM_AGENT_ACTIONS = {
                                                  'quote': 'Jobber quote #', 'job': 'Jobber job #', 'invoice': 'our invoice # or a note'}),
     'ok_to_pay': ('Say a vendor bill can be paid (never marks it paid)', {'case_id': 'the item', 'undo': 'true to take it back'}),
     'dismiss_todo': ('Tick a to-do done', {'todo_id': 'the to-do'}),
+    'resolve_issue': ("Resolve a problem that's wrong or settled (it leaves Problems; it stays in the job's history)",
+                      {'issue_id': 'the problem (a job\'s issues list)', 'resolution': 'why it is resolved'}),
     'create_todo': ('Add a to-do', {'title': 'what needs doing', 'detail': 'optional', 'due_on': 'YYYY-MM-DD (optional)'}),
     'untrack': ("Take an item off Pumps - not a Wettech job (soft: cancelled, kept, can be restored)",
                 {'case_id': 'the item', 'reason': 'optional'}),
@@ -19982,6 +20133,17 @@ def agent_action(conn, a):
         undo = truth('undo', False)
         return {'label': f"{'Not OK' if undo else 'OK'} to pay {name}'s vendor bill", 'method': 'POST',
                 'path': '/bills_to_pay/pay_ok', 'body': {'case_ids': [row['id']], 'undo': undo}}
+    if t == 'resolve_issue':
+        iid = str(a.get('issue_id') or '').strip()
+        i_row = conn.execute('SELECT id, message FROM pump_issues WHERE id=? AND resolved_at IS NULL',
+                             (int(iid),)).fetchone() if iid.isdigit() else None
+        if not i_row:
+            raise ValueError(f'No open problem {iid or "(none given)"}')
+        why = str(a.get('resolution') or a.get('note') or '').strip()[:500]
+        if not why:
+            raise ValueError('Say why it is resolved')
+        return {'label': f"Resolve problem: {i_row['message'][:80]}", 'method': 'POST',
+                'path': f"/issues/{i_row['id']}/resolve", 'body': {'resolution': why}}
     if t == 'dismiss_todo':
         tid = str(a.get('todo_id') or '').strip()
         t_row = conn.execute('SELECT id, title FROM pump_todos WHERE id=?', (int(tid),)).fetchone() if tid.isdigit() else None
@@ -20222,7 +20384,10 @@ def _agent_job(conn, c, todos):
             'vendor_paid_on': c.get('vendor_paid_on') or '', 'po_number': c.get('po_number') or '',
             'steps': [{'key': s['key'], 'label': s['label'], 'at': s.get('at') or '', 'na': bool(s.get('na'))}
                       for s in c.get('step_list') or []],
-            'todos': [{'id': t['id'], 'title': t['title'], 'due_on': t.get('due_on') or ''} for t in todos.get(c['id'], [])]}
+            'todos': [{'id': t['id'], 'title': t['title'], 'due_on': t.get('due_on') or ''} for t in todos.get(c['id'], [])],
+            'issues': [{'id': r['id'], 'kind': r['kind'], 'message': r['message'], 'opened_at': r['opened_at']}
+                       for r in conn.execute('SELECT id, kind, message, opened_at FROM pump_issues WHERE case_id=? '
+                                             'AND resolved_at IS NULL ORDER BY id', (c['id'],))]}
 
 
 def agent_jobs():
