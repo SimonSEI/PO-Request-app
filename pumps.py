@@ -21167,12 +21167,15 @@ def run_photo_action(body):
 
 def agent_job_photos(case_id):
     for_invoice = str(request.args.get('for_invoice') or '').lower() in ('1', 'true', 'yes')
+    # The job's shown photos (its top pump_photos.TOP_PHOTOS); ?all=1 adds the hidden ones (kept, never deleted).
+    everything = str(request.args.get('all') or '').lower() in ('1', 'true', 'yes')
     conn = _conn()
     try:
         if not conn.execute('SELECT 1 FROM pump_cases WHERE id=?', (case_id,)).fetchone():
             return {'success': False, 'error': 'Not found'}, 404
-        photos = pump_photos.list_photos(conn, case_id, for_invoice=for_invoice, url_for=pump_photos.agent_photo_url)
-        return {'case_id': case_id, 'for_invoice': for_invoice, 'photos': photos}
+        photos = pump_photos.list_photos(conn, case_id, for_invoice=for_invoice, url_for=pump_photos.agent_photo_url,
+                                         include_hidden=everything)
+        return {'case_id': case_id, 'for_invoice': for_invoice, 'all': everything, 'photos': photos}
     finally:
         conn.close()
 
