@@ -9,7 +9,7 @@ Pumps runs here only once the Office App has PUMPS_URL set (see
 PUMPS_SERVICE.md); until then it runs inside the Office App (app.py).
 
 People log in to the Office App, which sends them here with a signed ticket
-(pumps_link.py). Receivables asks this service for the Jobber token.
+(pumps_link.py). Quotes and Vendor Invoices ask this service for the Jobber token.
 
 Variables (full list in PUMPS_SERVICE.md): SECRET_KEY - the SAME value as the
 Office App's, because Pumps' saved Jobber sign-in is encrypted with it;
@@ -116,7 +116,7 @@ def sso():
 @app.route('/internal/jobber-token', methods=['POST'])
 @csrf.exempt
 def jobber_token():
-    """Receivables' Jobber access, over the private network only."""
+    """The Office App's Jobber access (Quotes, Vendor Invoices), over the private network only."""
     if not request.host.split(':')[0].endswith('.railway.internal'):
         return jsonify({'error': 'Not found'}), 404
     if not pumps_link.secret_ok(SHARED_SECRET, request.headers.get('X-Pumps-Secret')):

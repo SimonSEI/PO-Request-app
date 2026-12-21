@@ -4,7 +4,7 @@ The Office App with Pumps running as its own service (PUMPS_URL set).
     python -m unittest tests.test_office_pumps_split -v
 
 Run it in its own process: it starts app.py with different settings from
-test_pumps / test_receivables.
+test_pumps / test_vendor_invoices.
 """
 import os
 import shutil
@@ -29,7 +29,7 @@ os.environ.pop('JOBBER_API_TOKEN', None)
 
 import app as A  # noqa: E402
 import pumps_link as L  # noqa: E402
-import receivables as R  # noqa: E402
+import vendor_invoices as V  # noqa: E402
 
 A.app.config['TESTING'] = True
 
@@ -82,7 +82,7 @@ class OfficePumpsSplitTest(unittest.TestCase):
         with A.app.test_request_context():
             self.assertEqual(A.url_for('pumps.page'), '/pumps')
 
-    def test_receivables_gets_jobber_from_the_pumps_service(self):
+    def test_office_apps_get_jobber_from_the_pumps_service(self):
         calls = []
 
         class Resp:
@@ -99,19 +99,19 @@ class OfficePumpsSplitTest(unittest.TestCase):
             return Resp(200, {'connected': True, 'token': 'tok-from-pumps'})
 
         with mock.patch.object(L.http_requests, 'post', fake_post):
-            self.assertTrue(R.jobber_ready())
-            self.assertEqual(R._cfg['jobber_token'](True), 'tok-from-pumps')
+            self.assertTrue(V.jobber_ready())
+            self.assertEqual(V._cfg['jobber_token'](True), 'tok-from-pumps')
         self.assertEqual(calls[0][0], 'http://pumps.railway.internal:8080/internal/jobber-token')
         self.assertEqual(calls[0][2], {'X-Pumps-Secret': 'shared-secret-for-tests'})
         self.assertEqual(calls[1][1], {'force': True, 'status_only': False})
 
-    def test_receivables_says_not_connected_when_pumps_is_unreachable(self):
+    def test_office_apps_say_not_connected_when_pumps_is_unreachable(self):
         def down(*a, **kw):
             raise ConnectionError('down')
         with mock.patch.object(L.http_requests, 'post', down):
-            self.assertFalse(R.jobber_ready())
+            self.assertFalse(V.jobber_ready())
             with self.assertRaises(ConnectionError):
-                R._cfg['jobber_token'](False)
+                V._cfg['jobber_token'](False)
 
     def test_export_for_the_pumps_service(self):
         internal = 'http://web.railway.internal:8080'

@@ -193,8 +193,9 @@ class SignInTest(Base):
     def test_dashboard_groups_apps_and_shows_hr(self):
         html = self.client('boss').get('/dashboard').get_data(as_text=True)
         for s in ('Field work', 'Office &amp; finance', 'People &amp; admin', 'href="/hr"', 'id="app-search"',
-                  'href="/account/password"', 'Features Coming Soon', 'Open Receivables'):
+                  'href="/account/password"', 'Features Coming Soon', 'Open Pumps'):
             self.assertIn(s, html)
+        self.assertNotIn('Receivables', html)
         self.assertIn('data-i18n="hr_desc_admin"', html)
         tech = self.client('ramon').get('/dashboard').get_data(as_text=True)
         self.assertIn('href="/hr"', tech)

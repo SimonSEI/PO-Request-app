@@ -2,7 +2,7 @@
 
 Pumps (`pumps.py`) can run inside the Office App (how it has always run) or as
 its own Railway service (`pumps_server.py`). On its own, a Pumps update only
-redeploys Pumps, and PO, Community Maintenance, Receivables and the rest of the
+redeploys Pumps, and PO, Community Maintenance, Quotes and the rest of the
 Office App keep running.
 
 The switch is one variable on the Office App, `PUMPS_URL`. Without it,
@@ -15,7 +15,7 @@ everything works as before.
 | Login | People log in here, as always | No password of its own. The Office App's `/pumps` sends people here with a 2-minute signed ticket (`pumps_link.py`) |
 | Who may open Pumps | Decided here (`pumps_allowed`, same roles as before) | Checks again from the ticket |
 | Data | Keeps its old copy of the `pump_*` tables and `pump_files/`, untouched | Its own volume: `/data/pumps.db` and `/data/pump_files/` |
-| Jobber | Receivables asks the Pumps service for the token over the private network | Owns the Jobber connection |
+| Jobber | Quotes and Vendor Invoices ask the Pumps service for the token over the private network | Owns the Jobber connection |
 | Mailbox | Scans for PO / vendor invoices | Scans for pump work (its own scan log) |
 
 ## Pumps service settings
@@ -55,7 +55,7 @@ existing connection moves over with the data.
    size, and refuses to start if anything doesn't match. The deploy log shows
    `✓ Pumps import: N rows in N tables, N files - all checked`.
 4. **Check:** open Pumps from the dashboard, look at a few cases and files,
-   and check Receivables still shows Jobber as connected.
+   and check Quotes still shows Jobber as connected.
 5. **Office App watch patterns:** stop Pumps-only files redeploying it by
    adding `!/pumps.py`, `!/pumps_page.py`, `!/pump_reports.py`,
    `!/pumps_server.py`, `!/pumps_assets/**` and `!/railway.pumps.json`.

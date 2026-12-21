@@ -3351,7 +3351,6 @@ def dashboard():
                                  cashflow_ok=_cashflow_allowed(),
                                  timeoff_ok=timeoff_allowed(),
                                  pumps_ok=pumps_allowed(),
-                                 receivables_ok=receivables_allowed(),
                                  filemaker_ok=filemaker_allowed(),
                                  vendor_invoices_ok=vendor_invoices_allowed(),
                                  quotes_ok=quotes_allowed(),
@@ -3638,7 +3637,7 @@ USERNAME_COLUMNS = [('po_requests', 'tech_username'),
 
 # Env lists that give named usernames access to an app (Railway variables).
 _ACCESS_LISTS = {'Cash Flow': 'CASHFLOW_USERS', 'FileMaker': 'FILEMAKER_USERS', 'Pumps': 'PUMPS_USERS',
-                 'Receivables': 'AR_USERS', 'Time Off': 'TIMEOFF_USERS', 'Vendor Invoices': 'VI_USERS'}
+                 'Time Off': 'TIMEOFF_USERS', 'Vendor Invoices': 'VI_USERS'}
 
 
 @app.route('/office_admin/rename_user', methods=['POST'])
@@ -9573,14 +9572,6 @@ DASHBOARD_MENU_TEMPLATE = '''
     <section class="section app-section">
         <div class="section-head"><h2 data-i18n="sec_office">Office &amp; finance</h2><span class="count"></span></div>
         <div class="cards-grid">
-        {% if receivables_ok %}
-        <a class="app-card card-blue" data-app="receivables" href="{{ url_for('receivables.page') }}">
-            <div class="card-icon-wrap">💵</div>
-            <div class="card-body"><div class="card-title">Receivables</div>
-            <div class="card-desc">Upload the QuickBooks A/R sheet: past-due follow-ups sent with invoices and install documents, replies read, retainage tracked by job, and lien deadlines with the Notice of Nonpayment.</div></div>
-            <button class="card-cta">Open Receivables →</button>
-        </a>
-        {% endif %}
 
         {% if cashflow_ok %}
         <a class="app-card card-green" data-app="cashflow" href="{{ url_for('cashflow_app') }}">
@@ -39625,7 +39616,7 @@ if TIMEOFF_ENABLED:
 # Pumps (pump/diver/filter/SCADA work from request to invoice) lives in pumps.py.
 # With PUMPS_URL set it runs as its own Railway service (pumps_server.py, see
 # PUMPS_SERVICE.md), so a Pumps update doesn't redeploy this app: /pumps here
-# signs the person in there, and Receivables gets the Jobber token from it.
+# signs the person in there, and Quotes / Vendor Invoices get the Jobber token from it.
 # Without PUMPS_URL it runs inside this app, as it always has.
 from pumps import init_pumps, pumps_allowed
 import pumps_link
@@ -39636,7 +39627,7 @@ if PUMPS_URL and not PUMPS_SHARED_SECRET:
     print('⚠ PUMPS_URL is set but PUMPS_SHARED_SECRET is not - Pumps stays inside this app')
     PUMPS_URL = ''
 if PUMPS_URL and not PUMPS_INTERNAL_URL:
-    print('⚠ PUMPS_INTERNAL_URL is not set - Receivables cannot reach Jobber through Pumps')
+    print('⚠ PUMPS_INTERNAL_URL is not set - Quotes and Vendor Invoices cannot reach Jobber through Pumps')
 _pumps_jobber = pumps_link.JobberLink(PUMPS_INTERNAL_URL or PUMPS_URL, PUMPS_SHARED_SECRET)
 if PUMPS_URL:
     print(f'✓ Pumps runs as its own service: {PUMPS_URL}')
@@ -39700,19 +39691,7 @@ if not CASHFLOW_ENABLED:
             _cf_save_state(_k, {})
             print(f"✓ Cash flow is off: cleared stored {_k.split('_')[0]} sign-in")
 
-# Receivables (QuickBooks A/R follow-ups, retainage, lien deadlines) lives in receivables.py.
-# Mail goes through the Microsoft 365 app; Jobber is read through the Pumps app's connection.
 import pumps as _pumps
-from receivables import init_receivables, receivables_allowed
-init_receivables(app, DB_PATH, data_dir=DATA_DIR, get_setting=get_setting, set_setting=set_setting,
-                 graph_token=_get_graph_access_token, graph_enabled=MS_GRAPH_ENABLED,
-                 jobber_token=_pumps_jobber.token if PUMPS_URL else _pumps._access_token,
-                 jobber_version=_pumps.JOBBER_API_VERSION,
-                 jobber_connected=(_pumps_jobber.connected if PUMPS_URL else
-                                   lambda: _pumps.jobber_status()['connected']),
-                 anthropic_client=(anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
-                                   if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY else None),
-                 scheduler_cls=BackgroundScheduler if SCHEDULER_AVAILABLE else None, website_url=WEBSITE_URL, csrf=csrf)
 
 # Vendor Invoices (the CURRENT VENDOR INVOICES workbook for non-pump vendors) lives in vendor_invoices.py.
 # It reads PO@ with its own scan log, emails Christian through the Microsoft 365 app and reads Jobber
@@ -39730,7 +39709,7 @@ init_vendor_invoices(app, DB_PATH, data_dir=DATA_DIR, get_christian_email=get_ch
                      scheduler_cls=BackgroundScheduler if SCHEDULER_AVAILABLE else None, website_url=WEBSITE_URL)
 
 # Quotes (Cotizaciones): technicians request quotes by voice from their phones; the AI assistant
-# Quote Processor drafts them in Jobber. Uses the Jobber app connected in Pumps (same as Receivables)
+# Quote Processor drafts them in Jobber. Uses the Jobber app connected in Pumps (same as Vendor Invoices)
 # and sends office emails through send_app_email. See QUOTES_README.md.
 from quotes import init_quotes, quotes_allowed
 init_quotes(app, csrf, DB_PATH, data_dir=DATA_DIR, secret_key=app.secret_key, website_url=WEBSITE_URL,

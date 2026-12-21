@@ -6,7 +6,7 @@ on its own. Both sides share PUMPS_SHARED_SECRET.
   the Pumps service with a short-lived signed ticket carrying who they are, so
   Pumps never asks for a password of its own (like the Snowbirds hand-off).
   Ticket: base64url(JSON {"u", "r", "n", "exp"}) + "." + HMAC-SHA256 hex.
-- Jobber: Receivables (in the Office App) reads Jobber through the connection
+- Jobber: Quotes and Vendor Invoices (in the Office App) read Jobber through the connection
   made in Pumps, so it asks the Pumps service for an access token over
   Railway's private network (POST /internal/jobber-token, the secret in the
   X-Pumps-Secret header).
@@ -57,7 +57,7 @@ def secret_ok(secret, given):
 
 
 class JobberLink:
-    """The Office App's side of the Jobber hand-off: what Receivables is given
+    """The Office App's side of the Jobber hand-off: what Quotes and Vendor Invoices are given
     as jobber_token / jobber_connected when Pumps runs as its own service."""
 
     def __init__(self, internal_url, secret):
