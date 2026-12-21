@@ -21127,6 +21127,18 @@ def agent_sync():
     return {'sync': jobber_sync_state(), 'scan': _state_get('scan_status') or {}}
 
 
+def agent_case(case_id):
+    return agent_job(case_id)
+
+
+def agent_case_photos(case_id):
+    return agent_job_photos(case_id)
+
+
+def agent_case_thread(case_id):
+    return agent_job_thread(case_id)
+
+
 AGENT_ROUTES = (
     ('', ('GET',), agent_index),
     ('/sync', ('GET',), agent_sync),
@@ -21136,6 +21148,10 @@ AGENT_ROUTES = (
     ('/jobs/<int:case_id>', ('GET',), agent_job),
     ('/jobs/<int:case_id>/photos', ('GET',), agent_job_photos),
     ('/jobs/<int:case_id>/thread', ('GET',), agent_job_thread),
+    # The same, as Pump Manager also asks for them ("cases", the app's own word - 404s on Dec 18 2026).
+    ('/cases/<int:case_id>', ('GET',), agent_case),
+    ('/cases/<int:case_id>/photos', ('GET',), agent_case_photos),
+    ('/cases/<int:case_id>/thread', ('GET',), agent_case_thread),
     ('/photos/unreviewed', ('GET',), agent_photos_unreviewed),
     ('/photos/<int:photo_id>', ('GET',), agent_photo_file),
     ('/reviews', ('GET',), agent_reviews),
