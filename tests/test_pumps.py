@@ -9941,6 +9941,13 @@ class PhotoApiTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_job_notes_show_near_the_top(self):
+        import pumps_page
+        page = pumps_page.PUMPS_PAGE
+        body = page[page.index('function renderCase('):]
+        self.assertLess(body.index('${notesHtml(c)}'), body.index('${statusSec(c)}'), 'notes sit above the folded sections')
+        self.assertIn("e.action === 'note'", page)
+
     def test_agent_photos_flags_thread_and_location(self):
         import base64
         import pumps_page

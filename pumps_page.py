@@ -1245,6 +1245,7 @@ function renderCase(){
     ${c.account && c.account.notes ? `<div class="sec"><div class="note" style="background:var(--violet-bg);color:var(--violet);padding:8px 12px;border-radius:10px;white-space:pre-line"><b>📋 ${esc(c.account.name)}:</b> ${c.account.repairs_by ? 'repairs by <b>' + esc(c.account.repairs_by) + '</b> · ' : ''}${esc(c.account.notes)}</div></div>` : ''}
     ${issues ? `<div class="sec"><h4>Issues</h4><div style="display:flex;flex-direction:column;gap:8px">${issues}</div></div>` : ''}
     ${glanceHtml(c)}
+    ${notesHtml(c)}
     <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn ${['assessment','vendor_quote','scheduled','vendor_bill'].includes(c.stage) ? 'p' : ''}" onclick="vendorEmail(${c.id})">✉️ ${esc(({assessment: 'Ask ' + v + ' to assess', vendor_quote: 'Ask ' + v + ' for the quote', scheduled: 'Ask ' + v + ' to schedule', vendor_bill: 'Ask ' + v + ' for the invoice'})[c.stage] || 'Email ' + v)}</button>
       ${c.chase ? `<button class="btn ${c.chase.state === 'follow_up' ? 'p' : ''}" onclick="logFollow(${c.id})">📞 Log follow-up</button>` : ''}
@@ -1871,6 +1872,19 @@ function statusSec(c){
 }
 // The job at a glance: where it stands, and the vendor's quote and invoice, our
 // invoice and whether the vendor is paid - each one click away.
+// Every note on the job, newest first, near the top of the job (Dec 2026: a note just added only showed inside the
+// folded "Status update" section at the bottom, so it looked like it hadn't saved).
+function jobNotes(c){
+  return (c.events || []).filter(e => e.action === 'note' || (e.action === 'status' && /^Note( · |$)/.test(e.detail || '')))
+    .map(e => ({at: e.at || '', by: e.actor || '', text: e.action === 'note' ? (e.detail || '') : (e.detail || '').replace(/^Note( · )?/, '')}))
+    .filter(n => n.text.trim()).sort((a, b) => (b.at > a.at) - (b.at < a.at));
+}
+function notesHtml(c){
+  const notes = jobNotes(c);
+  const row = (n, i) => `<div class="note" style="white-space:pre-line;${i === 0 ? 'font-weight:600;color:var(--text,inherit)' : ''}">${i === 0 ? '📌 ' : ''}${esc(niceDay(d10(n.at)))}${n.by ? ' · ' + esc(n.by) : ''} - ${esc(n.text)}</div>`;
+  return `<div class="sec"><div style="display:flex;align-items:center;gap:8px"><h4 style="margin:0">Notes</h4><button class="btn s" onclick="addNote()">✎ Add note</button></div>
+    <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">${notes.length ? notes.map(row).join('') : '<div class="note">No notes yet.</div>'}</div></div>`;
+}
 function glanceHtml(c){
   const v = c.vendor || 'Wettech', J = c.jobber || {};
   const live = (c.docs || []).filter(d => d.status !== 'dismissed');
