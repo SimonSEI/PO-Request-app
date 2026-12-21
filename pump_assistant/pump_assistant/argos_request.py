@@ -58,11 +58,30 @@ _NAMED = re.compile(r"\b(?i:reset|stop|start|ack|acknowledge)\s+([A-Z][\w'&/.-]*
 _FILLER = re.compile(r"^(?:the\s+)?(?:pump|pumps|alarm|alarms|system|station|booster|it)$", re.I)
 
 
+# A report of what a setting is ("cut-in pressure is set at 40 psi", "the setpoint's 65"), not a request to change it.
+_REPORT = re.compile(r"\b(?:is|was|are|were|it'?s|they'?re|currently|already|been|sits?|sitting|reads?|shows?|"
+                     r"showing|says)\s+(?:\w+\s+){0,2}?(?:set\b|at\s+\d|\d)|\bset\s*-?\s*point(?:'s|\s+is|\s+was)\b|"
+                     r"\b(?:cut[\s-]?(?:in|out))(?:'s|\s+is|\s+was|\s+at)\b|\bset\s+(?:at|for)\s+\d", re.I)
+_REQUEST = re.compile(r"^\s*(?:hey\s+\w+[,.]?\s+|ok(?:ay)?[,.]?\s+|so[,.]?\s+)?(?:please\s+)?(?:change|set|raise|lower|"
+                      r"bump|adjust|increase|decrease|drop|move|put|make|update|override|tweak|tune|reset)\b|"
+                      r"\b(?:can|could|would|will)\s+(?:you|we|someone|the\s+office)\b|\bplease\b|"
+                      r"\b(?:i|we)\s+(?:need|want)\s+(?:you\s+|the\s+office\s+|it\s+|that\s+)?(?:to\s+)?(?:change|set|"
+                      r"raise|lower|bump|adjust|override)|\b(?:remotely|from\s+(?:scada|argos|the\s+office|the\s+app|"
+                      r"there|your\s+end)|through\s+(?:scada|argos)|in\s+(?:scada|argos))\b", re.I)
+
+_SELF_DONE = re.compile(r"\b(?:i|we)\s+(?:just\s+|already\s+)?(?:\w+ed|set|put|made)\b", re.I)
+
+
 def wants_setpoint_change(question: str) -> bool:
     """A setpoint / PID / pressure-setting / speed / override change, asked of us. These are always refused.
-    A question about a setting ("what's the setpoint at Corsa?") is not a change."""
+    A question about a setting ("what's the setpoint at Corsa?") or a report of one ("cut-in is set at 40 psi")
+    is not a change."""
     text = " ".join(str(question or "").split())
     if not text or not _SETPOINT.search(text):
+        return False
+    if (_REPORT.search(text) or _SELF_DONE.search(text)) and not _REQUEST.search(text):
+        return False
+    if not _REQUEST.search(text) and not re.search(r"\bto\s+\d", text):
         return False
     return bool(_CHANGE.search(text) or re.search(r"\bto\s+\d", text) or any(p.search(text) for p, _ in _VERBS))
 

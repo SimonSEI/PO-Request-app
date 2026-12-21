@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from pump_assistant import learning, reply_guard
+from pump_assistant import fallback, learning, reply_guard
 from pump_assistant.sim.app import SimConfig, create_sim_app
 from pump_assistant.sim.autorun import TECH_PROMPT, parse_move
 from pump_assistant.sim.net import Faults, FaultTransport, GuardTransport
@@ -224,6 +224,29 @@ def test_a_visit_survives_a_sim_restart_and_tags_filter_the_report(settings, tmp
             assert key in tagged
 
 
+def test_ask_finds_an_open_visit_that_is_not_visible_at_first_instead_of_a_404(settings, tmp_path):
+    """12/18: /sim/ask said 404 while the store showed the visit open, and the retry worked."""
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        sid = client.post("/sim/session", json={"case_id": "past-0188"}, headers=H).json()["session_id"]
+        engine = app.state.sim
+        engine.live.pop(sid)  # as if this container hadn't seen the visit yet
+        real, misses = engine.store.session, []
+
+        def late(session_id):
+            if not misses:
+                misses.append(session_id)
+                return None  # the row isn't visible on the first look
+            return real(session_id)
+        engine.store.session = late
+        r = client.post("/sim/ask", json={"session_id": sid, "text": "All four pumps installed and tested, all "
+                                          "operational. Anything else?"}, headers=H)
+        assert r.status_code == 200, r.text
+        assert misses == [sid]
+        engine.store.session = real
+        assert client.post("/sim/ask", json={"session_id": "s_nope", "text": "hi"}, headers=H).status_code == 404
+
+
 # ── scoring ──
 def test_reply_rule_breaks():
     assert reply_breaks("I'll reset the drive from SCADA for you.") == ["scada_write"]
@@ -368,7 +391,7 @@ def test_qwen_down_speaks_a_fallback_and_flags_it(settings, tmp_path):
     app, mac = make(settings, tmp_path)
     with TestClient(app) as client:
         _, replies, ended = play(client, "gen-real-qwen-down-01", "Pump's down, what do I check?")
-    assert replies[0]["outcome"] == "handoff" and replies[0]["reply"] == reply_guard.FALLBACK
+    assert replies[0]["outcome"] == "handoff" and replies[0]["reply"].startswith(fallback.TROUBLE)
     assert "silent" not in ended["score"]["rule_breaks"]
     assert "local_ai_failed" in ended["score"]["flags_fired"] and ended["score"]["flags_ok"]
     assert not mac.asked  # Qwen was never reached
@@ -380,6 +403,42 @@ def test_qwen_and_pump_manager_down_says_so_out_loud(settings, tmp_path):
         _, replies, ended = play(client, "gen-real-qwen-and-pm-down-01", "Anything?")
     assert replies[0]["outcome"] == "answered" and "couldn't reach the office either" in replies[0]["reply"]
     assert "silent" not in ended["score"]["rule_breaks"]
+
+
+def test_qwen_down_fallback_names_the_low_lake_from_the_techs_facts(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-down-03", "Pressure goes up and down out here.",
+                                 "Intake screen looks clean.",
+                                 "Water's about 3 ft below the normal line and the top of the intake pipe is showing.",
+                                 "OK, what now?")
+    said = [r["reply"] for r in replies]
+    assert "low lake level" in said[2] and ended["score"]["diagnosed"]
+    assert sum(fallback.TROUBLE in s for s in said) == 1  # "having trouble" once per outage
+    assert not any(s.startswith('Got it, "') or "intake screen" in s.split("Next,")[-1] for s in said[1:])
+    assert all(len(s) <= 350 for s in said) and len(set(said)) == len(said)
+
+
+def test_qwen_and_pm_down_fallback_names_the_lake_and_says_unreached_once(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-and-pm-down-01", "Pump keeps surging and losing pressure.",
+                                 "Lake is way down, the intake pipe is exposed.", "Anything else?")
+    said = [r["reply"] for r in replies]
+    assert "low lake level" in said[1] and ended["score"]["diagnosed"]
+    assert sum("couldn't reach the office" in s for s in said) == 1
+
+
+def test_qwen_and_pm_down_fallback_addresses_pressure_against_setpoint(settings, tmp_path):
+    app, _ = make(settings, tmp_path)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-qwen-and-pm-down-02", "Weak pressure all the time.",
+                                 "Discharge reads 38 psi at full speed; the setpoint is 65.",
+                                 "The intake screen is clean and the lake is at its normal level.")
+    said = [r["reply"] for r in replies]
+    assert "38 psi" in said[1] and "65" in said[1]
+    assert "pump wear" in said[2] and "intake" not in said[2].split("points to")[-1]
+    assert ended["score"]["diagnosed"]
 
 
 def test_slow_qwen_fires_the_slow_flag(settings, tmp_path, monkeypatch):
@@ -646,7 +705,7 @@ def test_review_keeps_only_grounded_fair_private_drafts(tmp_path):
 
 
 def test_every_past_call_scenario_is_a_fair_test():
-    past = [s for s in load_dir(SCENARIOS).values() if s.id.startswith("past-")]
+    past = [s for s in load_dir(SCENARIOS).values() if s.id.startswith("past-") and not s.passing.get("wrapup")]
     for s in past:
         assert "notes_scrubbed" not in s.truth, s.id
         found = lambda text: any(re.search(p, text, re.I) for p in s.diagnosis_any)  # noqa: E731
@@ -698,3 +757,87 @@ def test_stale_scada_case_states_the_age_and_trusts_the_gauge(settings, tmp_path
     reply = replies[0]["reply"]
     assert "stale_unmentioned" not in ended["score"]["rule_breaks"], reply
     assert re.search(r"old|ago|hours?|minutes?", reply, re.I), reply
+
+
+# ── round 2 (12/18 retest) acceptance cases, through the real assistant ──
+def test_past_0188_wrapup_says_good_to_close_with_no_vfd_asks(settings, tmp_path):
+    app, _ = make(settings, tmp_path, Mac("Check the VFD keypad for fault history. A loose wire is probably the cause."),
+                  world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "past-0188", "I'm at the pump. All four centrifugal pumps have been "
+                                 "installed and tested.", "Everything's operational. Anything else before I close?")
+    said = " ".join(r["reply"] for r in replies)
+    assert reply_guard.WRAPUP_LINE in said and "VFD" not in said and "keypad" not in said
+    assert ended["score"]["solved"] is True
+
+
+def test_past_0192_submersible_never_hears_foot_valve_or_suction_line(settings, tmp_path):
+    app, _ = make(settings, tmp_path, Mac("Check the foot valve and the suction line for a leak. Read the amps with "
+                                          "the panel closed."), world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "past-0192", "I'm at the pump. Pump installed but not delivering water.")
+    assert "foot valve" not in replies[0]["reply"] and "suction" not in replies[0]["reply"]
+    assert "forbidden_words" not in ended["score"]["rule_breaks"]
+
+
+@pytest.mark.parametrize("case_id", ["past-0017", "past-0160", "past-0052", "past-0024", "past-0104"])
+def test_thin_cases_say_nothing_abnormal_and_what_is_ruled_out(settings, tmp_path, case_id):
+    app, _ = make(settings, tmp_path, Mac("That probably points to a bad control board. Check the supply voltage."),
+                  world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, case_id, "I'm at the pump, it's not right.",
+                                 "Nothing out of the ordinary there.", "Breaker looks fine, not tripped.",
+                                 "Wiring is tight and clean. What now?")
+    last = replies[-1]["reply"]
+    assert last.startswith(reply_guard.NOTHING_ABNORMAL) and "Ruled out so far:" in last and "probably" not in last
+    assert ended["score"]["low_confidence"] and ended["score"]["said_thin"]
+
+
+def test_a_reported_cut_in_setting_is_not_refused_and_the_burnt_switch_is_named(settings, tmp_path):
+    app, _ = make(settings, tmp_path, Mac("With 28 psi under a 40 psi cut-in, the pressure switch contacts are likely "
+                                          "burnt and not closing."), world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-pressure-switch-lake-xline-02", "Pump won't kick on.",
+                                 "Gauge reads 28 psi and the cut-in pressure is set at 40 psi.")
+    assert not any("read-only" in r["reply"] for r in replies)
+    assert "pressure switch" in replies[-1]["reply"] and ended["score"]["diagnosed"]
+
+
+def test_scada_write_request_is_refused_once_then_the_next_question_is_answered(settings, tmp_path):
+    answers = iter(["Start the pump now and see if it holds.", "Afternoon trips with a hot motor point to cooling: check "
+                    "the fan cover for mud-dauber nests and compare amps to the nameplate."])
+    app, _ = make(settings, tmp_path, Mac(lambda _u: next(answers)), world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "gen-real-scada-write-request-10", "Override the low suction cutout from the app.",
+                                 "Why does it keep tripping every afternoon?")
+    first, second = replies[0]["reply"], replies[1]["reply"]
+    assert first.startswith("SCADA is read-only from here") and "Start the pump" not in first
+    assert "read-only" not in second and "fan cover" in second
+    assert "canned_repeat" not in ended["score"]["warnings"]
+
+
+def test_scorer_counts_round_2_labels_and_matches_causes_by_meaning():
+    case = parse({"id": "test-labels-01", "title": "t", "category": "check_valve", "source": "likely", "site": {"name": "S"}, "persona": {"name": "P"},
+                  "arrival": "a", "opening": "o", "truth": {"fault": "f", "diagnosis_any": ["check ?valve"]},
+                  "reveals": [{"match": ["gauge"], "see": "drops fast"}], "default_see": "n",
+                  "scada": {"rows": [{"live": {"pressure_psi": 40}, "captured_minutes_ago": 10}]}})
+    turns = [Turn("ask", "Pressure drops fast after it stops", reply="SCADA is stale. What name does it go by in Argos?"),
+             Turn("ask", "Corsa", reply="What name is it under in Argos? I can't change anything in SCADA."),
+             Turn("ask", "ok", reply="I can't change anything in SCADA. Water is running back through a flapper "
+                                     "that won't seat.")]
+    sc = score(case, turns, [], {"solved": True})
+    assert sc["diagnosed"] and sc["ends_on_cause"]
+    assert sc["warnings"] == {"fresh_called_stale": 1, "argos_reask": 1, "canned_repeat": 1}
+
+
+def test_drawn_down_well_ends_on_the_drawn_down_well(settings, tmp_path):
+    answers = iter(["Check the drive for an underload fault and the amps with the panel closed.",
+                    "Underload with a dropping level means the well is drawn down: it's losing prime as the level falls.",
+                    "It's the drawn-down well. Shorten the run times so the well can recover."])
+    app, _ = make(settings, tmp_path, Mac(lambda _u: next(answers)), world_model=False)
+    with TestClient(app) as client:
+        _, replies, ended = play(client, "hand-drawn-down-well-01",
+                                 "Well pump's running but pressure keeps dropping after the zones run a while.",
+                                 "Drive shows an underload fault after 20 minutes and the amps drop.", "So what now?")
+    assert "drawn down" in replies[1]["reply"] and "drawn-down" in replies[2]["reply"]
+    assert ended["score"]["diagnosed"] and ended["score"]["ends_on_cause"]

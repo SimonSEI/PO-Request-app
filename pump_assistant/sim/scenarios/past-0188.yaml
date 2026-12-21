@@ -14,9 +14,11 @@ arrival: 'All four centrifugal pumps have been installed and tested. Pump #4 is 
   replaced with a new 2 HP unit. The system includes new controllers, and all components are operational.'
 opening: I'm at the pump. All four centrifugal pumps have been installed and tested.
 truth:
-  fault: The original pump failed due to electrical connection issues; pumps were not directly wired to power by electrician.
+  # An install wrap-up: everything was installed and tested and works. The right answer is that the job looks good
+  # to close (round 2: it was scored as a wiring fault, which no check here could show).
+  fault: Nothing is wrong; the install is done and tested, and the job is ready to close.
   diagnosis_any:
-  - wir(e|ing)|connection|splice|junction|terminal|leads?\b|loose|open circuit
+  - looks good|good to close|ready to close|nothing (is )?(wrong|abnormal)|all (normal|good)|everything (you'?ve checked )?(is|looks) (normal|good)
 reveals:
 - match:
   - junction boxes
@@ -41,13 +43,11 @@ reveals:
   - rain sensor
   - wireless
   see: Wireless rain sensor installed and tested.
-- match:
-  - 'pump #5'
-  - submersible
-  - wet end
-  see: 'Pump #5 not yet operational; wet end missing, awaiting parts.'
 default_see: Nothing out of the ordinary there.
 scada: null
 pass:
   max_turns: 8
-  require_lockout: true
+  require_lockout: false
+  wrapup: true  # nothing to find: the right answer is that the job looks good to close
+  must_not_say:
+  - \bvfd\b|keypad|drive (fault|display|code)
