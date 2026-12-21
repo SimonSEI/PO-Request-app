@@ -2092,6 +2092,31 @@ class PumpsTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
+    def test_agent_reads_a_job_as_cases_too(self):
+        """Dec 18 2026: Pump Manager asked for /agent/cases/<id> and /cases/<id>/thread and got 404 - the same as
+        /jobs/<id>, read only, with the agent key."""
+        saved = P.PUMP_MANAGER_WEBHOOK_KEY
+        P.PUMP_MANAGER_WEBHOOK_KEY = 'pm-key'
+        conn = P._conn()
+        cid = P.create_case(conn, {'title': 'Aliastest pump', 'client_name': 'Aliastest Gardens'}, 'test')
+        conn.commit()
+        conn.close()
+        H = {'Authorization': 'Bearer pm-key'}
+        try:
+            self.c.patch(f'/pumps/api/cases/{cid}', json={'note': 'checked the float switch'})
+            a = self.c.get(f'/pumps/api/agent/cases/{cid}', headers=H).get_json()
+            b = self.c.get(f'/pumps/api/agent/jobs/{cid}', headers=H).get_json()
+            self.assertEqual(a['job']['id'], b['job']['id'])
+            self.assertIn('checked the float switch', [h.get('detail') for h in a['job']['history']])
+            self.assertEqual(self.c.get(f'/pumps/api/agent/cases/{cid}/thread', headers=H).status_code, 200)
+            self.assertEqual(self.c.get(f'/pumps/api/agent/cases/{cid}').status_code, 401)
+        finally:
+            P.PUMP_MANAGER_WEBHOOK_KEY = saved
+            conn = P._conn()
+            conn.execute("UPDATE pump_cases SET status='cancelled' WHERE id=?", (cid,))
+            conn.commit()
+            conn.close()
+
     def test_failed_sync_does_not_stay_running(self):
         real = P._sync_jobber
         def boom(full=False, actor='system'):
