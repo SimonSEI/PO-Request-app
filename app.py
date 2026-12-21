@@ -69,13 +69,32 @@ APP_VERSION = "1.2.0"
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_SECURE'] = os.environ.get('SESSION_COOKIE_SECURE', 'true').lower() != 'false'
 app.config['SESSION_COOKIE_HTTPONLY'] = True
-app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
+# "Keep me signed in" (ticked by default) keeps a phone or computer signed in for 30 days of
+# not using it; otherwise a sign-in ends after 24 hours idle. See _OfficeSessionInterface.
+REMEMBER_ME_DAYS = 30
+SESSION_IDLE_HOURS = 24
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=REMEMBER_ME_DAYS)
 MAX_CONCURRENT_SESSIONS_PER_USER = 80  # Support up to 80 concurrent users per account
 active_sessions = {}
 
 app.config['WTF_CSRF_TIME_LIMIT'] = 43200  # 12 hour token lifetime
 app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken', 'X-CSRF-Token']
 csrf = CSRFProtect(app)
+
+from flask.sessions import SecureCookieSessionInterface
+from datetime import timezone as _tz
+from auth_pages import FORGOT_TEMPLATE, RESET_TEMPLATE, CHANGE_TEMPLATE
+
+
+class _OfficeSessionInterface(SecureCookieSessionInterface):
+    """The cookie lasts 30 days for "Keep me signed in", 24 hours otherwise."""
+    def get_expiration_time(self, app, session):
+        if session.permanent and not session.get('remember'):
+            return datetime.now(_tz.utc) + timedelta(hours=SESSION_IDLE_HOURS)
+        return super().get_expiration_time(app, session)
+
+
+app.session_interface = _OfficeSessionInterface()
 
 limiter = Limiter(
     get_remote_address,
@@ -196,6 +215,32 @@ def cleanup_expired_sessions():
 def before_request():
     cleanup_expired_sessions()
     session.permanent = True
+    if 'username' in session:
+        now = int(time.time())
+        seen = session.get('seen')
+        if seen and not session.get('remember') and now - seen > SESSION_IDLE_HOURS * 3600:
+            session.clear()           # idle too long without "Keep me signed in"
+        elif not seen or now - seen > 300:
+            session['seen'] = now
+            if session.get('pwfp') and not _session_still_valid():
+                session.clear()       # password changed elsewhere, or the login was turned off
+
+def _pw_fp(stored_pw):
+    import hashlib
+    return hashlib.sha256((stored_pw or '').encode()).hexdigest()[:16]
+
+
+def _session_still_valid():
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=5)
+        try:
+            row = conn.execute("SELECT password FROM users WHERE username=?", (session['username'],)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return True                    # never sign people out because the database was busy
+    return bool(row) and _pw_fp(row[0]) == session.get('pwfp')
+
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -337,61 +382,6 @@ print(f"   MSAL_AVAILABLE: {MSAL_AVAILABLE}")
 print(f"   MS_GRAPH_ENABLED: {MS_GRAPH_ENABLED}")
 
 PO_EMAIL_MONITORING_ENABLED = bool(PO_EMAIL_ADDRESS and PO_EMAIL_PASSWORD) or (MS_GRAPH_ENABLED and bool(PO_EMAIL_ADDRESS))
-
-def send_reset_email(email, reset_token):
-    """Send password reset email"""
-    if not EMAIL_ENABLED:
-        return False
-
-    try:
-        reset_link = f"{WEBSITE_URL}/reset_password/{reset_token}"
-
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = 'Password Reset - The Office App'
-        msg['From'] = EMAIL_ADDRESS
-        msg['To'] = email
-
-        html = f"""
-        <html>
-        <body style="font-family: 'Inter', Arial, sans-serif; padding: 20px;">
-            <div style="max-width: 600px; margin: 0 auto; background: #f9f9f9; padding: 30px; border-radius: 10px;">
-                <h2 style="color: #1A5FA6; font-family: Arial, sans-serif;">Password Reset Request — The Office App</h2>
-                <p>You requested a password reset for your The Office App account.</p>
-                <p>Click the button below to reset your password:</p>
-                <div style="text-align: center; margin: 30px 0;">
-                    <a href="{reset_link}"
-                       style="background: #1A5FA6; color: white; padding: 15px 30px;
-                              text-decoration: none; border-radius: 5px; font-weight: bold;
-                              display: inline-block;">
-                        Reset Password
-                    </a>
-                </div>
-                <p style="color: #666; font-size: 14px;">Or copy this link:</p>
-                <p style="background: #fff; padding: 10px; border-radius: 5px; word-break: break-all;">
-                    {reset_link}
-                </p>
-                <p style="color: #999; font-size: 12px; margin-top: 30px;">
-                    This link will expire in 1 hour.<br>
-                    If you didn't request this, please ignore this email.
-                </p>
-            </div>
-        </body>
-        </html>
-        """
-
-        part = MIMEText(html, 'html')
-        msg.attach(part)
-
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-            server.starttls()
-            server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
-            server.send_message(msg)
-
-        print(f"✓ Password reset email sent to {email}")
-        return True
-    except Exception as e:
-        print(f"✗ Email error: {e}")
-        return False
 
 def send_notification_email(invoice_number, invoice_cost, email_sender, email_subject, invoice_filename, text_preview):
     """Send email notification to office manager about unmatched invoice"""
@@ -3002,116 +2992,159 @@ def register():
     flash('Account registration is not available. Contact an administrator to create an account.')
     return redirect(url_for('login'))
 
+RESET_LINK_HOURS = 1
+
+
+def _user_by_login(c, ident):
+    """Find a login by username or email (either may be typed in). Returns rows, best match first."""
+    ident = (ident or '').strip().lower()
+    if not ident:
+        return []
+    rows = c.execute("SELECT id, username, password, role, email, full_name, tech_type FROM users "
+                     "WHERE LOWER(username)=?", (ident,)).fetchall()
+    if not rows and '@' in ident:
+        rows = c.execute("SELECT id, username, password, role, email, full_name, tech_type FROM users "
+                         "WHERE LOWER(TRIM(email))=? ORDER BY last_login DESC", (ident,)).fetchall()
+    return rows
+
+
+def issue_password_link(c, user_id, hours):
+    """A one-time link to choose a password. Older unused links for this person stop working."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.now()
+    c.execute("CREATE TABLE IF NOT EXISTS password_reset_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, "
+              "token TEXT UNIQUE, created_at TEXT, expires_at TEXT, used INTEGER DEFAULT 0)")
+    c.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (user_id,))
+    c.execute("INSERT INTO password_reset_tokens (user_id, token, created_at, expires_at) VALUES (?, ?, ?, ?)",
+              (user_id, token, now.strftime('%Y-%m-%d %H:%M:%S'),
+               (now + timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M:%S')))
+    return f"{OFFICE_APP_URL}/reset_password/{token}"
+
+
+def reset_link_email_html(full_name, username, link):
+    e = lambda v: str(Markup.escape(v or ''))
+    first = (full_name or username or '').split(' ')[0]
+    return f"""<html><body style="font-family:Arial,sans-serif;padding:20px;color:#0F172A">
+<div style="max-width:600px;margin:0 auto;background:#F8FAFC;padding:28px;border-radius:10px">
+  <h2 style="color:#1E3A8A;margin-top:0">Reset your Office App password</h2>
+  <p>Hi {e(first)},</p>
+  <p>Someone (hopefully you) asked to reset the password for <strong>{e(username)}</strong>. Tap the button to choose a
+  new one. You'll be signed in straight away.</p>
+  <div style="text-align:center;margin:28px 0">
+    <a href="{e(link)}" style="background:#2563EB;color:#fff;padding:14px 28px;text-decoration:none;border-radius:8px;font-weight:bold;display:inline-block">Choose a new password</a>
+  </div>
+  <p style="color:#64748B;font-size:13px">Or copy this link:<br><span style="word-break:break-all">{e(link)}</span></p>
+  <p style="color:#94A3B8;font-size:12px;margin-top:24px">This link works once and expires in {RESET_LINK_HOURS} hour.
+  If you didn't ask for it, ignore this email - your password stays the same.</p>
+</div></body></html>"""
+
+
 @app.route('/forgot_password', methods=['GET', 'POST'])
+@limiter.limit("6 per minute", methods=['POST'])
 def forgot_password():
+    """Email a reset link to the address on the account. Accepts an email or a username, and
+    always answers the same way so it never reveals which accounts exist."""
     if request.method == 'POST':
-        email = request.form['email'].strip().lower()
-
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-
-        # CREATE THE TABLE IF IT DOESN'T EXIST (Safety check)
-        c.execute('''CREATE TABLE IF NOT EXISTS password_reset_tokens
-                     (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                      user_id INTEGER,
-                      token TEXT UNIQUE,
-                      created_at TEXT,
-                      expires_at TEXT,
-                      used INTEGER DEFAULT 0)''')
-        conn.commit()
-
-        # Find user by email
-        c.execute("SELECT id, username FROM users WHERE LOWER(email)=?", (email,))
-        user = c.fetchone()
-
-        if user:
-            user_id, username = user
-
-            # Generate secure reset token
-            reset_token = secrets.token_urlsafe(32)
-
-            # Token expires in 1 hour
-            created_at = datetime.now()
-            expires_at = created_at + timedelta(hours=1)
-
-            c.execute("""INSERT INTO password_reset_tokens
-                        (user_id, token, created_at, expires_at)
-                        VALUES (?, ?, ?, ?)""",
-                     (user_id, reset_token,
-                      created_at.strftime('%Y-%m-%d %H:%M:%S'),
-                      expires_at.strftime('%Y-%m-%d %H:%M:%S')))
-            conn.commit()
-
-            # Send email
-            if send_reset_email(email, reset_token):
-                flash('✓ Password reset link sent to your email!')
-            else:
-                flash('⚠ Email not configured. Contact administrator.')
-        else:
-            # Don't reveal if email exists (security best practice)
-            flash('✓ If that email exists, a reset link has been sent.')
-
-        conn.close()
+        ident = (request.form.get('email') or '').strip()
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        try:
+            c = conn.cursor()
+            for user_id, username, _pw, _role, email_addr, full_name, _tt in _user_by_login(c, ident)[:1]:
+                email_addr = (email_addr or '').strip()
+                if not email_addr:
+                    print(f"⚠ Password reset asked for {username}, who has no email on file")
+                    continue
+                link = issue_password_link(c, user_id, RESET_LINK_HOURS)
+                conn.commit()
+                ok, err = send_app_email(email_addr, 'Reset your Office App password',
+                                         reset_link_email_html(full_name, username, link))
+                if ok:
+                    log_activity(username, 'PASSWORD_RESET_REQUESTED', 'user', user_id, 'Reset link emailed')
+                else:
+                    print(f"⚠ Password reset email to {username} failed: {err}")
+        finally:
+            conn.close()
+        flash("✓ If that account has an email on file, a reset link is on its way. It works for 1 hour - "
+              "check your junk folder too. No email on your account? Ask the office to reset it for you.", 'success')
         return redirect(url_for('forgot_password'))
+    return render_template_string(FORGOT_TEMPLATE, ident=request.args.get('u', ''))
 
-    return render_template_string(FORGOT_PASSWORD_TEMPLATE)
 
 @app.route('/reset_password/<token>', methods=['GET', 'POST'])
+@limiter.limit("20 per minute", methods=['POST'])
 def reset_password(token):
-    """Password reset form"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
+    """Choose a new password from an emailed link, then sign straight in."""
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT rt.id, rt.user_id, rt.expires_at, rt.used, rt.created_at, u.username, u.email
+                     FROM password_reset_tokens rt JOIN users u ON rt.user_id = u.id WHERE rt.token=?""", (token,))
+        result = c.fetchone()
+        if not result:
+            flash('That link is not valid. Ask for a new one below.', 'error')
+            return redirect(url_for('forgot_password'))
+        token_id, user_id, expires_at, used, created_at, username, email_addr = result
+        expires = datetime.strptime(expires_at, '%Y-%m-%d %H:%M:%S')
+        if used == 1 or datetime.now() > expires:
+            flash('That link has expired or was already used. Ask for a new one below.', 'error')
+            return redirect(url_for('forgot_password', u=username))
+        # A link that lasts longer than an hour was sent by the office to set up a new login.
+        setup = (expires - datetime.strptime(created_at, '%Y-%m-%d %H:%M:%S')) > timedelta(hours=RESET_LINK_HOURS)
 
-    # Check if token is valid
-    c.execute("""SELECT rt.id, rt.user_id, rt.expires_at, rt.used, u.username, u.email
-                 FROM password_reset_tokens rt
-                 JOIN users u ON rt.user_id = u.id
-                 WHERE rt.token=?""", (token,))
-    result = c.fetchone()
+        def page():
+            return render_template_string(RESET_TEMPLATE, token=token, email=email_addr, username=username, setup=setup)
 
-    if not result:
+        if request.method == 'POST':
+            new_password = request.form.get('password', '')
+            if len(new_password) < 6:
+                flash('Use at least 6 characters.', 'error')
+                return page()
+            if new_password != request.form.get('confirm_password', ''):
+                flash("The two passwords don't match.", 'error')
+                return page()
+            c.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(new_password), user_id))
+            c.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (user_id,))
+            conn.commit()
+            log_activity(username, 'PASSWORD_RESET', 'user', user_id, 'Password set from an emailed link')
+            _sign_in(c, user_id, remember=True)
+            conn.commit()
+            flash('✓ Your password is saved and you are signed in.', 'success')
+            return redirect(url_for('dashboard'))
+        return page()
+    finally:
         conn.close()
-        flash('❌ Invalid or expired reset link')
-        return redirect(url_for('login'))
 
-    token_id, user_id, expires_at, used, username, email = result
 
-    # Check if token is expired
-    expires_datetime = datetime.strptime(expires_at, '%Y-%m-%d %H:%M:%S')
-    if datetime.now() > expires_datetime or used == 1:
-        conn.close()
-        flash('❌ This reset link has expired')
-        return redirect(url_for('forgot_password'))
-
+@app.route('/account/password', methods=['GET', 'POST'])
+@limiter.limit("10 per minute", methods=['POST'])
+def account_password():
+    """Change your own password while signed in."""
+    if 'username' not in session:
+        return redirect(url_for('login', next='/account/password'))
     if request.method == 'POST':
-        new_password = request.form['password']
-        confirm_password = request.form['confirm_password']
-
-        if len(new_password) < 6:
-            flash('❌ Password must be at least 6 characters')
-            return render_template_string(RESET_PASSWORD_TEMPLATE, token=token, email=email)
-
-        if new_password != confirm_password:
-            flash('❌ Passwords do not match')
-            return render_template_string(RESET_PASSWORD_TEMPLATE, token=token, email=email)
-
-        # Update password
-        c.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(new_password), user_id))
-
-        # Mark token as used
-        c.execute("UPDATE password_reset_tokens SET used=1 WHERE id=?", (token_id,))
-
-        conn.commit()
-        conn.close()
-
-        # Log the password reset
-        log_activity(username, 'PASSWORD_RESET', 'user', user_id, 'Password reset via email')
-
-        flash('✓ Password reset successful! Please login with your new password.')
-        return redirect(url_for('login'))
-
-    conn.close()
-    return render_template_string(RESET_PASSWORD_TEMPLATE, token=token, email=email)
+        cur, new = request.form.get('current_password', ''), request.form.get('password', '')
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        try:
+            c = conn.cursor()
+            row = c.execute("SELECT id, password FROM users WHERE username=?", (session['username'],)).fetchone()
+            if not row or not _password_matches(row[1], cur):
+                flash('Your current password is not right.', 'error')
+            elif len(new) < 6:
+                flash('Use at least 6 characters.', 'error')
+            elif new != request.form.get('confirm_password', ''):
+                flash("The two new passwords don't match.", 'error')
+            else:
+                new_hash = generate_password_hash(new)
+                c.execute("UPDATE users SET password=? WHERE id=?", (new_hash, row[0]))
+                c.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (row[0],))
+                conn.commit()
+                session['pwfp'] = _pw_fp(new_hash)     # this device stays signed in; others sign out
+                log_activity(session['username'], 'PASSWORD_CHANGED', 'user', row[0], 'Changed own password')
+                flash('✓ Password changed.', 'success')
+                return redirect(url_for('dashboard'))
+        finally:
+            conn.close()
+    return render_template_string(CHANGE_TEMPLATE, username=session['username'])
 
 # validate job names
 @app.route('/validate_job', methods=['POST'])
@@ -3229,79 +3262,75 @@ def ratelimit_error(e):
 def index():
     return redirect(url_for('login'))
 
+def _password_matches(stored_pw, password):
+    try:
+        if check_password_hash(stored_pw or '', password):
+            return True
+    except Exception:
+        pass
+    return bool(stored_pw) and stored_pw == password and not stored_pw.startswith(('scrypt:', 'pbkdf2:'))
+
+
+def _safe_next(nxt):
+    """Only send people back to a page on this site after signing in."""
+    nxt = (nxt or '').strip()
+    if nxt.startswith('/') and not nxt.startswith('//') and '\\' not in nxt and '\n' not in nxt and '\r' not in nxt:
+        return nxt
+    return None
+
+
+def _sign_in(c, user_id, remember=True):
+    """Start a signed-in session for one login (used by sign-in and by the reset link)."""
+    row = c.execute("SELECT id, username, role, email, full_name, tech_type, preferred_language, password FROM users "
+                    "WHERE id=?", (user_id,)).fetchone()
+    _id, username, role, email_addr, full_name, tech_type, lang, stored_pw = row
+    try:
+        c.execute("UPDATE users SET last_login=? WHERE id=?", (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), user_id))
+    except sqlite3.OperationalError as e:      # a busy database must not stop anyone signing in
+        print(f"⚠ Could not save last login for {username}: {e}")
+    session.clear()
+    session.permanent = True       # clear() drops this; without it the cookie has no expiry
+    session_id = create_session_id()
+    save_user_session(session_id, {'username': username, 'role': role, 'email': email_addr,
+                                   'full_name': full_name or username, 'tech_type': tech_type})
+    session.update(session_id=session_id, username=username, role=role, email=email_addr,
+                   full_name=full_name or username, tech_type=tech_type, user_lang=lang or 'en',
+                   remember=bool(remember), seen=int(time.time()), pwfp=_pw_fp(stored_pw))
+    c.connection.commit()          # release the write lock before the activity log opens its own connection
+    log_activity(username, 'LOGIN', 'session', None, 'User logged in')
+    return username
+
+
 @app.route('/login', methods=['GET', 'POST'])
-@limiter.limit("10 per minute")
+@limiter.limit("10 per minute", methods=['POST'])
 def login():
+    nxt = _safe_next(request.values.get('next'))
+    if request.method == 'GET' and 'username' in session:
+        return redirect(nxt or url_for('dashboard'))
     if request.method == 'POST':
-        username = request.form['username'].lower()
-        password = request.form['password']
-
+        ident = (request.form.get('username') or '').strip()
+        password = request.form.get('password', '')
+        remember = request.form.get('remember') in ('1', 'on', 'true')
         conn = sqlite3.connect(DB_PATH, timeout=15)
-        c = conn.cursor()
-        c.execute("SELECT * FROM users WHERE LOWER(username)=?", (username,))
-        user = c.fetchone()
-
-        password_ok = False
-        if user:
-            stored_pw = user[2]
-            # Try hashed check first, then fall back to plaintext for legacy accounts
-            try:
-                password_ok = check_password_hash(stored_pw, password)
-            except Exception:
-                password_ok = False
-            if not password_ok and stored_pw == password:
-                # Plaintext match — rehash silently so next login uses hash
-                password_ok = True
-                try:
-                    c.execute("UPDATE users SET password=? WHERE id=?",
-                              (generate_password_hash(password), user[0]))
-                    conn.commit()
-                except Exception:
-                    pass
-
-        if user and password_ok:
-            actual_username = user[1]
-
-            # Update last login. A busy database must not stop anyone signing in.
-            try:
-                c.execute("UPDATE users SET last_login=? WHERE username=?",
-                         (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), actual_username))
+        try:
+            c = conn.cursor()
+            match = next((row for row in _user_by_login(c, ident) if _password_matches(row[2], password)), None)
+            if match:
+                if not (match[2] or '').startswith(('scrypt:', 'pbkdf2:')):
+                    # Legacy plain-text password: store it hashed from now on.
+                    try:
+                        c.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(password), match[0]))
+                    except sqlite3.OperationalError:
+                        pass
+                _sign_in(c, match[0], remember)
                 conn.commit()
-            except sqlite3.OperationalError as e:
-                conn.rollback()
-                print(f"⚠ Could not save last login for {actual_username}: {e}")
-
-
-            session_id = create_session_id()
-            user_data = {
-                'username': actual_username,
-                'role': user[3],
-                'email': user[4] if len(user) > 4 else None,
-                'full_name': user[5] if len(user) > 5 else actual_username,
-                'tech_type': user[8] if len(user) > 8 else None
-            }
-            save_user_session(session_id, user_data)
-            session['session_id'] = session_id
-            session['username'] = actual_username
-            session['role'] = user[3]
-            session['email'] = user[4] if len(user) > 4 else None
-            session['full_name'] = user[5] if len(user) > 5 else actual_username
-            session['tech_type'] = user[8] if len(user) > 8 else None
-            # Load saved language preference (column index 9 after preferred_language migration)
-            c.execute("SELECT preferred_language FROM users WHERE username=?", (actual_username,))
-            lang_row = c.fetchone()
-            session['user_lang'] = (lang_row[0] or 'en') if lang_row else 'en'
-
-            log_activity(actual_username, 'LOGIN', 'session', None, 'User logged in')
-
+                return redirect(nxt or url_for('dashboard'))
+        finally:
             conn.close()
-
-            # Redirect all users to the dashboard menu
-            return redirect(url_for('dashboard'))
-        else:
-            conn.close()
-            flash('Invalid credentials')
-    return render_template_string(LOGIN_TEMPLATE)
+        flash("That username/email and password don't match. Check them, or use \u201cForgot password?\u201d "
+              "to get a reset link by email.", 'error')
+    return render_template_string(LOGIN_TEMPLATE, next=nxt or '',
+                                  last=request.form.get('username', '') if request.method == 'POST' else '')
 
 @app.route('/dashboard')
 def dashboard():
@@ -3325,7 +3354,9 @@ def dashboard():
                                  receivables_ok=receivables_allowed(),
                                  filemaker_ok=filemaker_allowed(),
                                  vendor_invoices_ok=vendor_invoices_allowed(),
-                                 quotes_ok=quotes_allowed())
+                                 quotes_ok=quotes_allowed(),
+                                 hr_ok=hr_allowed(),
+                                 hr_admin_ok=hr_admin())
 
 @app.route('/office_admin')
 def office_admin():
@@ -3545,17 +3576,11 @@ def send_tech_setup_link():
         email_addr = (email_addr or '').strip()
         if not email_addr:
             return jsonify({'success': False, 'error': 'This technician has no email on file'})
-        token = secrets.token_urlsafe(32)
-        now = datetime.now()
         # Older, unused links for this person stop working once a new one is sent.
-        c.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (user_id,))
-        c.execute("INSERT INTO password_reset_tokens (user_id, token, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                  (user_id, token, now.strftime('%Y-%m-%d %H:%M:%S'),
-                   (now + timedelta(hours=SETUP_LINK_HOURS)).strftime('%Y-%m-%d %H:%M:%S')))
+        link = issue_password_link(c, user_id, SETUP_LINK_HOURS)
         conn.commit()
     finally:
         conn.close()
-    link = f"{OFFICE_APP_URL}/reset_password/{token}"
     ok, err = send_app_email(email_addr, 'Set your Office App password', setup_link_email_html(full_name, username, link))
     if not ok:
         return jsonify({'success': False, 'error': err})
@@ -9178,6 +9203,18 @@ LOGIN_TEMPLATE = '''
         .form-links a { color: var(--brand); text-decoration: none; font-weight: 500; }
         .form-links a:hover { color: var(--brand-dark); text-decoration: underline; }
         .form-links .dot { color: var(--text-m); }
+        .ok-alert { background:#F0FDF4; border:1px solid #BBF7D0; border-radius:10px; padding:14px 16px;
+            margin-bottom:24px; font-size:14px; color:#166534; font-weight:500; }
+        .lbl-row { display:flex; justify-content:space-between; align-items:baseline; }
+        .lbl-row a { font-size:13px; color:var(--brand); text-decoration:none; font-weight:600; }
+        .lbl-row a:hover { text-decoration:underline; }
+        .pw-wrap { position:relative; }
+        .pw-wrap input { padding-right:70px; }
+        .pw-eye { position:absolute; right:8px; top:50%; transform:translateY(-50%); background:none; border:0;
+            color:var(--brand); font:inherit; font-size:13px; font-weight:600; cursor:pointer; padding:6px 8px; }
+        .remember { display:flex; align-items:center; gap:9px; font-size:14px; color:var(--text-s); margin:2px 0 18px; cursor:pointer; }
+        .remember input { width:17px; height:17px; accent-color:var(--brand); }
+        .help-line { margin-top:20px; font-size:13px; color:var(--text-m); text-align:center; line-height:1.6; }
         .form-footer { margin-top: 48px; text-align: center; font-size: 13px; color: var(--text-m); }
 
         /* language button */
@@ -9195,6 +9232,8 @@ LOGIN_TEMPLATE = '''
             .form-panel { background: linear-gradient(160deg,#081F3D 0%,#0C2E4E 100%); padding: 48px 28px; }
             .form-box { background: #fff; border-radius: 20px; padding: 36px 28px;
                 box-shadow: 0 32px 80px rgba(0,0,0,.4); }
+            .form-panel { padding-top: 72px; }
+            .lang-btn { top: 16px; right: 16px; }
         }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -9275,34 +9314,39 @@ LOGIN_TEMPLATE = '''
     <div class="form-box">
         <p class="form-eyebrow" data-i18n="eyebrow">Welcome back</p>
         <h1 class="form-title" data-i18n="form_title">Sign in to your account</h1>
-        <p class="form-sub" data-i18n="form_sub">Enter your credentials to continue</p>
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}{% for message in messages %}
-                <div class="err-alert">⚠&nbsp; {{ message }}</div>
-            {% endfor %}{% endif %}
+        <p class="form-sub" data-i18n="form_sub">Use your username or work email</p>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for cat, message in messages %}
+                {% if cat == 'success' or '✓' in message %}<div class="ok-alert">{{ message }}</div>
+                {% else %}<div class="err-alert">⚠&nbsp; {{ message }}</div>{% endif %}
+            {% endfor %}
         {% endwith %}
-        <form method="POST">
+        <form method="POST" action="{{ url_for('login') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
             <div class="fg">
-                <label data-i18n="username_label">Username</label>
-                <input type="text" name="username" required autofocus autocomplete="username" placeholder="Enter your username">
+                <label for="li-user" data-i18n="username_label">Username or email</label>
+                <input id="li-user" type="text" name="username" required autofocus autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{ last }}" data-i18n-ph="username_ph" placeholder="Your username or work email">
             </div>
             <div class="fg">
-                <label data-i18n="password_label">Password</label>
-                <input type="password" name="password" required autocomplete="current-password" placeholder="Enter your password">
+                <div class="lbl-row"><label for="li-pw" data-i18n="password_label">Password</label><a href="{{ url_for('forgot_password') }}" data-i18n="forgot_password">Forgot password?</a></div>
+                <div class="pw-wrap">
+                    <input id="li-pw" type="password" name="password" required autocomplete="current-password" data-i18n-ph="password_ph" placeholder="Enter your password">
+                    <button type="button" class="pw-eye" id="pw-eye" onclick="togglePw()" data-i18n="show">Show</button>
+                </div>
             </div>
+            <label class="remember"><input type="checkbox" name="remember" value="1" checked> <span data-i18n="remember">Keep me signed in for 30 days</span></label>
             <button class="btn-login" type="submit" data-i18n="login_btn">Sign In</button>
         </form>
-        <div class="form-links">
-            <a href="{{ url_for('forgot_password') }}" data-i18n="forgot_password">Forgot password?</a>
-        </div>
+        <p class="help-line" data-i18n="help_line">New here or locked out? Use “Forgot password?” with your work email, or ask the office.</p>
         <div class="form-footer">&copy; Stahlman-England Irrigation, Inc.</div>
     </div>
 </div>
 <script>
-    const T={en:{eyebrow:'Welcome back',form_title:'Sign in to your account',form_sub:'Enter your credentials to continue',username_label:'Username',password_label:'Password',login_btn:'Sign In',forgot_password:'Forgot password?',create_account:'Create account'},es:{eyebrow:'Bienvenido de nuevo',form_title:'Inicie sesión en su cuenta',form_sub:'Ingrese sus credenciales para continuar',username_label:'Usuario',password_label:'Contraseña',login_btn:'Iniciar Sesión',forgot_password:'¿Olvidó su contraseña?',create_account:'Crear cuenta'}};
+    const T={en:{eyebrow:'Welcome back',form_title:'Sign in to your account',form_sub:'Use your username or work email',username_label:'Username or email',password_label:'Password',login_btn:'Sign In',forgot_password:'Forgot password?',remember:'Keep me signed in for 30 days',show:'Show',hide:'Hide',username_ph:'Your username or work email',password_ph:'Enter your password',help_line:'New here or locked out? Use “Forgot password?” with your work email, or ask the office.'},es:{eyebrow:'Bienvenido de nuevo',form_title:'Inicie sesión en su cuenta',form_sub:'Use su usuario o correo de trabajo',username_label:'Usuario o correo',password_label:'Contraseña',login_btn:'Iniciar Sesión',forgot_password:'¿Olvidó su contraseña?',remember:'Mantener la sesión iniciada por 30 días',show:'Ver',hide:'Ocultar',username_ph:'Su usuario o correo de trabajo',password_ph:'Ingrese su contraseña',help_line:'¿Es nuevo o no puede entrar? Use “¿Olvidó su contraseña?” con su correo de trabajo, o pregunte en la oficina.'}};
+    function togglePw(){const i=document.getElementById('li-pw'),b=document.getElementById('pw-eye');const show=i.type==='password';i.type=show?'text':'password';b.setAttribute('data-i18n',show?'hide':'show');b.textContent=T[lang][show?'hide':'show'];}
     let lang=localStorage.getItem('techDashLang')||'en';
-    function applyLang(l){const t=T[l];document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k])el.textContent=t[k];});const b=document.getElementById('langToggleBtn');if(b){b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';l==='es'?b.classList.add('es-active'):b.classList.remove('es-active');}}
+    function applyLang(l){const t=T[l];document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k])el.textContent=t[k];});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const k=el.getAttribute('data-i18n-ph');if(t[k])el.placeholder=t[k];});const b=document.getElementById('langToggleBtn');if(b){b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';l==='es'?b.classList.add('es-active'):b.classList.remove('es-active');}}
     function toggleLanguage(){lang=lang==='en'?'es':'en';localStorage.setItem('techDashLang',lang);applyLang(lang);}
     applyLang(lang);
 </script>
@@ -9315,314 +9359,284 @@ DASHBOARD_MENU_TEMPLATE = '''
 <head>
     <title>The Office App — Stahlman-England</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
-        :root {
-            --brand:       #2563EB;
-            --brand-dark:  #1D4ED8;
-            --brand-light: #EFF6FF;
-            --brand-glow:  rgba(37,99,235,.3);
-            --hero-bg:     #0B1426;
-            --hero-mid:    #132044;
-            --text-p:      #0F172A;
-            --text-s:      #475569;
-            --text-m:      #94A3B8;
-            --bg:          #F8FAFC;
-            --bg-card:     #FFFFFF;
-            --border:      #E2E8F0;
-            --shadow-sm:   0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:   0 4px 16px rgba(0,0,0,.08),0 2px 4px rgba(0,0,0,.04);
-            --shadow-lg:   0 16px 40px rgba(0,0,0,.1),0 4px 12px rgba(0,0,0,.06);
+        :root{
+            --brand:#2563EB;--brand-d:#1D4ED8;--brand-l:#EFF6FF;--navy:#0B1426;--navy2:#132044;
+            --ink:#0F172A;--ink2:#475569;--mute:#94A3B8;--bg:#F1F5F9;--card:#fff;--line:#E2E8F0;
+            --sh:0 1px 2px rgba(15,23,42,.05),0 1px 3px rgba(15,23,42,.06);--sh-h:0 10px 28px rgba(15,23,42,.10),0 2px 6px rgba(15,23,42,.06);
         }
         *,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
-        body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);min-height:100vh;display:flex;flex-direction:column;}
+        body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;flex-direction:column;}
 
-        /* ── TOP NAV ── */
-        .topnav{background:#fff;border-bottom:1px solid var(--border);
-            display:flex;align-items:center;justify-content:space-between;
-            padding:0 32px;height:66px;position:sticky;top:0;z-index:100;
-            box-shadow:0 1px 6px rgba(0,0,0,.05);}
-        .nav-left{display:flex;align-items:center;gap:14px;}
-        .nav-logo{height:36px;object-fit:contain;}
-        .nav-logo-txt{display:none;flex-direction:column;line-height:1.2;}
-        .nav-logo-txt .co{font-size:14px;font-weight:700;color:var(--text-p);}
-        .nav-logo-txt .sub{font-size:9px;color:var(--text-m);text-transform:uppercase;letter-spacing:1.5px;}
-        .nav-sep{width:1px;height:28px;background:var(--border);}
-        .nav-appname{font-size:15px;font-weight:600;color:var(--text-s);}
-        .nav-right{display:flex;align-items:center;gap:10px;}
-        .nav-chip{display:flex;align-items:center;gap:8px;background:var(--bg);
-            border:1px solid var(--border);border-radius:100px;
-            padding:6px 14px 6px 8px;}
-        .nav-avatar{width:28px;height:28px;border-radius:50%;background:var(--brand);
-            color:#fff;display:flex;align-items:center;justify-content:center;
-            font-size:12px;font-weight:700;flex-shrink:0;}
-        .nav-name{font-size:13px;font-weight:600;color:var(--text-p);}
-        .nav-role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;
-            padding:2px 8px;border-radius:100px;background:var(--brand-light);color:var(--brand);}
-        .btn-ghost{padding:8px 16px;background:transparent;border:1.5px solid var(--border);
-            border-radius:8px;font-size:13px;font-weight:500;cursor:pointer;
-            color:var(--text-s);font-family:inherit;text-decoration:none;
-            transition:all .2s;display:inline-flex;align-items:center;gap:6px;}
-        .btn-ghost:hover{background:var(--bg);color:var(--text-p);border-color:#CBD5E1;}
-        .lang-btn{padding:7px 12px;background:transparent;border:1.5px solid var(--border);
-            border-radius:8px;font-size:13px;font-weight:500;cursor:pointer;
-            color:var(--text-s);font-family:inherit;transition:all .2s;}
-        .lang-btn:hover{background:var(--bg);}
+        /* top bar */
+        .topnav{background:#fff;border-bottom:1px solid var(--line);height:64px;padding:0 28px;display:flex;align-items:center;gap:18px;position:sticky;top:0;z-index:100;}
+        .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink);flex-shrink:0;}
+        .nav-logo{height:34px;object-fit:contain;}
+        .brand-mark{display:none;width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#2563EB,#6366F1);color:#fff;align-items:center;justify-content:center;font-weight:800;font-size:14px;}
+        .brand-sep{width:1px;height:26px;background:var(--line);}
+        .brand-name{font-size:15px;font-weight:700;letter-spacing:-.1px;}
+        .search{flex:1;max-width:440px;margin:0 auto;position:relative;}
+        .search input{width:100%;height:40px;border:1px solid var(--line);background:#F8FAFC;border-radius:10px;padding:0 14px 0 38px;font:inherit;font-size:14px;color:var(--ink);}
+        .search input:focus{outline:none;border-color:var(--brand);background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.12);}
+        .search .ico{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--mute);font-size:14px;pointer-events:none;}
+        .search kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);font:inherit;font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:5px;padding:1px 6px;background:#fff;}
+        .nav-right{display:flex;align-items:center;gap:10px;flex-shrink:0;}
+        .lang-btn{height:36px;padding:0 12px;background:#fff;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;color:var(--ink2);}
+        .lang-btn:hover{background:#F8FAFC;}
         .lang-btn.es-active{background:#DC2626;color:#fff;border-color:#DC2626;}
-        .btn-signout{padding:8px 16px;background:#FEF2F2;border:1.5px solid #FECACA;
-            border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;
-            color:#B91C1C;font-family:inherit;text-decoration:none;
-            transition:all .2s;}
-        .btn-signout:hover{background:#DC2626;color:#fff;border-color:#DC2626;}
+        .user{position:relative;}
+        .user-btn{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:100px;padding:4px 12px 4px 4px;cursor:pointer;font:inherit;}
+        .user-btn:hover{background:#F8FAFC;}
+        .nav-avatar{width:30px;height:30px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;}
+        .user-txt{text-align:left;line-height:1.15;}
+        .nav-name{font-size:13px;font-weight:600;color:var(--ink);display:block;}
+        .nav-role{font-size:11px;color:var(--mute);text-transform:capitalize;}
+        .menu{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh-h);min-width:220px;padding:6px;display:none;}
+        .menu.open{display:block;}
+        .menu a{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:14px;}
+        .menu a:hover{background:#F1F5F9;}
+        .menu hr{border:0;border-top:1px solid var(--line);margin:6px 0;}
+        .menu .signout{color:#B91C1C;}
 
-        /* ── HERO ── */
-        .hero{background:linear-gradient(145deg,var(--hero-bg) 0%,var(--hero-mid) 100%);
-            padding:60px 32px 100px;position:relative;overflow:hidden;}
-        .hero::before{content:'';position:absolute;width:600px;height:600px;border-radius:50%;
-            top:-250px;right:-200px;background:radial-gradient(circle,rgba(37,99,235,.2) 0%,transparent 65%);}
-        .hero::after{content:'';position:absolute;width:400px;height:400px;border-radius:50%;
-            bottom:-200px;left:-100px;background:radial-gradient(circle,rgba(99,102,241,.15) 0%,transparent 65%);}
-        .hero-grid{position:absolute;inset:0;
-            background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),
-                             linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);
-            background-size:56px 56px;}
-        .hero-inner{max-width:1100px;margin:0 auto;position:relative;z-index:1;}
-        .hero-time{font-size:13px;font-weight:600;color:rgba(255,255,255,.45);
-            text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;}
-        .hero-greeting{font-size:36px;font-weight:800;color:#fff;letter-spacing:-.4px;margin-bottom:10px;}
-        .hero-greeting span{background:linear-gradient(120deg,#60A5FA,#818CF8);
-            -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
-        .hero-sub{font-size:16px;color:rgba(255,255,255,.5);font-weight:400;}
+        /* greeting band */
+        .hero{background:linear-gradient(120deg,var(--navy) 0%,var(--navy2) 70%,#1E2A5A 100%);color:#fff;padding:34px 28px 74px;position:relative;overflow:hidden;}
+        .hero::after{content:'';position:absolute;width:520px;height:520px;border-radius:50%;top:-260px;right:-120px;background:radial-gradient(circle,rgba(59,130,246,.25) 0%,transparent 65%);}
+        .hero-inner{max-width:1200px;margin:0 auto;position:relative;z-index:1;display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap;}
+        .hero-time{font-size:12px;font-weight:600;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}
+        .hero-greeting{font-size:30px;font-weight:800;letter-spacing:-.4px;}
+        .hero-greeting span{background:linear-gradient(120deg,#93C5FD,#A5B4FC);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+        .hero-sub{font-size:15px;color:rgba(255,255,255,.55);margin-top:6px;}
+        .hero-date{margin-left:auto;font-size:13px;color:rgba(255,255,255,.55);}
 
-        /* ── CARDS SECTION ── */
-        .cards-section{max-width:1100px;margin:-52px auto 0;padding:0 32px 60px;position:relative;z-index:2;}
-        .section-label{font-size:12px;font-weight:700;text-transform:uppercase;
-            letter-spacing:1px;color:var(--text-m);margin-bottom:20px;margin-top:8px;}
-        .cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px;}
-        .app-card{background:var(--bg-card);border-radius:18px;padding:28px 26px 24px;
-            border:1px solid var(--border);box-shadow:var(--shadow-md);
-            display:flex;flex-direction:column;cursor:pointer;text-decoration:none;
-            transition:transform .25s,box-shadow .25s,border-color .25s;position:relative;overflow:hidden;}
-        .app-card::before{content:'';position:absolute;inset:0;border-radius:18px;
-            background:linear-gradient(135deg,var(--card-accent-start,.5%),transparent 60%);
-            opacity:0;transition:opacity .3s;}
-        .app-card:hover{transform:translateY(-5px);box-shadow:var(--shadow-lg);border-color:#CBD5E1;}
-        .app-card:hover::before{opacity:1;}
-        .card-icon-wrap{width:52px;height:52px;border-radius:14px;
-            display:flex;align-items:center;justify-content:center;
-            font-size:24px;margin-bottom:20px;flex-shrink:0;}
-        .card-title{font-size:18px;font-weight:700;color:var(--text-p);margin-bottom:8px;letter-spacing:-.2px;}
-        .card-desc{font-size:14px;color:var(--text-s);line-height:1.65;margin-bottom:24px;flex:1;}
-        .card-cta{display:inline-flex;align-items:center;gap:6px;
-            padding:10px 18px;border-radius:8px;border:none;cursor:pointer;
-            font-size:14px;font-weight:600;font-family:inherit;transition:all .2s;width:100%;
-            justify-content:center;}
-        /* card color variants */
-        .card-blue .card-icon-wrap{background:#EFF6FF;} .card-blue .card-cta{background:var(--brand);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,.3);}
-        .card-blue .card-cta:hover{background:var(--brand-dark);box-shadow:0 6px 16px rgba(37,99,235,.4);}
-        .card-purple .card-icon-wrap{background:#F5F3FF;} .card-purple .card-cta{background:#7C3AED;color:#fff;box-shadow:0 3px 10px rgba(124,58,237,.3);}
-        .card-purple .card-cta:hover{background:#6D28D9;box-shadow:0 6px 16px rgba(124,58,237,.4);}
-        .card-teal .card-icon-wrap{background:#F0FDFA;} .card-teal .card-cta{background:#0D9488;color:#fff;box-shadow:0 3px 10px rgba(13,148,136,.3);}
-        .card-teal .card-cta:hover{background:#0F766E;box-shadow:0 6px 16px rgba(13,148,136,.4);}
-        .card-amber .card-icon-wrap{background:#FFFBEB;} .card-amber .card-cta{background:#D97706;color:#fff;box-shadow:0 3px 10px rgba(217,119,6,.3);}
-        .card-amber .card-cta:hover{background:#B45309;box-shadow:0 6px 16px rgba(217,119,6,.4);}
-        .card-green .card-icon-wrap{background:#ECFDF5;} .card-green .card-cta{background:#059669;color:#fff;box-shadow:0 3px 10px rgba(5,150,105,.3);}
-        .card-green .card-cta:hover{background:#047857;box-shadow:0 6px 16px rgba(5,150,105,.4);}
+        /* content */
+        .content{max-width:1200px;width:100%;margin:-46px auto 0;padding:0 28px 56px;position:relative;z-index:2;}
+        .flash{background:#F0FDF4;border:1px solid #BBF7D0;color:#166534;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-weight:500;box-shadow:var(--sh);}
+        .section{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh);padding:20px 22px 22px;margin-bottom:18px;}
+        .section-head{display:flex;align-items:center;gap:10px;margin-bottom:14px;}
+        .section-head h2{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--ink2);}
+        .section-head .count{font-size:11px;font-weight:700;color:var(--mute);background:#F1F5F9;border-radius:100px;padding:1px 8px;}
+        .section-head .hint{margin-left:auto;font-size:12px;color:var(--mute);}
+        .cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;}
 
-        /* ── COMING SOON FOLDER ── */
-        .folder{margin-top:28px;background:var(--bg-card);border:1px dashed #CBD5E1;border-radius:18px;
-            box-shadow:var(--shadow-sm);overflow:hidden;}
-        .folder summary{list-style:none;display:flex;align-items:center;gap:12px;cursor:pointer;
-            padding:18px 24px;user-select:none;}
+        .app-card{display:flex;align-items:flex-start;gap:14px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fff;text-decoration:none;color:inherit;
+            transition:border-color .15s,box-shadow .15s,transform .15s;position:relative;cursor:pointer;}
+        .app-card:hover{border-color:#BFDBFE;box-shadow:var(--sh-h);transform:translateY(-2px);}
+        .app-card:focus-visible{outline:3px solid rgba(37,99,235,.35);outline-offset:2px;}
+        .card-icon-wrap{width:44px;height:44px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:21px;flex-shrink:0;}
+        .card-body{flex:1;min-width:0;}
+        .card-title{font-size:15px;font-weight:700;color:var(--ink);letter-spacing:-.1px;margin-bottom:3px;}
+        .card-desc{font-size:13px;color:var(--ink2);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+        .card-cta{position:absolute;right:14px;top:16px;background:none;border:0;font:inherit;font-size:0;color:var(--mute);pointer-events:none;}
+        .card-cta::after{content:'→';font-size:16px;transition:transform .15s,color .15s;display:inline-block;}
+        .app-card:hover .card-cta::after{transform:translateX(3px);color:var(--brand);}
+        .app-card .card-title{padding-right:20px;}
+        .card-blue .card-icon-wrap{background:#EFF6FF;} .card-purple .card-icon-wrap{background:#F5F3FF;}
+        .card-teal .card-icon-wrap{background:#F0FDFA;} .card-amber .card-icon-wrap{background:#FFFBEB;}
+        .card-green .card-icon-wrap{background:#ECFDF5;} .card-rose .card-icon-wrap{background:#FFF1F2;}
+        .card-slate .card-icon-wrap{background:#F1F5F9;}
+
+        /* coming soon */
+        .folder{background:var(--card);border:1px dashed #CBD5E1;border-radius:16px;overflow:hidden;}
+        .folder summary{list-style:none;display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px 22px;user-select:none;}
         .folder summary::-webkit-details-marker{display:none;}
-        .folder summary:hover{background:var(--bg);}
-        .folder-icon{font-size:22px;}
-        .folder-name{font-size:15px;font-weight:700;color:var(--text-p);}
-        .folder-hint{font-size:12px;color:var(--text-m);margin-left:auto;}
-        .folder-grid{padding:4px 24px 24px;}
-        .soon-badge{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;
-            background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;padding:2px 8px;border-radius:100px;
-            vertical-align:middle;margin-left:6px;}
-        .app-card.card-disabled{cursor:default;opacity:.7;}
-        .app-card.card-disabled:hover{transform:none;box-shadow:var(--shadow-md);border-color:var(--border);}
-        .app-card.card-disabled:hover::before{opacity:0;}
-        .app-card.card-disabled .card-cta{background:#E2E8F0;color:#64748B;box-shadow:none;cursor:not-allowed;}
+        .folder summary:hover{background:#F8FAFC;}
+        .folder-icon{font-size:20px;}
+        .folder-name{font-size:14px;font-weight:700;color:var(--ink);}
+        .folder-hint{font-size:12px;color:var(--mute);margin-left:auto;}
+        .folder-grid{padding:4px 22px 22px;}
+        .soon-badge{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;padding:1px 7px;border-radius:100px;vertical-align:middle;margin-left:4px;}
+        .app-card.card-disabled{cursor:default;opacity:.65;}
+        .app-card.card-disabled:hover{transform:none;box-shadow:none;border-color:var(--line);}
+        .app-card.card-disabled .card-cta::after{content:'';}
+        .no-results{display:none;text-align:center;color:var(--mute);padding:30px;background:#fff;border:1px solid var(--line);border-radius:16px;}
+        .hidden{display:none !important;}
 
-        /* ── FOOTER ── */
-        footer{margin-top:auto;text-align:center;padding:20px;
-            font-size:13px;color:var(--text-m);border-top:1px solid var(--border);background:#fff;}
+        footer{margin-top:auto;text-align:center;padding:18px;font-size:12px;color:var(--mute);border-top:1px solid var(--line);background:#fff;}
 
-        @media(max-width:640px){
-            .topnav{padding:0 20px;}
-            .nav-name,.nav-role,.nav-appname{display:none;}
-            .hero{padding:44px 20px 88px;}
-            .cards-section{padding:0 16px 48px;}
+        @media(max-width:760px){
+            .topnav{padding:0 14px;gap:10px;}
+            .brand-sep,.brand-name,.user-txt,.search kbd{display:none;}
+            .search{max-width:none;}
+            .hero{padding:26px 18px 66px;}
+            .hero-greeting{font-size:24px;}
+            .hero-date{display:none;}
+            .content{padding:0 14px 40px;}
+            .section{padding:16px;}
+            .cards-grid{grid-template-columns:1fr;}
         }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
 </head>
 <body>
 
-<!-- TOP NAV -->
 <nav class="topnav">
-    <div class="nav-left">
-        <img class="nav-logo"
-             src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-             alt="Stahlman-England"
+    <a class="brand" href="{{ url_for('dashboard') }}">
+        <img class="nav-logo" src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png" alt="Stahlman-England"
              onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
-        <div class="nav-logo-txt">
-            <span class="co">Stahlman-England</span>
-            <span class="sub">Irrigation</span>
-        </div>
-        <div class="nav-sep"></div>
-        <span class="nav-appname">The Office App</span>
+        <span class="brand-mark">SE</span>
+        <span class="brand-sep"></span>
+        <span class="brand-name">The Office App</span>
+    </a>
+    <div class="search">
+        <span class="ico">🔍</span>
+        <input id="app-search" type="search" autocomplete="off" data-i18n-ph="search_ph" placeholder="Find an app…" aria-label="Find an app">
+        <kbd>/</kbd>
     </div>
     <div class="nav-right">
         <button class="lang-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
-        <div class="nav-chip">
-            <div class="nav-avatar">{{ full_name[0]|upper if full_name else 'U' }}</div>
-            <span class="nav-name">{{ full_name }}</span>
+        <div class="user">
+            <button class="user-btn" id="user-btn" aria-haspopup="true" aria-expanded="false">
+                <span class="nav-avatar">{{ full_name[0]|upper if full_name else 'U' }}</span>
+                <span class="user-txt"><span class="nav-name">{{ full_name }}</span><span class="nav-role">{{ role|replace('_', ' ') }}</span></span>
+            </button>
+            <div class="menu" id="user-menu" role="menu">
+                {% if hr_ok %}<a href="{{ url_for('hr.page') }}#emp/profile" role="menuitem">🪪 <span data-i18n="my_profile">My HR profile</span></a>{% endif %}
+                <a href="{{ url_for('account_password') }}" role="menuitem">🔑 <span data-i18n="change_pw">Change password</span></a>
+                <hr>
+                <a href="{{ url_for('logout') }}" class="signout" role="menuitem">↪ <span data-i18n="logout">Sign Out</span></a>
+            </div>
         </div>
-        <span class="nav-role">{{ role }}</span>
-        <a href="{{ url_for('logout') }}" class="btn-signout" data-i18n="logout">Sign Out</a>
     </div>
 </nav>
 
-<!-- HERO -->
 <div class="hero">
-    <div class="hero-grid"></div>
     <div class="hero-inner">
-        <div class="hero-time" id="greet-time">Good morning</div>
-        <h1 class="hero-greeting" data-i18n="greeting">Welcome back, <span>{{ full_name }}</span></h1>
-        <p class="hero-sub" data-i18n="hero_sub">What would you like to do today?</p>
+        <div>
+            <div class="hero-time" id="greet-time">Good morning</div>
+            <h1 class="hero-greeting"><span data-i18n="greeting">Welcome back,</span> <span>{{ full_name }}</span></h1>
+            <p class="hero-sub" data-i18n="hero_sub">What would you like to do today?</p>
+        </div>
+        <div class="hero-date" id="hero-date"></div>
     </div>
 </div>
 
-<!-- CARDS -->
-<div class="cards-section">
-    <p class="section-label" data-i18n="section_label">Your Applications</p>
-    <div class="cards-grid">
+<div class="content">
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for cat, m in messages %}{% if cat == 'success' %}<div class="flash">{{ m }}</div>{% endif %}{% endfor %}{% endwith %}
 
+    <section class="section hidden" id="sec-recent">
+        <div class="section-head"><h2 data-i18n="recent">Recently used</h2></div>
+        <div class="cards-grid" id="recent-grid"></div>
+    </section>
+
+    <!-- FIELD WORK -->
+    <section class="section app-section">
+        <div class="section-head"><h2 data-i18n="sec_field">Field work</h2><span class="count"></span></div>
+        <div class="cards-grid">
         {% if role != 'property_manager' %}
-        <a class="app-card card-blue"
-           href="{% if role=='technician' %}{{ url_for('tech_dashboard') }}{% elif role=='admin' %}{{ url_for('admin_dashboard') }}{% else %}{{ url_for('office_dashboard') }}{% endif %}">
+        <a class="app-card card-blue" data-app="po" href="{% if role=='technician' %}{{ url_for('tech_dashboard') }}{% elif role=='admin' %}{{ url_for('admin_dashboard') }}{% else %}{{ url_for('office_dashboard') }}{% endif %}">
             <div class="card-icon-wrap">📋</div>
-            <div class="card-title" data-i18n="po_title">PO Requests</div>
-            <div class="card-desc" data-i18n="po_desc">Submit and manage purchase orders, track invoices, and monitor project costs in real time.</div>
+            <div class="card-body"><div class="card-title" data-i18n="po_title">PO Requests</div>
+            <div class="card-desc" data-i18n="po_desc">Submit and manage purchase orders, track invoices, and monitor project costs in real time.</div></div>
             <button class="card-cta" data-i18n="po_cta">Open PO App →</button>
         </a>
         {% endif %}
 
         {% if quotes_ok %}
-        <a class="app-card card-green" href="{{ url_for('quotes.page') }}">
+        <a class="app-card card-green" data-app="quotes" href="{{ url_for('quotes.page') }}">
             <div class="card-icon-wrap">🎤</div>
-            <div class="card-title" data-i18n="quotes_title">Quotes</div>
-            <div class="card-desc" data-i18n="quotes_desc">Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.</div>
+            <div class="card-body"><div class="card-title" data-i18n="quotes_title">Quotes</div>
+            <div class="card-desc" data-i18n="quotes_desc">Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.</div></div>
             <button class="card-cta" data-i18n="quotes_cta">Open Quotes →</button>
         </a>
         {% endif %}
 
-        {% if receivables_ok %}
-        <a class="app-card card-blue" href="{{ url_for('receivables.page') }}">
-            <div class="card-icon-wrap">💵</div>
-            <div class="card-title">Receivables</div>
-            <div class="card-desc">Upload the QuickBooks A/R sheet: past-due follow-ups sent with invoices and install documents, replies read, retainage tracked by job, and lien deadlines with the Notice of Nonpayment.</div>
-            <button class="card-cta">Open Receivables →</button>
-        </a>
-        {% endif %}
-
-        {% if role == 'office' %}
-        <a class="app-card card-purple" href="{{ url_for('office_admin') }}">
-            <div class="card-icon-wrap">🔐</div>
-            <div class="card-title" data-i18n="admin_title">Admin Panel</div>
-            <div class="card-desc" data-i18n="admin_desc">Manage technician accounts, reset passwords, and configure system settings.</div>
-            <button class="card-cta" data-i18n="admin_cta">Open Admin →</button>
-        </a>
-        {% endif %}
-
-        {% if role == 'technician' and tech_type == 'install' %}
-        <a class="app-card card-teal" href="{{ url_for('installation') }}">
-            <div class="card-icon-wrap">🏗️</div>
-            <div class="card-title">Installation</div>
-            <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div>
-            <button class="card-cta">Open Installation →</button>
-        </a>
-        {% endif %}
-
         {% if role != 'property_manager' %}
-        <a class="app-card card-amber" href="{{ url_for('community_billing') }}">
+        <a class="app-card card-amber" data-app="community" href="{{ url_for('community_billing') }}">
             <div class="card-icon-wrap">💰</div>
-            <div class="card-title" data-i18n="cm_title">Community Maintenance</div>
-            <div class="card-desc" data-i18n="cm_desc">Enter and review equipment installation data, billing, and community records.</div>
+            <div class="card-body"><div class="card-title" data-i18n="cm_title">Community Maintenance</div>
+            <div class="card-desc" data-i18n="cm_desc">Enter and review equipment installation data, billing, and community records.</div></div>
             <button class="card-cta" data-i18n="cm_cta">Open Community →</button>
         </a>
         {% endif %}
 
-        {% if role in ('admin', 'office') %}
-        <a class="app-card card-teal" href="{{ url_for('snowbirds_app') }}">
-            <div class="card-icon-wrap">🐦</div>
-            <div class="card-title">Snowbirds</div>
-            <div class="card-desc">Forecast when snowbirds return to Naples, find clients with a home up north, and time discounted quote resends to their return.</div>
-            <button class="card-cta">Open Snowbirds →</button>
+        {% if role == 'technician' and tech_type == 'install' %}
+        <a class="app-card card-teal" data-app="installation" href="{{ url_for('installation') }}">
+            <div class="card-icon-wrap">🏗️</div>
+            <div class="card-body"><div class="card-title">Installation</div>
+            <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
+            <button class="card-cta">Open Installation →</button>
         </a>
         {% endif %}
 
         {% if pumps_ok %}
-        <a class="app-card card-teal" href="{{ url_for('pumps.page') }}">
+        <a class="app-card card-teal" data-app="pumps" href="{{ url_for('pumps.page') }}">
             <div class="card-icon-wrap">⚙️</div>
-            <div class="card-title">Pumps</div>
-            <div class="card-desc">Every pump, diver, filter and SCADA job from request to invoice: Wettech quotes and bills checked against each other, reports rebranded, SCADA renewals tracked.</div>
+            <div class="card-body"><div class="card-title">Pumps</div>
+            <div class="card-desc">Every pump, diver, filter and SCADA job from request to invoice: Wettech quotes and bills checked against each other, reports rebranded, SCADA renewals tracked.</div></div>
             <button class="card-cta">Open Pumps →</button>
+        </a>
+        {% endif %}
+        </div>
+    </section>
+
+    <!-- OFFICE & FINANCE -->
+    <section class="section app-section">
+        <div class="section-head"><h2 data-i18n="sec_office">Office &amp; finance</h2><span class="count"></span></div>
+        <div class="cards-grid">
+        {% if receivables_ok %}
+        <a class="app-card card-blue" data-app="receivables" href="{{ url_for('receivables.page') }}">
+            <div class="card-icon-wrap">💵</div>
+            <div class="card-body"><div class="card-title">Receivables</div>
+            <div class="card-desc">Upload the QuickBooks A/R sheet: past-due follow-ups sent with invoices and install documents, replies read, retainage tracked by job, and lien deadlines with the Notice of Nonpayment.</div></div>
+            <button class="card-cta">Open Receivables →</button>
         </a>
         {% endif %}
 
         {% if cashflow_ok %}
-        <a class="app-card card-green" href="{{ url_for('cashflow_app') }}">
+        <a class="app-card card-green" data-app="cashflow" href="{{ url_for('cashflow_app') }}">
             <div class="card-icon-wrap">📊</div>
-            <div class="card-title">Cash Flow &amp; AR</div>
-            <div class="card-desc">What we're owed and when it will really arrive, who to call about late invoices, and a week-by-week cash forecast.</div>
+            <div class="card-body"><div class="card-title">Cash Flow &amp; AR</div>
+            <div class="card-desc">What we're owed and when it will really arrive, who to call about late invoices, and a week-by-week cash forecast.</div></div>
             <button class="card-cta">Open Cash Flow →</button>
         </a>
         {% endif %}
 
-    </div>
+        {% if role in ('admin', 'office') %}
+        <a class="app-card card-teal" data-app="snowbirds" href="{{ url_for('snowbirds_app') }}">
+            <div class="card-icon-wrap">🐦</div>
+            <div class="card-body"><div class="card-title">Snowbirds</div>
+            <div class="card-desc">Forecast when snowbirds return to Naples, find clients with a home up north, and time discounted quote resends to their return.</div></div>
+            <button class="card-cta">Open Snowbirds →</button>
+        </a>
+        {% endif %}
+        </div>
+    </section>
+
+    <!-- PEOPLE & ADMIN -->
+    <section class="section app-section">
+        <div class="section-head"><h2 data-i18n="sec_people">People &amp; admin</h2><span class="count"></span></div>
+        <div class="cards-grid">
+        {% if hr_ok %}
+        <a class="app-card card-rose" data-app="hr" href="{{ url_for('hr.page') }}">
+            <div class="card-icon-wrap">👥</div>
+            <div class="card-body"><div class="card-title" data-i18n="hr_title">HR</div>
+            <div class="card-desc" data-i18n="{{ 'hr_desc_admin' if hr_admin_ok else 'hr_desc' }}">{% if hr_admin_ok %}Employee records, time-off approvals, onboarding, documents, certifications and HR requests.{% else %}Request time off, see your balances, update your details and emergency contact, read company policies and ask HR.{% endif %}</div></div>
+            <button class="card-cta" data-i18n="hr_cta">Open HR →</button>
+        </a>
+        {% endif %}
+
+        {% if role == 'office' %}
+        <a class="app-card card-purple" data-app="admin" href="{{ url_for('office_admin') }}">
+            <div class="card-icon-wrap">🔐</div>
+            <div class="card-body"><div class="card-title" data-i18n="admin_title">Admin Panel</div>
+            <div class="card-desc" data-i18n="admin_desc">Manage technician accounts, reset passwords, and configure system settings.</div></div>
+            <button class="card-cta" data-i18n="admin_cta">Open Admin →</button>
+        </a>
+        {% endif %}
+
+        <a class="app-card card-slate" data-app="password" href="{{ url_for('account_password') }}">
+            <div class="card-icon-wrap">🔑</div>
+            <div class="card-body"><div class="card-title" data-i18n="pw_title">My password</div>
+            <div class="card-desc" data-i18n="pw_desc">Change the password you use to sign in.</div></div>
+            <button class="card-cta">→</button>
+        </a>
+        </div>
+    </section>
+
+    <div class="no-results" id="no-results" data-i18n="no_results">No apps match your search.</div>
 
     {% if role == 'office' or timeoff_ok or filemaker_ok or vendor_invoices_ok %}
-    <details class="folder">
+    <details class="folder" id="coming-soon">
         <summary>
             <span class="folder-icon">📁</span>
             <span class="folder-name">Features Coming Soon</span>
@@ -9631,35 +9645,35 @@ DASHBOARD_MENU_TEMPLATE = '''
         <div class="cards-grid folder-grid">
 
             {% if filemaker_ok %}
-            <a class="app-card card-purple" href="{{ url_for('filemaker.page') }}">
+            <a class="app-card card-purple" data-app="filemaker" href="{{ url_for('filemaker.page') }}">
                 <div class="card-icon-wrap">🗄️</div>
-                <div class="card-title">FileMaker <span class="soon-badge">Coming Soon</span></div>
-                <div class="card-desc">Build your own database apps: tables, relationships, layouts, scripts, finds, reports and charts, shared live with the office. An independent recreation of FileMaker Pro.</div>
+                <div class="card-body"><div class="card-title">FileMaker <span class="soon-badge">Coming Soon</span></div>
+                <div class="card-desc">Build your own database apps: tables, relationships, layouts, scripts, finds, reports and charts, shared live with the office. An independent recreation of FileMaker Pro.</div></div>
                 <button class="card-cta">Open FileMaker →</button>
             </a>
             {% endif %}
 
             {% if role == 'office' %}
-            <a class="app-card card-teal" href="{{ url_for('installation') }}">
+            <a class="app-card card-teal" data-app="installation-office" href="{{ url_for('installation') }}">
                 <div class="card-icon-wrap">🏗️</div>
-                <div class="card-title">Installation <span class="soon-badge">Coming Soon</span></div>
-                <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div>
+                <div class="card-body"><div class="card-title">Installation <span class="soon-badge">Coming Soon</span></div>
+                <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
                 <button class="card-cta">Open Installation →</button>
             </a>
 
             <div class="app-card card-green card-disabled" aria-disabled="true">
                 <div class="card-icon-wrap">🛠️</div>
-                <div class="card-title">Work Orders <span class="soon-badge">Coming Soon</span></div>
-                <div class="card-desc">Community work orders from the inbox: forwarded to the techs, listed on the Jobber work order visit, tech notes cleaned up, quotes started and the manager kept up to date.</div>
+                <div class="card-body"><div class="card-title">Work Orders <span class="soon-badge">Coming Soon</span></div>
+                <div class="card-desc">Community work orders from the inbox: forwarded to the techs, listed on the Jobber work order visit, tech notes cleaned up, quotes started and the manager kept up to date.</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
             </div>
             {% endif %}
 
             {% if vendor_invoices_ok %}
-            <a class="app-card card-purple" href="{{ url_for('vendor_invoices.page') }}">
+            <a class="app-card card-purple" data-app="vendor-invoices" href="{{ url_for('vendor_invoices.page') }}">
                 <div class="card-icon-wrap">🧾</div>
-                <div class="card-title">Vendor Invoices <span class="soon-badge">Coming Soon</span></div>
-                <div class="card-desc">The vendor invoice sheet for every non-pump sub contractor: invoices from PO@ waiting to be entered, each one linked to its Jobber invoice, and Christian emailed when it's paid or when an invoice never gets entered.</div>
+                <div class="card-body"><div class="card-title">Vendor Invoices <span class="soon-badge">Coming Soon</span></div>
+                <div class="card-desc">The vendor invoice sheet for every non-pump sub contractor: invoices from PO@ waiting to be entered, each one linked to its Jobber invoice, and Christian emailed when it's paid or when an invoice never gets entered.</div></div>
                 <button class="card-cta">Open Vendor Invoices →</button>
             </a>
             {% endif %}
@@ -9667,8 +9681,8 @@ DASHBOARD_MENU_TEMPLATE = '''
             {% if timeoff_ok %}
             <div class="app-card card-amber card-disabled" aria-disabled="true">
                 <div class="card-icon-wrap">🗓️</div>
-                <div class="card-title">Time-Off Log <span class="soon-badge">Coming Soon</span></div>
-                <div class="card-desc">Approve or deny technician time-off requests, see sick call-outs, and check who's off on any day.</div>
+                <div class="card-body"><div class="card-title">Time-Off Log <span class="soon-badge">Coming Soon</span></div>
+                <div class="card-desc">Approve or deny technician time-off requests, see sick call-outs, and check who's off on any day. (Time off now lives in HR.)</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
             </div>
             {% endif %}
@@ -9678,20 +9692,70 @@ DASHBOARD_MENU_TEMPLATE = '''
     {% endif %}
 </div>
 
-<footer>&copy; {{ "2025" }} Stahlman-England Irrigation, Inc. &mdash; The Office App</footer>
+<footer>&copy; Stahlman-England Irrigation, Inc. &mdash; The Office App</footer>
 
 <script>
-    // Time-based greeting
-    const h=new Date().getHours();
-    const greet=h<12?'Good morning':h<17?'Good afternoon':'Good evening';
-    document.getElementById('greet-time').textContent=greet;
+(function(){
+    var t=document.cookie.split(';').map(function(c){return c.trim();}).filter(function(c){return c.indexOf('csrf_token=')===0;}).map(function(c){return c.split('=')[1];})[0]||'';
+    var f=window.fetch; window.fetch=function(u,o){o=o||{};if(o.method&&o.method.toUpperCase()!=='GET'){o.headers=o.headers||{};if(!o.headers['X-CSRFToken'])o.headers['X-CSRFToken']=t;}return f.call(this,u,o);};
+})();
 
-    const T={en:{greeting:'Welcome back,',hero_sub:'What would you like to do today?',section_label:'Your Applications',po_title:'PO Requests',po_desc:'Submit and manage purchase orders, track invoices, and monitor project costs in real time.',po_cta:'Open PO App →',admin_title:'Admin Panel',admin_desc:'Manage technician accounts, reset passwords, and configure system settings.',admin_cta:'Open Admin →',cm_title:'Community Maintenance',cm_desc:'Enter and review equipment installation data, billing, and community records.',cm_cta:'Open Community →',quotes_title:'Quotes',quotes_desc:'Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.',quotes_cta:'Open Quotes →',logout:'Sign Out'},es:{greeting:'Bienvenido de nuevo,',hero_sub:'¿Qué le gustaría hacer hoy?',section_label:'Sus Aplicaciones',po_title:'Solicitudes de PO',po_desc:'Enviar y gestionar órdenes de compra, rastrear facturas y monitorear costos del proyecto.',po_cta:'Abrir App de PO →',admin_title:'Panel Admin',admin_desc:'Gestionar cuentas de técnicos, contraseñas y configuraciones del sistema.',admin_cta:'Abrir Admin →',cm_title:'Mantenimiento Comunitario',cm_desc:'Ingresar y revisar datos de instalación de equipos y facturación.',cm_cta:'Abrir Comunidad →',quotes_title:'Cotizaciones',quotes_desc:'Diga lo que necesita el trabajo y Quote Processor prepara la cotización en Jobber. Revísela, muéstrela al cliente, envíela o márquela aprobada.',quotes_cta:'Abrir Cotizaciones →',logout:'Cerrar Sesión'}};
-    let lang={{ user_lang|tojson }};
-    localStorage.setItem('techDashLang',lang);
-    function applyLang(l){const t=T[l];document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k]!==undefined)el.textContent=t[k];});const b=document.getElementById('langToggleBtn');if(b){b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';l==='es'?b.classList.add('es-active'):b.classList.remove('es-active');}}
-    function toggleLanguage(){lang=lang==='en'?'es':'en';localStorage.setItem('techDashLang',lang);applyLang(lang);fetch('/set_user_language',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lang})}).catch(()=>{});}
-    applyLang(lang);
+const T={en:{greeting:'Welcome back,',hero_sub:'What would you like to do today?',morning:'Good morning',afternoon:'Good afternoon',evening:'Good evening',search_ph:'Find an app…',recent:'Recently used',
+  sec_field:'Field work',sec_office:'Office & finance',sec_people:'People & admin',no_results:'No apps match your search.',
+  po_title:'PO Requests',po_desc:'Submit and manage purchase orders, track invoices, and monitor project costs in real time.',po_cta:'Open PO App →',
+  admin_title:'Admin Panel',admin_desc:'Manage technician accounts, reset passwords, and configure system settings.',admin_cta:'Open Admin →',
+  cm_title:'Community Maintenance',cm_desc:'Enter and review equipment installation data, billing, and community records.',cm_cta:'Open Community →',
+  quotes_title:'Quotes',quotes_desc:'Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.',quotes_cta:'Open Quotes →',
+  hr_title:'HR',hr_desc:'Request time off, see your balances, update your details and emergency contact, read company policies and ask HR.',hr_desc_admin:'Employee records, time-off approvals, onboarding, documents, certifications and HR requests.',hr_cta:'Open HR →',
+  pw_title:'My password',pw_desc:'Change the password you use to sign in.',my_profile:'My HR profile',change_pw:'Change password',logout:'Sign Out'},
+ es:{greeting:'Bienvenido de nuevo,',hero_sub:'¿Qué le gustaría hacer hoy?',morning:'Buenos días',afternoon:'Buenas tardes',evening:'Buenas noches',search_ph:'Buscar una aplicación…',recent:'Usadas recientemente',
+  sec_field:'Trabajo de campo',sec_office:'Oficina y finanzas',sec_people:'Personal y administración',no_results:'Ninguna aplicación coincide.',
+  po_title:'Solicitudes de PO',po_desc:'Enviar y gestionar órdenes de compra, rastrear facturas y monitorear costos del proyecto.',po_cta:'Abrir App de PO →',
+  admin_title:'Panel Admin',admin_desc:'Gestionar cuentas de técnicos, contraseñas y configuraciones del sistema.',admin_cta:'Abrir Admin →',
+  cm_title:'Mantenimiento Comunitario',cm_desc:'Ingresar y revisar datos de instalación de equipos y facturación.',cm_cta:'Abrir Comunidad →',
+  quotes_title:'Cotizaciones',quotes_desc:'Diga lo que necesita el trabajo y Quote Processor prepara la cotización en Jobber. Revísela, muéstrela al cliente, envíela o márquela aprobada.',quotes_cta:'Abrir Cotizaciones →',
+  hr_title:'Recursos Humanos',hr_desc:'Pida tiempo libre, vea sus días disponibles, actualice sus datos y contacto de emergencia, lea las políticas y pregunte a RR. HH.',hr_desc_admin:'Expedientes de empleados, aprobación de tiempo libre, incorporación, documentos, certificaciones y solicitudes.',hr_cta:'Abrir RR. HH. →',
+  pw_title:'Mi contraseña',pw_desc:'Cambie la contraseña con la que inicia sesión.',my_profile:'Mi perfil de RR. HH.',change_pw:'Cambiar contraseña',logout:'Cerrar Sesión'}};
+let lang={{ user_lang|tojson }};
+localStorage.setItem('techDashLang',lang);
+function greetKey(){const h=new Date().getHours();return h<12?'morning':h<17?'afternoon':'evening';}
+function applyLang(l){const t=T[l];
+  document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k]!==undefined)el.textContent=t[k];});
+  document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const k=el.getAttribute('data-i18n-ph');if(t[k])el.placeholder=t[k];});
+  document.getElementById('greet-time').textContent=t[greetKey()];
+  document.getElementById('hero-date').textContent=new Date().toLocaleDateString(l==='es'?'es-US':'en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  const b=document.getElementById('langToggleBtn');b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';b.classList.toggle('es-active',l==='es');}
+function toggleLanguage(){lang=lang==='en'?'es':'en';localStorage.setItem('techDashLang',lang);applyLang(lang);fetch('/set_user_language',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lang})}).catch(()=>{});}
+
+// user menu
+const ub=document.getElementById('user-btn'), um=document.getElementById('user-menu');
+ub.addEventListener('click',e=>{e.stopPropagation();const o=um.classList.toggle('open');ub.setAttribute('aria-expanded',o);});
+document.addEventListener('click',()=>{um.classList.remove('open');ub.setAttribute('aria-expanded','false');});
+
+// sections: hide empty ones, show counts
+const sections=[...document.querySelectorAll('.app-section')];
+function refreshSections(){let any=false;sections.forEach(s=>{const n=[...s.querySelectorAll('.app-card')].filter(c=>!c.classList.contains('hidden')).length;
+  s.classList.toggle('hidden',n===0);s.querySelector('.count').textContent=n;if(n)any=true;});return any;}
+
+// recently used (this device)
+const KEY='officeRecentApps';
+document.querySelectorAll('.app-card[data-app]').forEach(c=>c.addEventListener('click',()=>{try{let r=JSON.parse(localStorage.getItem(KEY)||'[]').filter(x=>x!==c.dataset.app);r.unshift(c.dataset.app);localStorage.setItem(KEY,JSON.stringify(r.slice(0,8)));}catch(e){}}));
+function drawRecent(){try{const r=JSON.parse(localStorage.getItem(KEY)||'[]');const g=document.getElementById('recent-grid');g.innerHTML='';
+  r.map(id=>document.querySelector('.app-section .app-card[data-app="'+id+'"]')).filter(Boolean).slice(0,3).forEach(c=>{const k=c.cloneNode(true);k.removeAttribute('data-app');g.appendChild(k);});
+  document.getElementById('sec-recent').classList.toggle('hidden',g.children.length<2);}catch(e){}}
+
+// search
+const q=document.getElementById('app-search'), folder=document.getElementById('coming-soon');
+q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();
+  document.querySelectorAll('.app-section .app-card, #coming-soon .app-card').forEach(c=>c.classList.toggle('hidden',!!v&&!c.textContent.toLowerCase().includes(v)));
+  document.getElementById('sec-recent').classList.toggle('hidden',!!v||document.getElementById('recent-grid').children.length<2);
+  const any=refreshSections();
+  if(folder){const fm=[...folder.querySelectorAll('.app-card')].some(c=>!c.classList.contains('hidden'));folder.classList.toggle('hidden',!!v&&!fm);if(v&&fm)folder.open=true;}
+  document.getElementById('no-results').style.display=(v&&!any&&!(folder&&!folder.classList.contains('hidden')))?'block':'none';});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'){const f=document.querySelector('.app-section .app-card:not(.hidden), #coming-soon a.app-card:not(.hidden)');if(f)f.click();}if(e.key==='Escape'){q.value='';q.dispatchEvent(new Event('input'));q.blur();}});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q&&!/input|textarea|select/i.test(document.activeElement.tagName)){e.preventDefault();q.focus();}});
+
+applyLang(lang); refreshSections(); drawRecent();
 </script>
 </body>
 </html>
@@ -14632,273 +14696,6 @@ ACTIVITY_LOG_TEMPLATE = '''
                 {% endfor %}
             </tbody>
         </table>
-    </div>
-</body>
-</html>
-'''
-FORGOT_PASSWORD_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <title>Forgot Password — The Office App</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        :root { --brand:#2563EB; --brand-dark:#1D4ED8; --brand-light:#EFF6FF; --brand-glow:rgba(37,99,235,.3); --se-green:#2563EB; --se-green-dark:#1D4ED8; --bg-page:#F8FAFC; --bg-card:#FFFFFF; --border:#E2E8F0; --text-primary:#0F172A; --text-secondary:#475569; --text-muted:#94A3B8; --se-bg:#F8FAFC; --se-border:#E2E8F0; --se-text:#0F172A; --se-muted:#64748B; }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family:'Inter',Arial,sans-serif; background:linear-gradient(160deg,#081F3D 0%,#0C2E4E 100%); min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; }
-        .wrap { width:100%; max-width:440px; }
-        .logo-block { text-align:center; margin-bottom:22px; }
-        .logo-block img { max-height:58px; max-width:220px; object-fit:contain; }
-        .logo-txt { display:none; flex-direction:column; align-items:center; }
-        .logo-txt .co { font-size:18px; font-weight:700; color:#fff; }
-        .card { background:#fff; border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,0.35); overflow:hidden; }
-        .card-header { background:var(--se-green); padding:22px 30px 18px; text-align:center; }
-        .card-header h1 { font-size:19px; font-weight:700; color:#fff; margin-bottom:3px; }
-        .card-header p { font-size:13px; color:rgba(255,255,255,0.75); }
-        .card-body { padding:26px 30px 22px; }
-        .alert-error { background:#FEF2F2; border:1px solid #FECACA; color:#B91C1C; padding:11px 14px; border-radius:7px; margin-bottom:16px; font-size:14px; }
-        .alert-success { background:#F0FDF4; border:1px solid #BBF7D0; color:#166534; padding:11px 14px; border-radius:7px; margin-bottom:16px; font-size:14px; }
-        .fg { margin-bottom:16px; }
-        .fg label { display:block; margin-bottom:8px; color:var(--se-text); font-size:15px; font-weight:600; }
-        .fg input { width:100%; padding:13px 14px; border:1.5px solid var(--se-border); border-radius:7px; font-size:16px; font-family:inherit; color:var(--se-text); background:var(--se-bg); transition:border-color .2s,box-shadow .2s; }
-        .fg input:focus { outline:none; border-color:var(--se-green); background:#fff; box-shadow:0 0 0 3px rgba(26,95,166,.15); }
-        .submit-btn { width:100%; padding:15px; background:var(--se-green); color:#fff; border:none; border-radius:8px; font-size:17px; font-weight:700; font-family:inherit; cursor:pointer; transition:background .2s; }
-        .submit-btn:hover { background:var(--se-green-dark); }
-        .card-footer { padding:0 30px 22px; text-align:center; color:var(--se-muted); font-size:13px; }
-        .card-footer a { color:var(--se-green); text-decoration:none; font-weight:600; }
-        .copyright { text-align:center; color:rgba(255,255,255,0.35); font-size:11px; margin-top:16px; }
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    <div class="wrap">
-        <div class="logo-block">
-            <img src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; document.querySelector('.logo-txt').style.display='flex';">
-            <div class="logo-txt"><span class="co">Stahlman-England</span></div>
-        </div>
-        <div class="card">
-            <div class="card-header">
-                <h1>Forgot Password</h1>
-                <p>We'll send you a reset link</p>
-            </div>
-            <div class="card-body">
-                {% with messages = get_flashed_messages() %}
-                    {% if messages %}
-                        {% for message in messages %}
-                            <div class="{% if '✓' in message %}alert-success{% else %}alert-error{% endif %}">{{ message }}</div>
-                        {% endfor %}
-                    {% endif %}
-                {% endwith %}
-                <form method="POST">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="fg">
-                        <label>Email Address</label>
-                        <input type="email" name="email" required placeholder="your.email@company.com" autofocus autocomplete="email">
-                    </div>
-                    <button class="submit-btn" type="submit">Send Reset Link</button>
-                </form>
-            </div>
-            <div class="card-footer">
-                <a href="{{ url_for('login') }}">← Back to Sign In</a>
-            </div>
-        </div>
-        <div class="copyright">&copy; Stahlman-England Irrigation, Inc.</div>
-    </div>
-</body>
-</html>
-'''
-
-RESET_PASSWORD_TEMPLATE = '''
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Reset Password — The Office App</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
-            --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body {
-            font-family: 'Inter', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-        }
-        .container {
-            background: white;
-            padding: 40px;
-            border-radius: 10px;
-            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
-            width: 100%;
-            max-width: 450px;
-        }
-        h1 { color: #333; margin-bottom: 10px; font-size: 28px; }
-        .subtitle { color: #666; margin-bottom: 30px; font-size: 14px; }
-        .form-group { margin-bottom: 20px; }
-        label { display: block; margin-bottom: 7px; color: #0D1F35; font-size: 15px; font-weight: 600; }
-        input {
-            width: 100%;
-            padding: 13px 14px;
-            border: 1.5px solid #BCCFE8;
-            border-radius: 7px;
-            font-size: 16px;
-            font-family: inherit;
-        }
-        input:focus { outline: none; border-color: #1A5FA6; }
-        button {
-            width: 100%;
-            padding: 12px;
-            background: #1A5FA6;
-            color: white;
-            border: none;
-            border-radius: 5px;
-            font-size: 16px;
-            font-weight: bold;
-            cursor: pointer;
-        }
-        button:hover { background: #0F3D6E; }
-        .error {
-            background: #f8d7da;
-            color: #721c24;
-            padding: 12px;
-            border-radius: 5px;
-            margin-bottom: 20px;
-            border: 1px solid #f5c6cb;
-        }
-        .email-display {
-            background: #e7f3ff;
-            padding: 10px;
-            border-radius: 5px;
-            margin-bottom: 20px;
-            color: #0066cc;
-            text-align: center;
-            font-weight: bold;
-        }
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    <div class="container">
-        <h1>🔑 Reset Your Password</h1>
-        <p class="subtitle">Enter your new password below</p>
-        <div class="email-display">{{ email }}</div>
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}
-                {% for message in messages %}
-                    <div class="error">{{ message }}</div>
-                {% endfor %}
-            {% endif %}
-        {% endwith %}
-        <form method="POST">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div class="form-group">
-                <label>New Password</label>
-                <input type="password" name="password" required minlength="6" placeholder="At least 6 characters" autofocus>
-            </div>
-            <div class="form-group">
-                <label>Confirm New Password</label>
-                <input type="password" name="confirm_password" required minlength="6" placeholder="Re-enter password">
-            </div>
-            <button type="submit">Reset Password</button>
-        </form>
     </div>
 </body>
 </html>
@@ -39945,6 +39742,68 @@ init_quotes(app, csrf, DB_PATH, data_dir=DATA_DIR, secret_key=app.secret_key, we
                               if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY else None),
             notify=send_app_email, log_activity=log_activity,
             scheduler_cls=BackgroundScheduler if SCHEDULER_AVAILABLE else None)
+
+# HR (employee records, time off, documents, onboarding, requests) lives in hr.py + hr_page.py.
+# Every staff login gets the employee side; HR admins also get the admin side. See HR_README.md.
+from hr import init_hr, hr_allowed, hr_admin
+
+
+def _hr_create_login(username, full_name, email_addr, role, tech_type):
+    """HR → a new Office App login with an unusable password; the person sets their own from the link."""
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        if conn.execute("SELECT 1 FROM users WHERE LOWER(username)=?", (username.lower(),)).fetchone():
+            return True, f'Login "{username}" already exists.'
+        conn.execute("INSERT INTO users (username, password, role, email, full_name, created_date, tech_type) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (username, generate_password_hash(secrets.token_urlsafe(32)), role, email_addr or None,
+                      full_name, datetime.now().strftime('%Y-%m-%d'), tech_type))
+        conn.commit()
+    finally:
+        conn.close()
+    log_activity(session.get('username', 'hr'), 'CREATE_USER', 'user', None, f'Login {username} made from HR')
+    return True, f'Login "{username}" created.'
+
+
+def _hr_send_setup_link(username):
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        row = conn.execute("SELECT id, username, full_name, email FROM users WHERE LOWER(username)=?",
+                           (username.lower(),)).fetchone()
+        if not row or not (row[3] or '').strip():
+            return False, 'No email on that login'
+        link = issue_password_link(conn, row[0], SETUP_LINK_HOURS)
+        conn.commit()
+    finally:
+        conn.close()
+    ok, err = send_app_email(row[3].strip(), 'Set your Office App password', setup_link_email_html(row[2], row[1], link))
+    if not ok:
+        return False, err
+    log_activity(session.get('username', 'hr'), 'SEND_SETUP_LINK', 'user', row[0], f'Setup link emailed to {row[1]} from HR')
+    return True, f'A set-password link was emailed to {row[3].strip()} (valid {SETUP_LINK_HOURS} hours).'
+
+
+def _hr_disable_login(username):
+    """Someone left: their password stops working and every device they're signed in on is signed out."""
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        row = conn.execute("SELECT id FROM users WHERE LOWER(username)=?", (username.lower(),)).fetchone()
+        if not row:
+            return True, 'They had no login.'
+        conn.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(secrets.token_urlsafe(32)), row[0]))
+        conn.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (row[0],))
+        conn.commit()
+    finally:
+        conn.close()
+    for sid in [k for k, v in active_sessions.items() if v.get('username', '').lower() == username.lower()]:
+        active_sessions.pop(sid, None)
+    log_activity(session.get('username', 'hr'), 'DISABLE_USER', 'user', row[0], f'Login {username} turned off from HR')
+    return True, 'Their login no longer works.'
+
+
+init_hr(app, csrf, DB_PATH, data_dir=DATA_DIR, website_url=OFFICE_APP_URL,
+        notify=lambda to, subject, body: send_app_email(to, subject, body),
+        create_login=_hr_create_login, send_setup_link=_hr_send_setup_link, disable_login=_hr_disable_login)
 
 # Off-site backups (database every few minutes + uploaded files) live in backups.py.
 # Same people as full backup downloads: office, and only Cash Flow users once that list is set.
