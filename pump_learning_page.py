@@ -6,7 +6,7 @@ IMPROVEMENTS_PAGE = r"""<!doctype html>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>Pump Assistant improvements</title>
 <style>
-  :root { --bg:#f4f5f7; --card:#fff; --text:#15171a; --muted:#5d636b; --line:#dcdfe3; --accent:#0a60d0; --ok:#1b7f35; --warn:#8f5300; --bad:#c8231b; }
+  :root { --bg:#F7F8FA; --card:#fff; --text:#101828; --muted:#475467; --line:#E4E7EC; --accent:#1F3FBF; --ok:#067647; --warn:#B54708; --bad:#B42318; }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
   header { display:flex; align-items:center; gap:12px; padding:14px 22px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
@@ -37,11 +37,9 @@ IMPROVEMENTS_PAGE = r"""<!doctype html>
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#222; color:#fff; padding:8px 14px; border-radius:8px; font-size:13px; display:none; }
 </style></head>
 <body>
-<header>
-  <h1>Pump Assistant improvements</h1>
+{% call topbar('Pump Assistant improvements', back='/pumps', back_label='Pumps') %}
   <button class="btn" id="weeklyBtn" onclick="sendWeekly()" title="Send this week's report to Pump Manager now, so it suggests fixes">Ask Pump Manager for fixes now</button>
-  <a class="btn" href="/pumps">← Pumps</a>
-</header>
+{% endcall %}
 <main>
   <p class="note">The Pump Assistant flags moments that went badly. Once a week Pump Manager reads them and suggests fixes:
     a rule for the fast model, or a coding prompt for Cursor. Nothing is used until someone here approves it.

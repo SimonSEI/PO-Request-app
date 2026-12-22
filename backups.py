@@ -810,8 +810,8 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
 <title>Backups — Stahlman-England</title>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <style>
-  :root { --brand:#2563EB; --ink:#0F172A; --ink2:#475569; --ink3:#94A3B8; --bg:#F8FAFC; --card:#fff;
-          --line:#E2E8F0; --good:#059669; --good-bg:#ECFDF5; --warn:#B45309; --warn-bg:#FFFBEB; --bad:#DC2626; --bad-bg:#FEF2F2; }
+  :root { --brand:#1F3FBF; --ink:#101828; --ink2:#475467; --ink3:#667085; --bg:#F7F8FA; --card:#fff;
+          --line:#E4E7EC; --good:#059669; --good-bg:#ECFDF5; --warn:#B54708; --warn-bg:#FFFAEB; --bad:#B42318; --bad-bg:#FEF3F2; }
   *,*::before,*::after { box-sizing:border-box; }
   body { margin:0; font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background:var(--bg); color:var(--ink); font-size:14px; line-height:1.45; }
   a { color:var(--brand); text-decoration:none; }
@@ -838,7 +838,7 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div class="top"><div class="top-in"><a href="/">← Office App</a><h1>Backups</h1></div></div>
+{% call topbar('Backups', back='/') %}{% endcall %}
 <div class="wrap">
   <div id="msg" class="alert"></div>
 

@@ -10,6 +10,8 @@
       "/pumps_server.py",
       "/pumps_link.py",
       "/shared_mail.py",
+      "/office_theme.py",
+      "/office_assets/ui/**",
       "/pumps_assets/**",
       "/requirements.txt",
       "/runtime.txt",

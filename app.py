@@ -83,6 +83,7 @@ csrf = CSRFProtect(app)
 
 from flask.sessions import SecureCookieSessionInterface
 from datetime import timezone as _tz
+from office_theme import init_theme, install_bar
 from auth_pages import FORGOT_TEMPLATE, RESET_TEMPLATE, CHANGE_TEMPLATE
 
 
@@ -95,6 +96,7 @@ class _OfficeSessionInterface(SecureCookieSessionInterface):
 
 
 app.session_interface = _OfficeSessionInterface()
+init_theme(app)
 
 limiter = Limiter(
     get_remote_address,
@@ -2094,8 +2096,7 @@ def init_db():
         try:
             c.execute("ALTER TABLE install_rate_card ADD COLUMN install_rate REAL DEFAULT 0")
         except sqlite3.OperationalError:
-            pass  # Table not created yet on a fresh DB; CREATE below includes no install_rate,
-                  # so the SELECT/ALTER above will add it on the next startup.
+            pass  # Table not created yet on a fresh DB; CREATE below includes install_rate.
 
     # Migrate: Drop UNIQUE constraint on community_billing_submissions so techs
     # can submit multiple entries for the same community+date.
@@ -2372,6 +2373,7 @@ def init_db():
         unit TEXT DEFAULT 'ea',
         unit_cost REAL DEFAULT 0,
         notes TEXT DEFAULT '',
+        install_rate REAL DEFAULT 0,
         created_by TEXT DEFAULT '',
         created_at TEXT DEFAULT '')''')
 
@@ -2619,15 +2621,15 @@ def tech_account_block(tech, tech_type=''):
     rows = [
         f'<div class="acct-row"><span class="acct-k">Username</span><span class="acct-v"><code class="acct-code">{e(username)}</code>'
         f' <button {btn} title="Change username" onclick="event.stopPropagation(); renameUser({tech_id}, this.dataset.username)" '
-        f'data-username="{e(username)}">✏️ Change</button></span></div>',
+        f'data-username="{e(username)}">Change</button></span></div>',
         f'<div class="acct-row"><span class="acct-k">Email</span><span class="acct-v">'
         + (f'{e(email_addr)}' if email_addr else '<span class="acct-muted">None on file</span>') + '</span></div>',
         f'<div class="acct-row"><span class="acct-k">Role</span><span class="acct-v">{e(role_text)}</span></div>',
         f'<div class="acct-row"><span class="acct-k">Last login</span><span class="acct-v'
         + ('' if last_login else ' acct-never') + f'">{e(login_when(last_login))}</span></div>',
     ]
-    actions = (f'<div class="acct-actions"><button {btn} onclick="event.stopPropagation(); resetTechPassword({tech_id})">🔑 Reset password</button>'
-               + (f'<button {btn} onclick="event.stopPropagation(); sendSetupLink({tech_id}, this)">✉️ Email setup link</button>' if email_addr else '')
+    actions = (f'<div class="acct-actions"><button {btn} onclick="event.stopPropagation(); resetTechPassword({tech_id})">Reset password</button>'
+               + (f'<button {btn} onclick="event.stopPropagation(); sendSetupLink({tech_id}, this)">Email setup link</button>' if email_addr else '')
                + '</div>')
     return Markup(f'<div class="acct-box" onclick="event.stopPropagation()" data-acct-id="{tech_id}" data-acct="{e(acct)}">' + ''.join(rows) + actions + '</div>')
 
@@ -7432,51 +7434,49 @@ def extract_invoice_data(text, po_map, known_po=None):
 
 MANAGE_TECHS_UNIFIED_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Technicians — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #333; font-size: 28px; }
+        h1 { color: #101828; font-size: 28px; }
         .btn {
             padding: 10px 20px; border-radius: 5px; text-decoration: none;
             font-weight: bold; border: none; cursor: pointer; font-size: 14px;
         }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
-        .btn-success { background: #28a745; color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-danger { background: #B42318; color: white; }
+        .btn-success { background: #1F3FBF; color: white; }
         .columns-container {
             display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-bottom: 20px;
         }
@@ -7488,35 +7488,35 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
             padding-bottom: 15px; border-bottom: 3px solid;
             margin-bottom: 20px; font-size: 22px;
         }
-        .service-column h2 { color: #007bff; border-color: #007bff; }
-        .install-column h2 { color: #28a745; border-color: #28a745; }
-        .add-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 25px; padding-bottom: 25px; border-bottom: 2px solid #eee; }
+        .service-column h2 { color: #1F3FBF; border-color: #1F3FBF; }
+        .install-column h2 { color: #067647; border-color: #067647; }
+        .add-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 25px; padding-bottom: 25px; border-bottom: 2px solid #E4E7EC; }
         .form-group { display: flex; flex-direction: column; gap: 5px; }
-        .form-group label { font-weight: bold; color: #555; font-size: 13px; }
-        .form-group input { padding: 10px; border: 2px solid #ddd; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus { outline: none; border-color: #007bff; }
+        .form-group label { font-weight: bold; color: #475467; font-size: 13px; }
+        .form-group input { padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
+        .form-group input:focus { outline: none; border-color: #1F3FBF; }
         .add-form .btn { align-self: flex-start; }
         .tech-account {
-            background: #f9f9f9; padding: 15px; border-radius: 8px; margin-bottom: 15px;
+            background: #F7F8FA; padding: 15px; border-radius: 8px; margin-bottom: 15px;
             border-left: 4px solid; cursor: pointer; transition: all 0.3s;
         }
-        .service-column .tech-account { border-left-color: #007bff; }
-        .install-column .tech-account { border-left-color: #28a745; }
-        .tech-account:hover { background: #f0f7ff; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
-        .tech-account h4 { font-size: 16px; margin-bottom: 8px; color: #333; }
+        .service-column .tech-account { border-left-color: #1F3FBF; }
+        .install-column .tech-account { border-left-color: #067647; }
+        .tech-account:hover { background: #EEF2FD; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .tech-account h4 { font-size: 16px; margin-bottom: 8px; color: #101828; }
         .tech-info {
-            font-size: 12px; color: #666; margin-bottom: 5px; display: flex;
+            font-size: 12px; color: #475467; margin-bottom: 5px; display: flex;
             justify-content: space-between; align-items: center;
         }
         .tech-creds {
             background: white; padding: 10px; border-radius: 4px; margin-top: 8px;
-            font-size: 12px; font-family: monospace;
+            font-size: 12px; font-family:ui-monospace,Menlo,Consolas,monospace;
         }
         .tech-creds p { margin: 4px 0; }
-        .code { background: #f0f0f0; padding: 2px 6px; border-radius: 3px; }
+        .code { background: #F7F8FA; padding: 2px 6px; border-radius: 3px; }
         .tech-buttons { display: flex; gap: 8px; margin-top: 10px; }
-        .btn-view { background: #1A5FA6; color: white; padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; flex: 1; }
-        .btn-delete { background: #dc3545; color: white; padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; flex: 1; }
+        .btn-view { background: #1F3FBF; color: white; padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; flex: 1; }
+        .btn-delete { background: #B42318; color: white; padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; flex: 1; }
         .modal {
             display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
             background: rgba(0,0,0,0.5); z-index: 1000; overflow-y: auto;
@@ -7528,17 +7528,17 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
         }
         .modal-header {
             display: flex; justify-content: space-between; align-items: center;
-            margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #ddd;
+            margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #E4E7EC;
         }
-        .modal-header h2 { color: #333; }
-        .close-btn { background: #dc3545; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .modal-header h2 { color: #101828; }
+        .close-btn { background: #B42318; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
         .po-list { display: flex; flex-direction: column; gap: 15px; }
         .po-item {
-            background: #f9f9f9; padding: 15px; border-radius: 8px; border-left: 4px solid var(--se-green, #1A5FA6);
+            background: #F7F8FA; padding: 15px; border-radius: 8px; border-left: 4px solid var(--se-green, #1F3FBF);
         }
-        .po-item h4 { color: #333; margin-bottom: 8px; }
-        .po-meta { font-size: 12px; color: #666; }
-        .no-pos { text-align: center; color: #999; padding: 40px 20px; font-style: italic; }
+        .po-item h4 { color: #101828; margin-bottom: 8px; }
+        .po-meta { font-size: 12px; color: #475467; }
+        .no-pos { text-align: center; color: #667085; padding: 40px 20px; font-style: italic; }
         @media (max-width: 1024px) {
             .columns-container { grid-template-columns: 1fr; }
         }
@@ -7579,16 +7579,10 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>👷 Manage Technicians</h1>
-        <div style="display: flex; gap: 8px;">
-            <a href="{{ url_for('office_dashboard') }}" class="btn btn-secondary">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="btn btn-danger">Logout</a>
-        </div>
-    </div>
+    {% call topbar('Technicians', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
 
     <div class="tech-search">
-        <span style="font-size:18px">🔍</span>
+        {{ icon('search') }}
         <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
         <span class="tech-search-count" id="tech-search-count"></span>
     </div>
@@ -7596,7 +7590,7 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
     <div class="columns-container">
         {# SERVICE TECHNICIANS COLUMN #}
         <div class="column service-column">
-            <h2>📱 Service Technicians</h2>
+            <h2>Service Technicians</h2>
 
             <div class="add-form">
                 <div class="form-group">
@@ -7610,7 +7604,7 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                 <div class="form-group">
                     <label>Password</label>
                     <input type="password" id="service-password" placeholder="Password (6+ characters)" autocomplete="new-password">
-                    <button type="button" class="pw-gen" onclick="genPasswordInto('service-password')">🎲 Generate readable password</button>
+                    <button type="button" class="pw-gen" onclick="genPasswordInto('service-password')">Generate readable password</button>
                 </div>
                 <div class="form-group">
                     <label>Email (Optional)</label>
@@ -7625,25 +7619,25 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                         <div class="tech-account" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
                             <h4>{{ tech[2] }}</h4>
                             <div class="tech-info">
-                                <span>📊 {{ tech_pos[tech[0]]|length }} PO(s)</span>
-                                <span style="color: #999;">Added: {{ tech[4][:10] }}</span>
+                                <span>{{ tech_pos[tech[0]]|length }} PO(s)</span>
+                                <span style="color: #667085;">Added: {{ tech[4][:10] }}</span>
                             </div>
                             {{ tech_account_block(tech, 'service') }}
                             <div class="tech-buttons">
-                                <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">📋 View POs</button>
-                                <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">🗑️ Delete</button>
+                                <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">View POs</button>
+                                <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">Delete</button>
                             </div>
                         </div>
                     {% endfor %}
                 {% else %}
-                    <p style="color: #999; text-align: center; padding: 40px;">No service technicians added yet</p>
+                    <p style="color: #667085; text-align: center; padding: 40px;">No service technicians added yet</p>
                 {% endif %}
             </div>
         </div>
 
         {# INSTALL TECHNICIANS COLUMN #}
         <div class="column install-column">
-            <h2>🔧 Install Technicians</h2>
+            <h2>Install Technicians</h2>
 
             <div class="add-form">
                 <div class="form-group">
@@ -7657,7 +7651,7 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                 <div class="form-group">
                     <label>Password</label>
                     <input type="password" id="install-password" placeholder="Password (6+ characters)" autocomplete="new-password">
-                    <button type="button" class="pw-gen" onclick="genPasswordInto('install-password')">🎲 Generate readable password</button>
+                    <button type="button" class="pw-gen" onclick="genPasswordInto('install-password')">Generate readable password</button>
                 </div>
                 <div class="form-group">
                     <label>Email (Optional)</label>
@@ -7672,18 +7666,18 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                         <div class="tech-account" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
                             <h4>{{ tech[2] }}</h4>
                             <div class="tech-info">
-                                <span>📊 {{ tech_pos[tech[0]]|length }} PO(s)</span>
-                                <span style="color: #999;">Added: {{ tech[4][:10] }}</span>
+                                <span>{{ tech_pos[tech[0]]|length }} PO(s)</span>
+                                <span style="color: #667085;">Added: {{ tech[4][:10] }}</span>
                             </div>
                             {{ tech_account_block(tech, 'install') }}
                             <div class="tech-buttons">
-                                <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">📋 View POs</button>
-                                <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">🗑️ Delete</button>
+                                <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">View POs</button>
+                                <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">Delete</button>
                             </div>
                         </div>
                     {% endfor %}
                 {% else %}
-                    <p style="color: #999; text-align: center; padding: 40px;">No install technicians added yet</p>
+                    <p style="color: #667085; text-align: center; padding: 40px;">No install technicians added yet</p>
                 {% endif %}
             </div>
         </div>
@@ -7783,9 +7777,9 @@ MANAGE_TECHS_UNIFIED_TEMPLATE = '''
                     // For Service POs, show client name; otherwise show job name
                     const displayName = poType === 'service' && po[6] ? po[6] : po[2];
 
-                    let statusColor = '#856404';
-                    if (po[3] === 'approved') statusColor = '#28a745';
-                    else if (po[3] === 'denied') statusColor = '#dc3545';
+                    let statusColor = '#B54708';
+                    if (po[3] === 'approved') statusColor = '#067647';
+                    else if (po[3] === 'denied') statusColor = '#B42318';
 
                     html += `
                         <div class="po-item">
@@ -7835,50 +7829,48 @@ function renameUser(id, current) {
 
 MANAGE_TECHS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Technicians — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #0D1F35; font-size: 22px; font-weight: 700; }
+        h1 { color: #18329B; font-size: 22px; font-weight: 700; }
         .btn {
             padding: 10px 20px; border-radius: 5px; text-decoration: none;
             font-weight: bold; border: none; cursor: pointer; font-size: 14px;
         }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-danger { background: #B42318; color: white; }
         .card {
             background: white; padding: 20px; border-radius: 10px;
             margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
@@ -7892,8 +7884,8 @@ MANAGE_TECHS_TEMPLATE = '''
             box-shadow: 0 4px 10px rgba(0,0,0,0.15); transition: transform 0.2s, box-shadow 0.2s;
         }
         .tech-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 15px rgba(0,0,0,0.2); }
-        .btn-service { background: #007bff; color: white; }
-        .btn-install { background: #28a745; color: white; }
+        .btn-service { background: #1F3FBF; color: white; }
+        .btn-install { background: #1F3FBF; color: white; }
         .icon { font-size: 36px; margin-bottom: 10px; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -7932,26 +7924,20 @@ MANAGE_TECHS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>👷 Manage Technicians</h1>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <a href="{{ url_for('office_dashboard') }}" class="btn btn-secondary">← Back to Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="btn btn-danger">Logout</a>
-        </div>
-    </div>
+    {% call topbar('Technicians', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
 
     <div class="card">
-        <h2 style="color: #333; margin-bottom: 10px; text-align: center;">Manage Technician Teams</h2>
-        <p style="color: #666; text-align: center; margin-bottom: 20px; font-size: 14px;">Select a team to manage technicians and their POs</p>
+        <h2 style="color: #101828; margin-bottom: 10px; text-align: center;">Manage Technician Teams</h2>
+        <p style="color: #475467; text-align: center; margin-bottom: 20px; font-size: 14px;">Select a team to manage technicians and their POs</p>
 
         <div class="tech-type-buttons">
             <a href="{{ url_for('manage_service_techs') }}" class="tech-btn btn-service">
-                <div class="icon">📱</div>
+                <div class="icon">{{ icon('wrench') }}</div>
                 <div>Service Technicians</div>
                 <div style="font-size: 12px; margin-top: 5px;">Manage service techs (S-prefix POs)</div>
             </a>
             <a href="{{ url_for('manage_install_techs') }}" class="tech-btn btn-install">
-                <div class="icon">🔧</div>
+                <div class="icon">{{ icon('build') }}</div>
                 <div>Install Technicians</div>
                 <div style="font-size: 12px; margin-top: 5px;">Manage install techs (I-prefix POs)</div>
             </a>
@@ -7963,51 +7949,49 @@ MANAGE_TECHS_TEMPLATE = '''
 
 MANAGE_SERVICE_TECHS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Service Technicians</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #007bff; font-size: 24px; }
+        h1 { color: #1F3FBF; font-size: 24px; }
         .btn {
             padding: 10px 20px; border-radius: 5px; text-decoration: none;
             font-weight: bold; border: none; cursor: pointer; font-size: 14px;
         }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
-        .btn-success { background: #28a745; color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-danger { background: #B42318; color: white; }
+        .btn-success { background: #1F3FBF; color: white; }
         .card {
             background: white; padding: 20px; border-radius: 10px;
             margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
@@ -8017,7 +8001,7 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); overflow: hidden;
         }
         .tech-header {
-            background: #007bff; color: white; padding: 15px 20px;
+            background: #1F3FBF; color: white; padding: 15px 20px;
             display: flex; justify-content: space-between; align-items: center;
             cursor: pointer;
         }
@@ -8025,15 +8009,15 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
         .tech-body { padding: 20px; display: none; }
         .tech-body.open { display: block; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #ddd; }
-        th { background: #007bff; color: white; }
-        tr:hover { background: #f0f7ff; }
+        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
+        th { background: #1F3FBF; color: white; }
+        tr:hover { background: #EEF2FD; }
         .add-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
         .form-group { display: flex; flex-direction: column; flex: 1; min-width: 200px; }
-        .form-group label { font-size: 13px; color: #666; margin-bottom: 5px; }
-        .form-group input { padding: 8px; border: 2px solid #007bff; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus { outline: none; border-color: #0056b3; }
-        .no-pos { color: #999; font-style: italic; padding: 10px 0; }
+        .form-group label { font-size: 13px; color: #475467; margin-bottom: 5px; }
+        .form-group input { padding: 8px; border: 2px solid #1F3FBF; border-radius: 5px; font-size: 14px; }
+        .form-group input:focus { outline: none; border-color: #18329B; }
+        .no-pos { color: #667085; font-style: italic; padding: 10px 0; }
         .tech-stats { font-size: 13px; color: rgba(255,255,255,0.85); }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -8072,23 +8056,16 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>📱 Manage Service Technicians</h1>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <a href="{{ url_for('manage_techs') }}" class="btn btn-secondary">← Back to Tech Management</a>
-            <a href="{{ url_for('office_dashboard') }}" class="btn btn-secondary">Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="btn btn-danger">Logout</a>
-        </div>
-    </div>
+    {% call topbar('Service Technicians', back=url_for('manage_techs'), back_label='Technicians', signout=True) %}{% endcall %}
 
     <div class="tech-search">
-        <span style="font-size:18px">🔍</span>
+        {{ icon('search') }}
         <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
         <span class="tech-search-count" id="tech-search-count"></span>
     </div>
 
     <div class="card">
-        <h2 style="color: #007bff; margin-bottom: 15px;">Add New Service Technician</h2>
+        <h2 style="color: #1F3FBF; margin-bottom: 15px;">Add New Service Technician</h2>
         <div class="add-form">
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-name">Full Name</label>
@@ -8101,7 +8078,7 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-password">Password</label>
                 <input type="password" id="new-tech-password" placeholder="6+ characters" style="min-width: 150px;" autocomplete="new-password">
-                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">🎲 Generate</button>
+                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">Generate</button>
             </div>
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-email">Email (Optional)</label>
@@ -8112,8 +8089,8 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
     </div>
 
     <div class="card">
-        <h2 style="color: #007bff; margin-bottom: 5px;">Service Technicians ({{ techs|length }})</h2>
-        <p style="color: #666; margin-bottom: 20px; font-size: 14px;">Click a technician to see their PO history.</p>
+        <h2 style="color: #1F3FBF; margin-bottom: 5px;">Service Technicians ({{ techs|length }})</h2>
+        <p style="color: #475467; margin-bottom: 20px; font-size: 14px;">Click a technician to see their PO history.</p>
 
         {% if techs %}
             {% for tech in techs %}
@@ -8148,11 +8125,11 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
                                         <td>{{ po[2] }}</td>
                                         <td>
                                             {% if po[3] == 'approved' %}
-                                                <span style="color: #28a745; font-weight: bold;">Approved</span>
+                                                <span style="color: #067647; font-weight: bold;">Approved</span>
                                             {% elif po[3] == 'denied' %}
-                                                <span style="color: #dc3545; font-weight: bold;">Denied</span>
+                                                <span style="color: #B42318; font-weight: bold;">Denied</span>
                                             {% else %}
-                                                <span style="color: #856404;">{{ po[3]|title }}</span>
+                                                <span style="color: #B54708;">{{ po[3]|title }}</span>
                                             {% endif %}
                                         </td>
                                         <td>{{ po[4][:10] if po[4] else 'N/A' }}</td>
@@ -8167,7 +8144,7 @@ MANAGE_SERVICE_TECHS_TEMPLATE = '''
                 </div>
             {% endfor %}
         {% else %}
-            <p style="color: #999; text-align: center; padding: 40px;">No service technicians added yet. Add one above!</p>
+            <p style="color: #667085; text-align: center; padding: 40px;">No service technicians added yet. Add one above!</p>
         {% endif %}
     </div>
 
@@ -8252,51 +8229,49 @@ function renameUser(id, current) {
 
 MANAGE_INSTALL_TECHS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Install Technicians</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #28a745; font-size: 24px; }
+        h1 { color: #067647; font-size: 24px; }
         .btn {
             padding: 10px 20px; border-radius: 5px; text-decoration: none;
             font-weight: bold; border: none; cursor: pointer; font-size: 14px;
         }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
-        .btn-success { background: #28a745; color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-danger { background: #B42318; color: white; }
+        .btn-success { background: #1F3FBF; color: white; }
         .card {
             background: white; padding: 20px; border-radius: 10px;
             margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
@@ -8306,7 +8281,7 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); overflow: hidden;
         }
         .tech-header {
-            background: #28a745; color: white; padding: 15px 20px;
+            background: #067647; color: white; padding: 15px 20px;
             display: flex; justify-content: space-between; align-items: center;
             cursor: pointer;
         }
@@ -8314,15 +8289,15 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
         .tech-body { padding: 20px; display: none; }
         .tech-body.open { display: block; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #ddd; }
-        th { background: #28a745; color: white; }
-        tr:hover { background: #f0fff4; }
+        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
+        th { background: #067647; color: white; }
+        tr:hover { background: #ECFDF3; }
         .add-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
         .form-group { display: flex; flex-direction: column; flex: 1; min-width: 200px; }
-        .form-group label { font-size: 13px; color: #666; margin-bottom: 5px; }
-        .form-group input { padding: 8px; border: 2px solid #28a745; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus { outline: none; border-color: #1e7e34; }
-        .no-pos { color: #999; font-style: italic; padding: 10px 0; }
+        .form-group label { font-size: 13px; color: #475467; margin-bottom: 5px; }
+        .form-group input { padding: 8px; border: 2px solid #067647; border-radius: 5px; font-size: 14px; }
+        .form-group input:focus { outline: none; border-color: #067647; }
+        .no-pos { color: #667085; font-style: italic; padding: 10px 0; }
         .tech-stats { font-size: 13px; color: rgba(255,255,255,0.85); }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -8361,23 +8336,16 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>🔧 Manage Install Technicians</h1>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <a href="{{ url_for('manage_techs') }}" class="btn btn-secondary">← Back to Tech Management</a>
-            <a href="{{ url_for('office_dashboard') }}" class="btn btn-secondary">Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="btn btn-danger">Logout</a>
-        </div>
-    </div>
+    {% call topbar('Install Technicians', back=url_for('manage_techs'), back_label='Technicians', signout=True) %}{% endcall %}
 
     <div class="tech-search">
-        <span style="font-size:18px">🔍</span>
+        {{ icon('search') }}
         <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
         <span class="tech-search-count" id="tech-search-count"></span>
     </div>
 
     <div class="card">
-        <h2 style="color: #28a745; margin-bottom: 15px;">Add New Install Technician</h2>
+        <h2 style="color: #067647; margin-bottom: 15px;">Add New Install Technician</h2>
         <div class="add-form">
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-name">Full Name</label>
@@ -8390,7 +8358,7 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-password">Password</label>
                 <input type="password" id="new-tech-password" placeholder="6+ characters" style="min-width: 150px;" autocomplete="new-password">
-                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">🎲 Generate</button>
+                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">Generate</button>
             </div>
             <div class="form-group" style="flex: 0 0 auto; width: auto;">
                 <label for="new-tech-email">Email (Optional)</label>
@@ -8401,8 +8369,8 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
     </div>
 
     <div class="card">
-        <h2 style="color: #28a745; margin-bottom: 5px;">Install Technicians ({{ techs|length }})</h2>
-        <p style="color: #666; margin-bottom: 20px; font-size: 14px;">Click a technician to see their PO history.</p>
+        <h2 style="color: #067647; margin-bottom: 5px;">Install Technicians ({{ techs|length }})</h2>
+        <p style="color: #475467; margin-bottom: 20px; font-size: 14px;">Click a technician to see their PO history.</p>
 
         {% if techs %}
             {% for tech in techs %}
@@ -8437,11 +8405,11 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
                                         <td>{{ po[2] }}</td>
                                         <td>
                                             {% if po[3] == 'approved' %}
-                                                <span style="color: #28a745; font-weight: bold;">Approved</span>
+                                                <span style="color: #067647; font-weight: bold;">Approved</span>
                                             {% elif po[3] == 'denied' %}
-                                                <span style="color: #dc3545; font-weight: bold;">Denied</span>
+                                                <span style="color: #B42318; font-weight: bold;">Denied</span>
                                             {% else %}
-                                                <span style="color: #856404;">{{ po[3]|title }}</span>
+                                                <span style="color: #B54708;">{{ po[3]|title }}</span>
                                             {% endif %}
                                         </td>
                                         <td>{{ po[4][:10] if po[4] else 'N/A' }}</td>
@@ -8456,7 +8424,7 @@ MANAGE_INSTALL_TECHS_TEMPLATE = '''
                 </div>
             {% endfor %}
         {% else %}
-            <p style="color: #999; text-align: center; padding: 40px;">No install technicians added yet. Add one above!</p>
+            <p style="color: #667085; text-align: center; padding: 40px;">No install technicians added yet. Add one above!</p>
         {% endif %}
     </div>
 
@@ -8542,43 +8510,43 @@ function renameUser(id, current) {
 # Shared by the three Manage Techs pages: account details styles, the welcome /
 # reset-login modal, the readable password generator and the search filter.
 TECH_ACCOUNT_KIT = r'''<style>
-    .acct-box { background: #fff; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px; margin-top: 8px; font-size: 13px; font-family: 'Inter', Arial, sans-serif; cursor: default; }
+    .acct-box { background: #fff; border: 1px solid #E4E7EC; border-radius: 8px; padding: 10px 12px; margin-top: 8px; font-size: 13px; font-family: 'Inter', Arial, sans-serif; cursor: default; }
     .acct-row { display: flex; gap: 10px; align-items: center; padding: 3px 0; flex-wrap: wrap; }
-    .acct-k { color: #64748B; font-weight: 600; min-width: 78px; }
-    .acct-v { color: #0F172A; word-break: break-all; }
-    .acct-code { background: #F1F5F9; padding: 2px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
-    .acct-muted { color: #94A3B8; font-style: italic; }
-    .acct-never { color: #B45309; font-weight: 600; }
+    .acct-k { color: #475467; font-weight: 600; min-width: 78px; }
+    .acct-v { color: #101828; word-break: break-all; }
+    .acct-code { background: #F7F8FA; padding: 2px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+    .acct-muted { color: #667085; font-style: italic; }
+    .acct-never { color: #B54708; font-weight: 600; }
     .acct-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-    .acct-btn { padding: 4px 10px; font-size: 12px; border: 1px solid #CBD5E1; border-radius: 6px; background: #fff; cursor: pointer; font-family: inherit; }
-    .acct-btn:hover { background: #EFF6FF; border-color: #2563EB; }
+    .acct-btn { padding: 4px 10px; font-size: 12px; border: 1px solid #D0D5DD; border-radius: 6px; background: #fff; cursor: pointer; font-family: inherit; }
+    .acct-btn:hover { background: #EEF2FD; border-color: #1F3FBF; }
     .acct-btn:disabled { opacity: .6; cursor: wait; }
     .tech-search { display: flex; gap: 10px; align-items: center; background: #fff; padding: 12px 16px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
-    .tech-search input { flex: 1; padding: 10px 12px; border: 2px solid #E2E8F0; border-radius: 8px; font-size: 15px; font-family: inherit; }
-    .tech-search input:focus { outline: none; border-color: #2563EB; }
-    .tech-search-count { color: #64748B; font-size: 13px; white-space: nowrap; }
-    .pw-gen { padding: 6px 10px; font-size: 12px; border: 1px solid #CBD5E1; border-radius: 6px; background: #fff; cursor: pointer; align-self: flex-start; }
+    .tech-search input { flex: 1; padding: 10px 12px; border: 2px solid #E4E7EC; border-radius: 8px; font-size: 15px; font-family: inherit; }
+    .tech-search input:focus { outline: none; border-color: #1F3FBF; }
+    .tech-search-count { color: #475467; font-size: 13px; white-space: nowrap; }
+    .pw-gen { padding: 6px 10px; font-size: 12px; border: 1px solid #D0D5DD; border-radius: 6px; background: #fff; cursor: pointer; align-self: flex-start; }
     #acct-modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 2000; overflow-y: auto; padding: 20px; font-family: 'Inter', Arial, sans-serif; }
     #acct-modal.open { display: block; }
     #acct-modal .am-card { background: #fff; max-width: 620px; margin: 30px auto; border-radius: 12px; padding: 24px; box-shadow: 0 12px 32px rgba(0,0,0,.2); }
-    #acct-modal h2 { font-size: 20px; color: #0F172A; margin-bottom: 4px; }
-    #acct-modal .am-sub { color: #64748B; font-size: 14px; margin-bottom: 16px; }
+    #acct-modal h2 { font-size: 20px; color: #101828; margin-bottom: 4px; }
+    #acct-modal .am-sub { color: #475467; font-size: 14px; margin-bottom: 16px; }
     #acct-modal .am-field { margin-bottom: 12px; }
-    #acct-modal .am-field label { display: block; font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
+    #acct-modal .am-field label { display: block; font-size: 12px; font-weight: 700; color: #475467; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
     #acct-modal .am-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    #acct-modal .am-big { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; background: #F1F5F9; padding: 6px 12px; border-radius: 6px; }
-    #acct-modal input[type=text] { flex: 1; min-width: 180px; padding: 8px 10px; font-size: 18px; font-family: ui-monospace, Menlo, Consolas, monospace; border: 2px solid #CBD5E1; border-radius: 6px; }
-    #acct-modal textarea { width: 100%; height: 230px; padding: 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
+    #acct-modal .am-big { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; background: #F7F8FA; padding: 6px 12px; border-radius: 6px; }
+    #acct-modal input[type=text] { flex: 1; min-width: 180px; padding: 8px 10px; font-size: 18px; font-family: ui-monospace, Menlo, Consolas, monospace; border: 2px solid #D0D5DD; border-radius: 6px; }
+    #acct-modal textarea { width: 100%; height: 230px; padding: 10px; border: 1px solid #D0D5DD; border-radius: 6px; font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
     #acct-modal .am-btn { padding: 9px 16px; border-radius: 6px; border: none; font-weight: 700; font-size: 14px; cursor: pointer; font-family: inherit; }
-    #acct-modal .am-primary { background: #2563EB; color: #fff; }
-    #acct-modal .am-green { background: #16A34A; color: #fff; }
-    #acct-modal .am-plain { background: #E2E8F0; color: #0F172A; }
+    #acct-modal .am-primary { background: #1F3FBF; color: #fff; }
+    #acct-modal .am-green { background: #1F3FBF; color: #fff; }
+    #acct-modal .am-plain { background: #E4E7EC; color: #101828; }
     #acct-modal .am-btn:disabled { opacity: .55; cursor: not-allowed; }
     #acct-modal .am-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
     #acct-modal .am-status { margin-top: 10px; font-size: 14px; min-height: 20px; }
-    #acct-modal .am-ok { color: #15803D; }
-    #acct-modal .am-err { color: #B91C1C; }
-    #acct-modal .am-note { font-size: 12px; color: #64748B; margin-top: 6px; }
+    #acct-modal .am-ok { color: #067647; }
+    #acct-modal .am-err { color: #B42318; }
+    #acct-modal .am-note { font-size: 12px; color: #475467; margin-top: 6px; }
 </style>
 
 <div id="acct-modal" onclick="if (event.target === this) closeAcctModal()">
@@ -8593,7 +8561,7 @@ TECH_ACCOUNT_KIT = r'''<style>
       <label for="am-password">New password</label>
       <div class="am-line">
         <input type="text" id="am-password" autocomplete="off" spellcheck="false">
-        <button type="button" class="am-btn am-plain" onclick="document.getElementById('am-password').value = makeTempPassword()">🎲 Generate</button>
+        <button type="button" class="am-btn am-plain" onclick="document.getElementById('am-password').value = makeTempPassword()">Generate</button>
         <button type="button" class="am-btn am-primary" id="am-save" onclick="saveAcctPassword()">Save password</button>
       </div>
       <div class="am-note">Saved securely (hashed). It can't be looked up later, so copy the welcome message now.</div>
@@ -8607,8 +8575,8 @@ TECH_ACCOUNT_KIT = r'''<style>
       <textarea id="am-message" readonly></textarea>
     </div>
     <div class="am-buttons">
-      <button type="button" class="am-btn am-green" id="am-copy" onclick="copyWelcome()" style="display:none">📋 Copy Welcome Email</button>
-      <button type="button" class="am-btn am-primary" id="am-link" onclick="sendSetupLink(acctCurrent.id, this)" style="display:none">✉️ Send Password Setup Link</button>
+      <button type="button" class="am-btn am-green" id="am-copy" onclick="copyWelcome()" style="display:none">Copy Welcome Email</button>
+      <button type="button" class="am-btn am-primary" id="am-link" onclick="sendSetupLink(acctCurrent.id, this)" style="display:none">Send Password Setup Link</button>
       <button type="button" class="am-btn am-plain" onclick="closeAcctModal()">Done</button>
     </div>
     <div class="am-note" id="am-link-note" style="display:none"></div>
@@ -8688,7 +8656,7 @@ function openAcctModal(a, mode, password) {
         document.getElementById('am-sub').textContent = 'Send them their login now - the password is not shown again after you close this.';
         showWelcome(password);
     } else {
-        document.getElementById('am-title').textContent = '🔑 Reset login for ' + a.name;
+        document.getElementById('am-title').textContent = 'Reset login for ' + a.name;
         document.getElementById('am-sub').textContent = 'Pick a new password and save it, then copy the welcome message to send them.';
         document.getElementById('am-pw-edit').style.display = '';
         document.getElementById('am-pw-show').style.display = 'none';
@@ -8771,81 +8739,79 @@ MANAGE_INSTALL_TECHS_TEMPLATE = MANAGE_INSTALL_TECHS_TEMPLATE.replace('</body>',
 
 JOB_MANAGEMENT_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Jobs</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header { background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-        h1 { color: #0D1F35; font-size: 22px; font-weight: 700; }
+        h1 { color: #18329B; font-size: 22px; font-weight: 700; }
         .btn { padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: bold; border: none; cursor: pointer; font-size: 14px; }
-        .btn-primary { background: var(--se-green, #1A5FA6); color: white; }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-success { background: #28a745; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
+        .btn-primary { background: var(--se-green, #1F3FBF); color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-success { background: #1F3FBF; color: white; }
+        .btn-danger { background: #B42318; color: white; }
         .card { background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
         .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; }
-        input, select { width: 100%; padding: 10px; border: 2px solid #ddd; border-radius: 5px; font-size: 16px; }
-        .filter-controls { background: #f0f4ff; padding: 20px; border-radius: 5px; margin-bottom: 20px; display: flex; gap: 15px; align-items: flex-end; flex-wrap: wrap; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; color: #475467; }
+        input, select { width: 100%; padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 16px; }
+        .filter-controls { background: #EEF2FD; padding: 20px; border-radius: 5px; margin-bottom: 20px; display: flex; gap: 15px; align-items: flex-end; flex-wrap: wrap; }
         .filter-group { flex: 1; min-width: 200px; }
-        .filter-group label { color: #1A5FA6; margin-bottom: 5px; }
-        .filter-group input, .filter-group select { border: 2px solid #1A5FA6; }
-        .filter-stats { background: #e7f3ff; padding: 15px; border-radius: 5px; margin-bottom: 20px; display: flex; gap: 20px; flex-wrap: wrap; }
+        .filter-group label { color: #1F3FBF; margin-bottom: 5px; }
+        .filter-group input, .filter-group select { border: 2px solid #1F3FBF; }
+        .filter-stats { background: #EEF2FD; padding: 15px; border-radius: 5px; margin-bottom: 20px; display: flex; gap: 20px; flex-wrap: wrap; }
         .stat-item { flex: 1; min-width: 150px; }
-        .stat-number { font-size: 24px; font-weight: bold; color: #1A5FA6; }
-        .stat-label { color: #666; font-size: 14px; }
+        .stat-number { font-size: 24px; font-weight: bold; color: #1F3FBF; }
+        .stat-label { color: #475467; font-size: 14px; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
-        th { background: #1A5FA6; color: white; font-weight: bold; }
-        tr:hover { background: #f5f5f5; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
+        th { background: #1F3FBF; color: white; font-weight: bold; }
+        tr:hover { background: #F7F8FA; }
         .status-badge { padding: 5px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; display: inline-block; }
-        .status-active { background: #28a745; color: white; }
-        .status-inactive { background: #dc3545; color: white; }
-        .expandable-row { display: none; background: #f9f9f9; }
+        .status-active { background: #067647; color: white; }
+        .status-inactive { background: #B42318; color: white; }
+        .expandable-row { display: none; background: #F7F8FA; }
         .expandable-row.show { display: table-row; }
         .invoice-details { padding: 20px; background: white; border-radius: 5px; }
-        .invoice-item { padding: 15px; background: #e7f3ff; margin: 10px 0; border-radius: 5px; border-left: 4px solid var(--se-green, #1A5FA6); }
+        .invoice-item { padding: 15px; background: #EEF2FD; margin: 10px 0; border-radius: 5px; border-left: 4px solid var(--se-green, #1F3FBF); }
         .expand-icon { transition: transform 0.3s; display: inline-block; }
         .expand-icon.rotated { transform: rotate(90deg); }
-        .money-positive { color: #28a745; font-weight: bold; }
-        .money-negative { color: #dc3545; font-weight: bold; }
-        .budget-bar-container { width: 100%; background: #e9ecef; border-radius: 10px; overflow: hidden; height: 22px; position: relative; }
+        .money-positive { color: #067647; font-weight: bold; }
+        .money-negative { color: #B42318; font-weight: bold; }
+        .budget-bar-container { width: 100%; background: #E4E7EC; border-radius: 10px; overflow: hidden; height: 22px; position: relative; }
         .budget-bar { height: 100%; border-radius: 10px; transition: width 0.3s ease; }
-        .budget-bar-label { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 11px; font-weight: bold; color: #333; white-space: nowrap; text-shadow: 0 0 3px rgba(255,255,255,0.8); }
-        .budget-green { background: #28a745; }
-        .budget-yellow { background: #ffc107; }
-        .budget-orange { background: #fd7e14; }
-        .budget-red { background: #dc3545; }
-        .budget-not-set { color: #999; font-style: italic; font-size: 12px; }
-        .no-results { text-align: center; padding: 40px; color: #999; font-size: 16px; }
+        .budget-bar-label { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 11px; font-weight: bold; color: #101828; white-space: nowrap; text-shadow: 0 0 3px rgba(255,255,255,0.8); }
+        .budget-green { background: #067647; }
+        .budget-yellow { background: #FDB022; }
+        .budget-orange { background: #B54708; }
+        .budget-red { background: #B42318; }
+        .budget-not-set { color: #667085; font-style: italic; font-size: 12px; }
+        .no-results { text-align: center; padding: 40px; color: #667085; font-size: 16px; }
     </style>
     <script>
         // Jobs data will be loaded via API
@@ -8925,22 +8891,22 @@ JOB_MANAGEMENT_TEMPLATE = '''
 
         function loadJobInvoices(jobId) {
             const container = document.getElementById('invoice-container-' + jobId);
-            container.innerHTML = '<p style="text-align: center; color: #666;">Loading invoices...</p>';
+            container.innerHTML = '<p style="text-align: center; color: #475467;">Loading invoices...</p>';
             fetch('/get_job_details/' + jobId)
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
                     if (data.invoices.length === 0) {
-                        container.innerHTML = '<p style="text-align: center; color: #999;">No invoices for this job yet.</p>';
+                        container.innerHTML = '<p style="text-align: center; color: #667085;">No invoices for this job yet.</p>';
                         return;
                     }
-                    let html = '<h3 style="color: #1A5FA6; margin-bottom: 15px;">Invoices for ' + escapeHtml(data.job_name) + '</h3>';
+                    let html = '<h3 style="color: #1F3FBF; margin-bottom: 15px;">Invoices for ' + escapeHtml(data.job_name) + '</h3>';
                     if (data.budget && data.budget > 0) {
                         const pct = data.budget_pct || 0;
                         const remaining = data.budget - data.total_invoiced;
                         const barColor = pct <= 50 ? 'budget-green' : pct <= 75 ? 'budget-yellow' : pct <= 100 ? 'budget-orange' : 'budget-red';
-                        html += '<div style="background: #f0f4ff; padding: 15px; border-radius: 8px; margin-bottom: 15px; border: 2px solid #1A5FA6;">';
-                        html += '<strong style="color: #1A5FA6;">Budget Summary</strong><br>';
+                        html += '<div style="background: #EEF2FD; padding: 15px; border-radius: 8px; margin-bottom: 15px; border: 2px solid #1F3FBF;">';
+                        html += '<strong style="color: #1F3FBF;">Budget Summary</strong><br>';
                         html += '<span>Budget: $' + data.budget.toFixed(2) + ' | Spent: $' + data.total_invoiced.toFixed(2) + ' | Remaining: <strong class="' + (remaining >= 0 ? 'money-positive' : 'money-negative') + '">$' + remaining.toFixed(2) + '</strong></span><br>';
                         html += '<div class="budget-bar-container" style="height: 26px; margin-top: 10px;"><div class="budget-bar ' + barColor + '" style="width: ' + Math.min(pct, 100) + '%"></div><span class="budget-bar-label">' + pct + '% used</span></div>';
                         html += '</div>';
@@ -8952,17 +8918,17 @@ JOB_MANAGEMENT_TEMPLATE = '''
                         html += '<div class="invoice-item"><strong>PO #' + poDisplay + '</strong> - ' + escapeHtml(inv.tech_name) + '<br>';
                         html += 'Invoice: ' + escapeHtml(inv.invoice_number) + ' | Estimated: $' + inv.estimated.toFixed(2) + ' | Actual: $' + inv.invoice_cost.toFixed(2);
                         html += ' | Diff: <span class="' + (diff > 0 ? 'money-negative' : 'money-positive') + '">$' + diff.toFixed(2) + '</span><br>';
-                        html += '<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #ddd;">';
-                        html += '<label style="margin-bottom: 5px; font-size: 13px; font-weight: bold; color: #555;">Jobber Invoice #:</label> ';
-                        html += '<input type="text" id="jobber-inv-' + inv.po_id + '" value="' + escapeHtml(jobberNum) + '" placeholder="Enter Jobber Invoice #" style="width: 150px; padding: 5px; border: 1px solid #ddd; border-radius: 3px; font-size: 13px;">';
+                        html += '<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #E4E7EC;">';
+                        html += '<label style="margin-bottom: 5px; font-size: 13px; font-weight: bold; color: #475467;">Jobber Invoice #:</label> ';
+                        html += '<input type="text" id="jobber-inv-' + inv.po_id + '" value="' + escapeHtml(jobberNum) + '" placeholder="Enter Jobber Invoice #" style="width: 150px; padding: 5px; border: 1px solid #E4E7EC; border-radius: 3px; font-size: 13px;">';
                         html += ' <button class="btn btn-primary" style="padding: 5px 10px; font-size: 12px;" onclick="saveJobberInvoice(' + inv.po_id + ')">Save</button>';
                         html += '</div>';
-                        if (inv.filename && inv.filename !== 'MANUAL_ENTRY') html += '<a href="/view_invoice/' + inv.filename + '" target="_blank" style="color: #1A5FA6; display: inline-block; margin-top: 8px;">View Invoice</a>';
+                        if (inv.filename && inv.filename !== 'MANUAL_ENTRY') html += '<a href="/view_invoice/' + inv.filename + '" target="_blank" style="color: #1F3FBF; display: inline-block; margin-top: 8px;">View Invoice</a>';
                         html += '</div>';
                     });
                     container.innerHTML = html;
                 } else {
-                    { var _e=document.createElement('p'); _e.textContent=data.error; container.innerHTML='<p style="color: #dc3545;">Error: '; container.appendChild(_e); }
+                    { var _e=document.createElement('p'); _e.textContent=data.error; container.innerHTML='<p style="color: #B42318;">Error: '; container.appendChild(_e); }
                 }
             });
         }
@@ -8979,8 +8945,8 @@ JOB_MANAGEMENT_TEMPLATE = '''
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    input.style.borderColor = '#28a745';
-                    setTimeout(() => { input.style.borderColor = '#ddd'; }, 2000);
+                    input.style.borderColor = '#067647';
+                    setTimeout(() => { input.style.borderColor = '#E4E7EC'; }, 2000);
                 } else {
                     alert('Error: ' + data.error);
                 }
@@ -9017,7 +8983,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
             const displayPct = (invoiced / budget * 100).toFixed(1);
             const barColor = displayPct <= 50 ? 'budget-green' : displayPct <= 75 ? 'budget-yellow' : displayPct <= 100 ? 'budget-orange' : 'budget-red';
             const label = invoiced > budget ? displayPct + '% - OVER by $' + (invoiced - budget).toFixed(2) : displayPct + '% used';
-            return '<div class="budget-bar-container"><div class="budget-bar ' + barColor + '" style="width: ' + pct + '%"></div><span class="budget-bar-label">' + label + '</span></div><div style="font-size: 11px; color: #666; margin-top: 3px;">$' + invoiced.toFixed(2) + ' / $' + budget.toFixed(2) + '</div>';
+            return '<div class="budget-bar-container"><div class="budget-bar ' + barColor + '" style="width: ' + pct + '%"></div><span class="budget-bar-label">' + label + '</span></div><div style="font-size: 11px; color: #475467; margin-top: 3px;">$' + invoiced.toFixed(2) + ' / $' + budget.toFixed(2) + '</div>';
         }
 
         function renderTable() {
@@ -9161,7 +9127,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
                 })
                 .catch(error => {
                     console.error('[DEBUG] Error fetching jobs:', error);
-                    document.getElementById('jobs-tbody').innerHTML = '<tr><td colspan="9" style="text-align: center; color: #dc3545; padding: 40px;">Error loading jobs. Please refresh the page.</td></tr>';
+                    document.getElementById('jobs-tbody').innerHTML = '<tr><td colspan="9" style="text-align: center; color: #B42318; padding: 40px;">Error loading jobs. Please refresh the page.</td></tr>';
                 });
         }
 
@@ -9204,18 +9170,12 @@ JOB_MANAGEMENT_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>📋 Manage Jobs</h1>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <a href="{{ url_for('office_admin') }}" class="btn btn-secondary">← Back to Admin</a>
-            <a href="{{ url_for('logout') }}" class="btn btn-danger">Logout</a>
-        </div>
-    </div>
+    {% call topbar('Manage Jobs', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
 
     {% with messages = get_flashed_messages() %}
     {% if messages %}
         {% for message in messages %}
-        <div style="padding: 15px 20px; border-radius: 8px; margin-bottom: 15px; font-weight: bold; font-size: 15px; {% if 'Error' in message or 'error' in message %}background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb;{% else %}background: #d4edda; color: #155724; border: 1px solid #c3e6cb;{% endif %}">
+        <div style="padding: 15px 20px; border-radius: 8px; margin-bottom: 15px; font-weight: bold; font-size: 15px; {% if 'Error' in message or 'error' in message %}background: #FEF3F2; color: #B42318; border: 1px solid #FECDCA;{% else %}background: #ECFDF3; color: #067647; border: 1px solid #ABEFC6;{% endif %}">
             {{ message }}
         </div>
         {% endfor %}
@@ -9223,8 +9183,8 @@ JOB_MANAGEMENT_TEMPLATE = '''
     {% endwith %}
 
     <div class="card">
-        <h2 style="color: #1A5FA6; margin-bottom: 20px;">Add New Job</h2>
-        <p style="color: #888; font-size: 13px; margin-bottom: 15px;">Note: each job name must be unique.</p>
+        <h2 style="color: #1F3FBF; margin-bottom: 20px;">Add New Job</h2>
+        <p style="color: #667085; font-size: 13px; margin-bottom: 15px;">Note: each job name must be unique.</p>
         <form method="POST" action="/add_job">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -9245,7 +9205,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
     </div>
 
     <div class="card">
-        <h2 style="color: #1A5FA6; margin-bottom: 20px;">Jobs</h2>
+        <h2 style="color: #1F3FBF; margin-bottom: 20px;">Jobs</h2>
         <div class="filter-controls">
             <div class="filter-group">
                 <label>Filter by Year</label>
@@ -9260,7 +9220,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
                 </select>
             </div>
             <div class="filter-group"><label>&nbsp;</label><button onclick="clearFilters()" class="btn btn-secondary" style="width: 100%;">Show All</button></div>
-            <div class="filter-group"><label>&nbsp;</label><button onclick="showAllJobsAZ()" class="btn btn-primary" style="width: 100%; background: #28a745;">📋 Show all jobs A-Z</button></div>
+            <div class="filter-group"><label>&nbsp;</label><button onclick="showAllJobsAZ()" class="btn btn-primary" style="width: 100%; background: #1F3FBF;">Show all jobs A-Z</button></div>
         </div>
         <div class="filter-stats" id="filter-stats"></div>
         <div style="overflow-x: auto;">
@@ -9274,21 +9234,21 @@ JOB_MANAGEMENT_TEMPLATE = '''
     </div>
 
     {% if backups_ok %}
-    <div class="card" style="background: #f0f8ff; border-left: 4px solid #28a745;">
-        <h2 style="color: #28a745; margin-bottom: 15px;">💾 Database Backups</h2>
-        <p style="color: #666; margin-bottom: 15px;">The database and uploaded files are copied to off-site storage every few minutes. See every copy, download one, or restore on the Backups page.</p>
+    <div class="card" style="background: #EEF2FD; border-left: 4px solid #067647;">
+        <h2 style="color: #067647; margin-bottom: 15px;">Database Backups</h2>
+        <p style="color: #475467; margin-bottom: 15px;">The database and uploaded files are copied to off-site storage every few minutes. See every copy, download one, or restore on the Backups page.</p>
         <div style="display: flex; gap: 15px; flex-wrap: wrap; margin-bottom: 20px;">
-            <a href="/backups" class="btn btn-primary" style="text-decoration: none;">🛡️ Backups &amp; Restore</a>
-            <button onclick="createBackup()" class="btn btn-success" style="background: #28a745;">💾 Create Backup Now</button>
-            <button onclick="loadBackupsList()" class="btn btn-primary">📂 View Backups</button>
+            <a href="/backups" class="btn btn-primary" style="text-decoration: none;">Backups &amp; Restore</a>
+            <button onclick="createBackup()" class="btn btn-success" style="background: #1F3FBF;">Create Backup Now</button>
+            <button onclick="loadBackupsList()" class="btn btn-primary">View Backups</button>
         </div>
         <div id="backups-container" style="display: none;">
-            <h3 style="color: #333; margin-bottom: 10px;">Available Backups</h3>
+            <h3 style="color: #101828; margin-bottom: 10px;">Available Backups</h3>
             <div id="backups-list" style="background: white; padding: 15px; border-radius: 5px; max-height: 400px; overflow-y: auto;">
-                <p style="text-align: center; color: #999;">Loading backups...</p>
+                <p style="text-align: center; color: #667085;">Loading backups...</p>
             </div>
         </div>
-        <div id="backup-status" style="margin-top: 15px; display: none; padding: 15px; border-radius: 5px; background: #d4edda; color: #155724; border: 1px solid #c3e6cb;"></div>
+        <div id="backup-status" style="margin-top: 15px; display: none; padding: 15px; border-radius: 5px; background: #ECFDF3; color: #067647; border: 1px solid #ABEFC6;"></div>
     </div>
     {% endif %}
 
@@ -9297,8 +9257,8 @@ JOB_MANAGEMENT_TEMPLATE = '''
             const statusDiv = document.getElementById('backup-status');
             statusDiv.textContent = 'Creating backup...';
             statusDiv.style.display = 'block';
-            statusDiv.style.background = '#e7f3ff';
-            statusDiv.style.color = '#004085';
+            statusDiv.style.background = '#EEF2FD';
+            statusDiv.style.color = '#18329B';
 
             fetch('/backup_database', {
                 method: 'POST',
@@ -9308,19 +9268,19 @@ JOB_MANAGEMENT_TEMPLATE = '''
             .then(data => {
                 if (data.success) {
                     statusDiv.textContent = '✓ ' + data.message;
-                    statusDiv.style.background = '#d4edda';
-                    statusDiv.style.color = '#155724';
+                    statusDiv.style.background = '#ECFDF3';
+                    statusDiv.style.color = '#067647';
                     setTimeout(() => loadBackupsList(), 1000);
                 } else {
                     statusDiv.textContent = '✗ Error: ' + data.error;
-                    statusDiv.style.background = '#f8d7da';
-                    statusDiv.style.color = '#721c24';
+                    statusDiv.style.background = '#FEF3F2';
+                    statusDiv.style.color = '#B42318';
                 }
             })
             .catch(err => {
                 statusDiv.textContent = '✗ Error: ' + err;
-                statusDiv.style.background = '#f8d7da';
-                statusDiv.style.color = '#721c24';
+                statusDiv.style.background = '#FEF3F2';
+                statusDiv.style.color = '#B42318';
             });
         }
 
@@ -9328,30 +9288,30 @@ JOB_MANAGEMENT_TEMPLATE = '''
             const container = document.getElementById('backups-container');
             const list = document.getElementById('backups-list');
             container.style.display = 'block';
-            list.innerHTML = '<p style="text-align: center; color: #999;">Loading backups...</p>';
+            list.innerHTML = '<p style="text-align: center; color: #667085;">Loading backups...</p>';
 
             fetch('/list_backups')
             .then(r => r.json())
             .then(backups => {
                 if (backups.length === 0) {
-                    list.innerHTML = '<p style="text-align: center; color: #999;">No backups yet. Create one using the button above.</p>';
+                    list.innerHTML = '<p style="text-align: center; color: #667085;">No backups yet. Create one using the button above.</p>';
                     return;
                 }
 
                 let html = '<table style="width: 100%; border-collapse: collapse;">';
-                html += '<tr style="background: #f0f0f0; font-weight: bold;"><td style="padding: 8px; border-bottom: 1px solid #ddd;">Filename</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Size</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Created</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Action</td></tr>';
+                html += '<tr style="background: #F7F8FA; font-weight: bold;"><td style="padding: 8px; border-bottom: 1px solid #E4E7EC;">Filename</td><td style="padding: 8px; border-bottom: 1px solid #E4E7EC;">Size</td><td style="padding: 8px; border-bottom: 1px solid #E4E7EC;">Created</td><td style="padding: 8px; border-bottom: 1px solid #E4E7EC;">Action</td></tr>';
 
                 backups.forEach(backup => {
-                    html += '<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 8px;"><code style="background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 12px;">' + backup.filename + '</code></td>';
+                    html += '<tr style="border-bottom: 1px solid #E4E7EC;"><td style="padding: 8px;"><code style="background: #F7F8FA; padding: 2px 6px; border-radius: 3px; font-size: 12px;">' + backup.filename + '</code></td>';
                     html += '<td style="padding: 8px;">' + backup.size_mb + ' MB</td>';
                     html += '<td style="padding: 8px; font-size: 12px;">' + backup.mtime_str + '</td>';
-                    html += '<td style="padding: 8px;"><a href="/download_backup/' + backup.filename + '" class="btn btn-primary" style="padding: 5px 10px; font-size: 12px; text-decoration: none; display: inline-block;">⬇️ Download</a></td></tr>';
+                    html += '<td style="padding: 8px;"><a href="/download_backup/' + backup.filename + '" class="btn btn-primary" style="padding: 5px 10px; font-size: 12px; text-decoration: none; display: inline-block;">Download</a></td></tr>';
                 });
                 html += '</table>';
                 list.innerHTML = html;
             })
             .catch(err => {
-                { var _e=document.createElement('p'); _e.textContent=err; list.innerHTML='<p style="color: #dc3545;">Error loading backups: '; list.appendChild(_e); }
+                { var _e=document.createElement('p'); _e.textContent=err; list.innerHTML='<p style="color: #B42318;">Error loading backups: '; list.appendChild(_e); }
             });
         }
     </script>
@@ -9364,20 +9324,18 @@ LOGIN_TEMPLATE = '''
 <head>
     <title>The Office App — Stahlman-England</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         :root {
-            --brand:        #2563EB;
-            --brand-dark:   #1D4ED8;
-            --brand-glow:   rgba(37,99,235,0.35);
-            --hero-bg:      #0B1426;
-            --hero-mid:     #132044;
-            --text-p:       #0F172A;
-            --text-s:       #475569;
-            --text-m:       #94A3B8;
-            --bg:           #F8FAFC;
-            --border:       #E2E8F0;
+            --brand:        #1F3FBF;
+            --brand-dark:   #18329B;
+            --brand-glow:   rgba(31,63,191,.18);
+            --hero-bg:      #0E1250;
+            --hero-mid:     #13186F;
+            --text-p:       #101828;
+            --text-s:       #475467;
+            --text-m:       #667085;
+            --bg:           #F7F8FA;
+            --border:       #D0D5DD;
         }
         *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
         html, body { height: 100%; }
@@ -9392,13 +9350,13 @@ LOGIN_TEMPLATE = '''
                               linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
             background-size: 56px 56px; }
         .hero-orb1 { position: absolute; width: 520px; height: 520px; border-radius: 50%; top: -180px; right: -180px;
-            background: radial-gradient(circle, rgba(37,99,235,.22) 0%, transparent 65%); pointer-events: none; }
+            background: radial-gradient(circle, rgba(255,255,255,.07) 0%, transparent 65%); pointer-events: none; }
         .hero-orb2 { position: absolute; width: 380px; height: 380px; border-radius: 50%; bottom: -120px; left: -100px;
-            background: radial-gradient(circle, rgba(99,102,241,.16) 0%, transparent 65%); pointer-events: none; }
+            background: radial-gradient(circle, rgba(255,255,255,.05) 0%, transparent 65%); pointer-events: none; }
 
         .hero-top { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; }
-        .hero-logo { height: 42px; object-fit: contain; filter: brightness(0) invert(1); opacity: .92; }
-        .hero-logo-txt { display: none; flex-direction: column; }
+        .hero-logo { background: #fff; border-radius: 9px; padding: 6px 8px; display: flex; }
+        .hero-logo-txt { display: flex; flex-direction: column; }
         .hero-logo-txt .co { font-size: 16px; font-weight: 700; color: #fff; line-height: 1.2; }
         .hero-logo-txt .sub { font-size: 10px; font-weight: 500; color: rgba(255,255,255,.45);
             text-transform: uppercase; letter-spacing: 1.6px; }
@@ -9407,18 +9365,17 @@ LOGIN_TEMPLATE = '''
 
         .hero-mid-block { position: relative; z-index: 2; }
         .hero-chip { display: inline-flex; align-items: center; gap: 8px;
-            background: rgba(37,99,235,.2); border: 1px solid rgba(37,99,235,.4);
+            background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18);
             border-radius: 100px; padding: 6px 14px; margin-bottom: 28px;
-            font-size: 11px; font-weight: 700; color: #93C5FD;
+            font-size: 11px; font-weight: 700; color: #D5DCF8;
             text-transform: uppercase; letter-spacing: 1px; }
         .hero-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%;
-            background: #60A5FA; animation: blink 2.2s infinite; }
+            background: #8EA2EF; }
         @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
-        .hero-h1 { font-size: 42px; font-weight: 800; color: #fff; line-height: 1.12;
-            letter-spacing: -.6px; margin-bottom: 20px; }
-        .hero-h1 span { background: linear-gradient(120deg, #60A5FA 0%, #818CF8 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
-        .hero-p { font-size: 16px; color: rgba(255,255,255,.5); line-height: 1.7;
+        .hero-h1 { font-size: 40px; font-weight: 600; color: #fff; line-height: 1.12;
+            letter-spacing: -1px; margin-bottom: 20px; }
+        .hero-h1 span { color: #B7C4F5; }
+        .hero-p { font-size: 16px; color: rgba(255,255,255,.75); line-height: 1.6;
             max-width: 380px; margin-bottom: 44px; }
         .hero-features { display: flex; flex-direction: column; gap: 14px; }
         .feat { display: flex; align-items: center; gap: 14px; }
@@ -9438,7 +9395,7 @@ LOGIN_TEMPLATE = '''
         .form-box { width: 100%; max-width: 400px; }
         .form-eyebrow { font-size: 12px; font-weight: 700; color: var(--brand);
             text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 10px; }
-        .form-title { font-size: 30px; font-weight: 800; color: var(--text-p);
+        .form-title { font-size: 26px; font-weight: 600; color: var(--text-p);
             letter-spacing: -.4px; margin-bottom: 8px; }
         .form-sub { font-size: 15px; color: var(--text-s); margin-bottom: 38px; line-height: 1.6; }
         .err-alert { display: flex; align-items: center; gap: 10px; background: #FEF2F2;
@@ -9447,19 +9404,18 @@ LOGIN_TEMPLATE = '''
         .fg { margin-bottom: 22px; }
         .fg label { display: block; font-size: 14px; font-weight: 600;
             color: var(--text-p); margin-bottom: 8px; }
-        .fg input { width: 100%; padding: 14px 16px; background: #fff;
+        .fg input { width: 100%; padding: 12px 14px; background: #fff;
             border: 1.5px solid var(--border); border-radius: 10px; font-size: 15px;
             font-family: inherit; color: var(--text-p); outline: none;
             transition: border-color .2s, box-shadow .2s; }
         .fg input::placeholder { color: var(--text-m); }
-        .fg input:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(37,99,235,.1); }
-        .btn-login { width: 100%; padding: 15px; background: var(--brand); color: #fff;
-            border: none; border-radius: 10px; font-size: 16px; font-weight: 700;
+        .fg input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(31,63,191,.14); }
+        .btn-login { width: 100%; padding: 13px; background: var(--brand); color: #fff;
+            border: none; border-radius: 10px; font-size: 15px; font-weight: 600;
             font-family: inherit; cursor: pointer; margin-top: 6px;
             transition: background .2s, box-shadow .2s, transform .15s;
-            box-shadow: 0 4px 14px var(--brand-glow); letter-spacing: .2px; }
-        .btn-login:hover { background: var(--brand-dark); transform: translateY(-1px);
-            box-shadow: 0 8px 22px var(--brand-glow); }
+            box-shadow: 0 1px 2px var(--brand-glow); letter-spacing: .2px; }
+        .btn-login:hover { background: var(--brand-dark);  }
         .btn-login:active { transform: translateY(0); }
         .form-links { display: flex; justify-content: space-between; align-items: center;
             margin-top: 22px; font-size: 14px; }
@@ -9488,11 +9444,11 @@ LOGIN_TEMPLATE = '''
             color: var(--text-s); box-shadow: 0 2px 8px rgba(0,0,0,.06);
             transition: all .2s; }
         .lang-btn:hover { background: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.1); }
-        .lang-btn.es-active { background: #DC2626; color: #fff; border-color: #DC2626; }
+        .lang-btn.es-active { background: #1F3FBF; color: #fff; border-color: #1F3FBF; }
 
         @media (max-width: 800px) {
             .hero { display: none; }
-            .form-panel { background: linear-gradient(160deg,#081F3D 0%,#0C2E4E 100%); padding: 48px 28px; }
+            .form-panel { background: linear-gradient(160deg,#0E1250 0%,#13186F 100%); padding: 48px 28px; }
             .form-box { background: #fff; border-radius: 20px; padding: 36px 28px;
                 box-shadow: 0 32px 80px rgba(0,0,0,.4); }
             .form-panel { padding-top: 72px; }
@@ -9535,7 +9491,7 @@ LOGIN_TEMPLATE = '''
     </script>
 </head>
 <body>
-<button class="lang-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
+<button class="lang-btn" id="langToggleBtn" onclick="toggleLanguage()">Español</button>
 
 <div class="hero">
     <div class="hero-grid"></div>
@@ -9543,10 +9499,7 @@ LOGIN_TEMPLATE = '''
     <div class="hero-orb2"></div>
 
     <div class="hero-top">
-        <img class="hero-logo"
-             src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-             alt="Stahlman-England"
-             onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
+        <span class="hero-logo"><img src="/ui/logo.png" alt="" width="58" height="31"></span>
         <div class="hero-logo-txt">
             <span class="co">Stahlman-England</span>
             <span class="sub">Irrigation &amp; Landscaping</span>
@@ -9560,9 +9513,9 @@ LOGIN_TEMPLATE = '''
         <h1 class="hero-h1">Operations made<br><span>effortless</span></h1>
         <p class="hero-p">Your complete platform for purchase orders, invoicing, and team management.</p>
         <div class="hero-features">
-            <div class="feat"><div class="feat-icon">📋</div><span class="feat-txt">Submit &amp; track PO requests in real time</span></div>
-            <div class="feat"><div class="feat-icon">📄</div><span class="feat-txt">Automatic invoice matching and review</span></div>
-            <div class="feat"><div class="feat-icon">👥</div><span class="feat-txt">Manage your entire field team in one place</span></div>
+            <div class="feat"><div class="feat-icon">{{ icon('po') }}</div><span class="feat-txt">Submit &amp; track PO requests in real time</span></div>
+            <div class="feat"><div class="feat-icon">{{ icon('receipt') }}</div><span class="feat-txt">Automatic invoice matching and review</span></div>
+            <div class="feat"><div class="feat-icon">{{ icon('users') }}</div><span class="feat-txt">Manage your entire field team in one place</span></div>
         </div>
     </div>
 
@@ -9609,7 +9562,7 @@ LOGIN_TEMPLATE = '''
     const T={en:{eyebrow:'Welcome back',form_title:'Sign in to your account',form_sub:'Use your username or work email',username_label:'Username or email',password_label:'Password',login_btn:'Sign In',forgot_password:'Forgot password?',remember:'Keep me signed in for 30 days',show:'Show',hide:'Hide',username_ph:'Your username or work email',password_ph:'Enter your password',help_line:'New here or locked out? Use “Forgot password?” with your work email, or ask the office.'},es:{eyebrow:'Bienvenido de nuevo',form_title:'Inicie sesión en su cuenta',form_sub:'Use su usuario o correo de trabajo',username_label:'Usuario o correo',password_label:'Contraseña',login_btn:'Iniciar Sesión',forgot_password:'¿Olvidó su contraseña?',remember:'Mantener la sesión iniciada por 30 días',show:'Ver',hide:'Ocultar',username_ph:'Su usuario o correo de trabajo',password_ph:'Ingrese su contraseña',help_line:'¿Es nuevo o no puede entrar? Use “¿Olvidó su contraseña?” con su correo de trabajo, o pregunte en la oficina.'}};
     function togglePw(){const i=document.getElementById('li-pw'),b=document.getElementById('pw-eye');const show=i.type==='password';i.type=show?'text':'password';b.setAttribute('data-i18n',show?'hide':'show');b.textContent=T[lang][show?'hide':'show'];}
     let lang=localStorage.getItem('techDashLang')||'en';
-    function applyLang(l){const t=T[l];document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k])el.textContent=t[k];});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const k=el.getAttribute('data-i18n-ph');if(t[k])el.placeholder=t[k];});const b=document.getElementById('langToggleBtn');if(b){b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';l==='es'?b.classList.add('es-active'):b.classList.remove('es-active');}}
+    function applyLang(l){const t=T[l];document.querySelectorAll('[data-i18n]').forEach(el=>{const k=el.getAttribute('data-i18n');if(t[k])el.textContent=t[k];});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const k=el.getAttribute('data-i18n-ph');if(t[k])el.placeholder=t[k];});const b=document.getElementById('langToggleBtn');if(b){b.textContent=l==='es'?'English':'Español';l==='es'?b.classList.add('es-active'):b.classList.remove('es-active');}}
     function toggleLanguage(){lang=lang==='en'?'es':'en';localStorage.setItem('techDashLang',lang);applyLang(lang);}
     applyLang(lang);
 </script>
@@ -9624,9 +9577,9 @@ DASHBOARD_MENU_TEMPLATE = '''
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
         :root{
-            --brand:#2563EB;--brand-d:#1D4ED8;--brand-l:#EFF6FF;--navy:#0B1426;--navy2:#132044;
-            --ink:#0F172A;--ink2:#475569;--mute:#94A3B8;--bg:#F1F5F9;--card:#fff;--line:#E2E8F0;
-            --sh:0 1px 2px rgba(15,23,42,.05),0 1px 3px rgba(15,23,42,.06);--sh-h:0 10px 28px rgba(15,23,42,.10),0 2px 6px rgba(15,23,42,.06);
+            --brand:#1F3FBF;--brand-d:#18329B;--brand-l:#EEF2FD;--navy:#0E1250;--navy2:#13186F;
+            --ink:#101828;--ink2:#475467;--mute:#667085;--bg:#F7F8FA;--card:#fff;--line:#E4E7EC;
+            --sh:0 1px 2px rgba(16,24,40,.05);--sh-h:0 8px 20px -6px rgba(16,24,40,.16);
         }
         *,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
         body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;flex-direction:column;}
@@ -9634,84 +9587,80 @@ DASHBOARD_MENU_TEMPLATE = '''
         /* top bar */
         .topnav{background:#fff;border-bottom:1px solid var(--line);height:64px;padding:0 28px;display:flex;align-items:center;gap:18px;position:sticky;top:0;z-index:100;}
         .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink);flex-shrink:0;}
-        .nav-logo{height:34px;object-fit:contain;}
+        .nav-logo{display:block;}
         .brand-mark{display:none;width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#2563EB,#6366F1);color:#fff;align-items:center;justify-content:center;font-weight:800;font-size:14px;}
         .brand-sep{width:1px;height:26px;background:var(--line);}
-        .brand-name{font-size:15px;font-weight:700;letter-spacing:-.1px;}
+        .brand-name{font-size:15px;font-weight:600;letter-spacing:-.1px;}
         .search{flex:1;max-width:440px;margin:0 auto;position:relative;}
-        .search input{width:100%;height:40px;border:1px solid var(--line);background:#F8FAFC;border-radius:10px;padding:0 14px 0 38px;font:inherit;font-size:14px;color:var(--ink);}
-        .search input:focus{outline:none;border-color:var(--brand);background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.12);}
+        .search input{width:100%;height:40px;border:1px solid var(--line);background:#F9FAFB;border-radius:10px;padding:0 14px 0 38px;font:inherit;font-size:14px;color:var(--ink);}
+        .search input:focus{outline:none;border-color:var(--brand);background:#fff;box-shadow:0 0 0 3px rgba(31,63,191,.12);}
         .search .ico{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--mute);font-size:14px;pointer-events:none;}
         .search kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);font:inherit;font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:5px;padding:1px 6px;background:#fff;}
         .nav-right{display:flex;align-items:center;gap:10px;flex-shrink:0;}
         .lang-btn{height:36px;padding:0 12px;background:#fff;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;color:var(--ink2);}
-        .lang-btn:hover{background:#F8FAFC;}
-        .lang-btn.es-active{background:#DC2626;color:#fff;border-color:#DC2626;}
+        .lang-btn:hover{background:#F9FAFB;}
+        .lang-btn.es-active{background:#1F3FBF;color:#fff;border-color:#1F3FBF;}
         .user{position:relative;}
-        .user-btn{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:100px;padding:4px 12px 4px 4px;cursor:pointer;font:inherit;}
-        .user-btn:hover{background:#F8FAFC;}
+        .user-btn{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:100px;padding:3px 12px 3px 3px;cursor:pointer;font:inherit;}
+        .user-btn:hover{background:#F9FAFB;}
         .nav-avatar{width:30px;height:30px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;}
         .user-txt{text-align:left;line-height:1.15;}
         .nav-name{font-size:13px;font-weight:600;color:var(--ink);display:block;}
         .nav-role{font-size:11px;color:var(--mute);text-transform:capitalize;}
         .menu{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh-h);min-width:220px;padding:6px;display:none;}
         .menu.open{display:block;}
+        .menu .sx-i{color:var(--mute);} .menu .signout .sx-i{color:inherit;}
         .menu a{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:14px;}
-        .menu a:hover{background:#F1F5F9;}
+        .menu a:hover{background:#F2F4F7;}
         .menu hr{border:0;border-top:1px solid var(--line);margin:6px 0;}
-        .menu .signout{color:#B91C1C;}
+        .menu .signout{color:#B42318;}
 
         /* greeting band */
-        .hero{background:linear-gradient(120deg,var(--navy) 0%,var(--navy2) 70%,#1E2A5A 100%);color:#fff;padding:34px 28px 74px;position:relative;overflow:hidden;}
-        .hero::after{content:'';position:absolute;width:520px;height:520px;border-radius:50%;top:-260px;right:-120px;background:radial-gradient(circle,rgba(59,130,246,.25) 0%,transparent 65%);}
+        .hero{background:linear-gradient(120deg,var(--navy) 0%,var(--navy2) 70%,#1F3FBF 130%);color:#fff;padding:34px 28px 74px;position:relative;overflow:hidden;}
+        .hero::after{content:'';position:absolute;width:520px;height:520px;border-radius:50%;top:-260px;right:-120px;background:radial-gradient(circle,rgba(255,255,255,.08) 0%,transparent 65%);}
         .hero-inner{max-width:1200px;margin:0 auto;position:relative;z-index:1;display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap;}
-        .hero-time{font-size:12px;font-weight:600;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}
-        .hero-greeting{font-size:30px;font-weight:800;letter-spacing:-.4px;}
-        .hero-greeting span{background:linear-gradient(120deg,#93C5FD,#A5B4FC);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
-        .hero-sub{font-size:15px;color:rgba(255,255,255,.55);margin-top:6px;}
-        .hero-date{margin-left:auto;font-size:13px;color:rgba(255,255,255,.55);}
+        .hero-time{font-size:14px;font-weight:500;color:rgba(255,255,255,.72);margin-bottom:4px;}
+        .hero-greeting{font-size:28px;font-weight:600;letter-spacing:-.6px;}
+        .hero-sub{font-size:15px;color:rgba(255,255,255,.75);margin-top:4px;}
+        .hero-date{margin-left:auto;font-size:13px;color:rgba(255,255,255,.75);}
 
         /* content */
         .content{max-width:1200px;width:100%;margin:-46px auto 0;padding:0 28px 56px;position:relative;z-index:2;}
         .flash{background:#F0FDF4;border:1px solid #BBF7D0;color:#166534;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-weight:500;box-shadow:var(--sh);}
-        .section{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh);padding:20px 22px 22px;margin-bottom:18px;}
+        .section{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh);padding:20px 22px 22px;margin-bottom:18px;}
         .section-head{display:flex;align-items:center;gap:10px;margin-bottom:14px;}
-        .section-head h2{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--ink2);}
-        .section-head .count{font-size:11px;font-weight:700;color:var(--mute);background:#F1F5F9;border-radius:100px;padding:1px 8px;}
+        .section-head h2{font-size:15px;font-weight:600;letter-spacing:-.1px;color:var(--ink);}
+        .section-head .count{font-size:11px;font-weight:700;color:var(--mute);background:#F2F4F7;border-radius:100px;padding:1px 8px;}
         .section-head .hint{margin-left:auto;font-size:12px;color:var(--mute);}
         .cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;}
 
         .app-card{display:flex;align-items:flex-start;gap:14px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fff;text-decoration:none;color:inherit;
             transition:border-color .15s,box-shadow .15s,transform .15s;position:relative;cursor:pointer;}
-        .app-card:hover{border-color:#BFDBFE;box-shadow:var(--sh-h);transform:translateY(-2px);}
-        .app-card:focus-visible{outline:3px solid rgba(37,99,235,.35);outline-offset:2px;}
-        .card-icon-wrap{width:44px;height:44px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:21px;flex-shrink:0;}
+        .app-card:hover{border-color:#98A2B3;box-shadow:var(--sh-h);}
+        .app-card:focus-visible{outline:3px solid rgba(31,63,191,.35);outline-offset:2px;}
+        .card-icon-wrap{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--brand-l);color:var(--brand);}
         .card-body{flex:1;min-width:0;}
-        .card-title{font-size:15px;font-weight:700;color:var(--ink);letter-spacing:-.1px;margin-bottom:3px;}
+        .card-title{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:-.1px;margin-bottom:3px;}
         .card-desc{font-size:13px;color:var(--ink2);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
         .card-cta{position:absolute;right:14px;top:16px;background:none;border:0;font:inherit;font-size:0;color:var(--mute);pointer-events:none;}
         .card-cta::after{content:'→';font-size:16px;transition:transform .15s,color .15s;display:inline-block;}
         .app-card:hover .card-cta::after{transform:translateX(3px);color:var(--brand);}
         .app-card .card-title{padding-right:20px;}
-        .card-blue .card-icon-wrap{background:#EFF6FF;} .card-purple .card-icon-wrap{background:#F5F3FF;}
-        .card-teal .card-icon-wrap{background:#F0FDFA;} .card-amber .card-icon-wrap{background:#FFFBEB;}
-        .card-green .card-icon-wrap{background:#ECFDF5;} .card-rose .card-icon-wrap{background:#FFF1F2;}
-        .card-slate .card-icon-wrap{background:#F1F5F9;}
 
         /* coming soon */
-        .folder{background:var(--card);border:1px dashed #CBD5E1;border-radius:16px;overflow:hidden;}
+        .folder{background:var(--card);border:1px dashed #CBD5E1;border-radius:12px;overflow:hidden;}
         .folder summary{list-style:none;display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px 22px;user-select:none;}
         .folder summary::-webkit-details-marker{display:none;}
-        .folder summary:hover{background:#F8FAFC;}
-        .folder-icon{font-size:20px;}
+        .folder summary:hover{background:#F9FAFB;}
         .folder-name{font-size:14px;font-weight:700;color:var(--ink);}
         .folder-hint{font-size:12px;color:var(--mute);margin-left:auto;}
         .folder-grid{padding:4px 22px 22px;}
         .soon-badge{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;padding:1px 7px;border-radius:100px;vertical-align:middle;margin-left:4px;}
         .app-card.card-disabled{cursor:default;opacity:.65;}
+        .folder-icon{color:var(--ink2);display:flex;}
         .app-card.card-disabled:hover{transform:none;box-shadow:none;border-color:var(--line);}
         .app-card.card-disabled .card-cta::after{content:'';}
-        .no-results{display:none;text-align:center;color:var(--mute);padding:30px;background:#fff;border:1px solid var(--line);border-radius:16px;}
+        .no-results{display:none;text-align:center;color:var(--mute);padding:30px;background:#fff;border:1px solid var(--line);border-radius:12px;}
         .hidden{display:none !important;}
 
         footer{margin-top:auto;text-align:center;padding:18px;font-size:12px;color:var(--mute);border-top:1px solid var(--line);background:#fff;}
@@ -9734,29 +9683,27 @@ DASHBOARD_MENU_TEMPLATE = '''
 
 <nav class="topnav">
     <a class="brand" href="{{ url_for('dashboard') }}">
-        <img class="nav-logo" src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png" alt="Stahlman-England"
-             onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
-        <span class="brand-mark">SE</span>
+        <img class="nav-logo" src="/ui/logo.png" alt="Stahlman-England" width="50" height="27">
         <span class="brand-sep"></span>
         <span class="brand-name">The Office App</span>
     </a>
     <div class="search">
-        <span class="ico">🔍</span>
+        <span class="ico">{{ icon('search') }}</span>
         <input id="app-search" type="search" autocomplete="off" data-i18n-ph="search_ph" placeholder="Find an app…" aria-label="Find an app">
         <kbd>/</kbd>
     </div>
     <div class="nav-right">
-        <button class="lang-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
+        <button class="lang-btn" id="langToggleBtn" onclick="toggleLanguage()">Español</button>
         <div class="user">
             <button class="user-btn" id="user-btn" aria-haspopup="true" aria-expanded="false">
                 <span class="nav-avatar">{{ full_name[0]|upper if full_name else 'U' }}</span>
                 <span class="user-txt"><span class="nav-name">{{ full_name }}</span><span class="nav-role">{{ role|replace('_', ' ') }}</span></span>
             </button>
             <div class="menu" id="user-menu" role="menu">
-                {% if hr_ok %}<a href="{{ url_for('hr.page') }}#emp/profile" role="menuitem">🪪 <span data-i18n="my_profile">My HR profile</span></a>{% endif %}
-                <a href="{{ url_for('account_password') }}" role="menuitem">🔑 <span data-i18n="change_pw">Change password</span></a>
+                {% if hr_ok %}<a href="{{ url_for('hr.page') }}#emp/profile" role="menuitem">{{ icon('user') }} <span data-i18n="my_profile">My HR profile</span></a>{% endif %}
+                <a href="{{ url_for('account_password') }}" role="menuitem">{{ icon('key') }} <span data-i18n="change_pw">Change password</span></a>
                 <hr>
-                <a href="{{ url_for('logout') }}" class="signout" role="menuitem">↪ <span data-i18n="logout">Sign Out</span></a>
+                <a href="{{ url_for('logout') }}" class="signout" role="menuitem">{{ icon('signout') }} <span data-i18n="logout">Sign Out</span></a>
             </div>
         </div>
     </div>
@@ -9787,7 +9734,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         <div class="cards-grid">
         {% if role != 'property_manager' %}
         <a class="app-card card-blue" data-app="po" href="{% if role=='technician' %}{{ url_for('tech_dashboard') }}{% elif role=='admin' %}{{ url_for('admin_dashboard') }}{% else %}{{ url_for('office_dashboard') }}{% endif %}">
-            <div class="card-icon-wrap">📋</div>
+            <div class="card-icon-wrap">{{ icon('po') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="po_title">PO Requests</div>
             <div class="card-desc" data-i18n="po_desc">Submit and manage purchase orders, track invoices, and monitor project costs in real time.</div></div>
             <button class="card-cta" data-i18n="po_cta">Open PO App →</button>
@@ -9796,7 +9743,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if quotes_ok %}
         <a class="app-card card-green" data-app="quotes" href="{{ url_for('quotes.page') }}">
-            <div class="card-icon-wrap">🎤</div>
+            <div class="card-icon-wrap">{{ icon('mic') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="quotes_title">Quotes</div>
             <div class="card-desc" data-i18n="quotes_desc">Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.</div></div>
             <button class="card-cta" data-i18n="quotes_cta">Open Quotes →</button>
@@ -9805,7 +9752,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role != 'property_manager' %}
         <a class="app-card card-amber" data-app="community" href="{{ url_for('community_billing') }}">
-            <div class="card-icon-wrap">💰</div>
+            <div class="card-icon-wrap">{{ icon('community') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="cm_title">Community Maintenance</div>
             <div class="card-desc" data-i18n="cm_desc">Enter and review equipment installation data, billing, and community records.</div></div>
             <button class="card-cta" data-i18n="cm_cta">Open Community →</button>
@@ -9814,7 +9761,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role == 'technician' and tech_type == 'install' %}
         <a class="app-card card-teal" data-app="installation" href="{{ url_for('installation') }}">
-            <div class="card-icon-wrap">🏗️</div>
+            <div class="card-icon-wrap">{{ icon('build') }}</div>
             <div class="card-body"><div class="card-title">Installation</div>
             <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
             <button class="card-cta">Open Installation →</button>
@@ -9823,7 +9770,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if pumps_ok %}
         <a class="app-card card-teal" data-app="pumps" href="{{ url_for('pumps.page') }}">
-            <div class="card-icon-wrap">⚙️</div>
+            <div class="card-icon-wrap">{{ icon('pump') }}</div>
             <div class="card-body"><div class="card-title">Pumps</div>
             <div class="card-desc">Every pump, diver, filter and SCADA job from request to invoice: Wettech quotes and bills checked against each other, reports rebranded, SCADA renewals tracked.</div></div>
             <button class="card-cta">Open Pumps →</button>
@@ -9839,7 +9786,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if cashflow_ok %}
         <a class="app-card card-green" data-app="cashflow" href="{{ url_for('cashflow_app') }}">
-            <div class="card-icon-wrap">📊</div>
+            <div class="card-icon-wrap">{{ icon('chart') }}</div>
             <div class="card-body"><div class="card-title">Cash Flow &amp; AR</div>
             <div class="card-desc">What we're owed and when it will really arrive, who to call about late invoices, and a week-by-week cash forecast.</div></div>
             <button class="card-cta">Open Cash Flow →</button>
@@ -9848,7 +9795,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role in ('admin', 'office') %}
         <a class="app-card card-teal" data-app="snowbirds" href="{{ url_for('snowbirds_app') }}">
-            <div class="card-icon-wrap">🐦</div>
+            <div class="card-icon-wrap">{{ icon('sun') }}</div>
             <div class="card-body"><div class="card-title">Snowbirds</div>
             <div class="card-desc">Forecast when snowbirds return to Naples, find clients with a home up north, and time discounted quote resends to their return.</div></div>
             <button class="card-cta">Open Snowbirds →</button>
@@ -9863,7 +9810,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         <div class="cards-grid">
         {% if hr_ok %}
         <a class="app-card card-rose" data-app="hr" href="{{ url_for('hr.page') }}">
-            <div class="card-icon-wrap">👥</div>
+            <div class="card-icon-wrap">{{ icon('users') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="hr_title">HR</div>
             <div class="card-desc" data-i18n="{{ 'hr_desc_admin' if hr_admin_ok else 'hr_desc' }}">{% if hr_admin_ok %}Employee records, time-off approvals, onboarding, documents, certifications and HR requests.{% else %}Request time off, see your balances, update your details and emergency contact, read company policies and ask HR.{% endif %}</div></div>
             <button class="card-cta" data-i18n="hr_cta">Open HR →</button>
@@ -9872,7 +9819,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role == 'office' %}
         <a class="app-card card-purple" data-app="admin" href="{{ url_for('office_admin') }}">
-            <div class="card-icon-wrap">🔐</div>
+            <div class="card-icon-wrap">{{ icon('shield') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="admin_title">Admin Panel</div>
             <div class="card-desc" data-i18n="admin_desc">Manage technician accounts, reset passwords, and configure system settings.</div></div>
             <button class="card-cta" data-i18n="admin_cta">Open Admin →</button>
@@ -9880,7 +9827,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         <a class="app-card card-slate" data-app="password" href="{{ url_for('account_password') }}">
-            <div class="card-icon-wrap">🔑</div>
+            <div class="card-icon-wrap">{{ icon('key') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="pw_title">My password</div>
             <div class="card-desc" data-i18n="pw_desc">Change the password you use to sign in.</div></div>
             <button class="card-cta">→</button>
@@ -9893,7 +9840,7 @@ DASHBOARD_MENU_TEMPLATE = '''
     {% if role == 'office' or timeoff_ok or filemaker_ok or vendor_invoices_ok %}
     <details class="folder" id="coming-soon">
         <summary>
-            <span class="folder-icon">📁</span>
+            <span class="folder-icon">{{ icon('folder') }}</span>
             <span class="folder-name">Features Coming Soon</span>
             <span class="folder-hint">Preview features in development</span>
         </summary>
@@ -9901,7 +9848,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if filemaker_ok %}
             <a class="app-card card-purple" data-app="filemaker" href="{{ url_for('filemaker.page') }}">
-                <div class="card-icon-wrap">🗄️</div>
+                <div class="card-icon-wrap">{{ icon('database') }}</div>
                 <div class="card-body"><div class="card-title">FileMaker <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Build your own database apps: tables, relationships, layouts, scripts, finds, reports and charts, shared live with the office. An independent recreation of FileMaker Pro.</div></div>
                 <button class="card-cta">Open FileMaker →</button>
@@ -9910,14 +9857,14 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if role == 'office' %}
             <a class="app-card card-teal" data-app="installation-office" href="{{ url_for('installation') }}">
-                <div class="card-icon-wrap">🏗️</div>
+                <div class="card-icon-wrap">{{ icon('build') }}</div>
                 <div class="card-body"><div class="card-title">Installation <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
                 <button class="card-cta">Open Installation →</button>
             </a>
 
             <div class="app-card card-green card-disabled" aria-disabled="true">
-                <div class="card-icon-wrap">🛠️</div>
+                <div class="card-icon-wrap">{{ icon('wrench') }}</div>
                 <div class="card-body"><div class="card-title">Work Orders <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Community work orders from the inbox: forwarded to the techs, listed on the Jobber work order visit, tech notes cleaned up, quotes started and the manager kept up to date.</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
@@ -9926,7 +9873,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if vendor_invoices_ok %}
             <a class="app-card card-purple" data-app="vendor-invoices" href="{{ url_for('vendor_invoices.page') }}">
-                <div class="card-icon-wrap">🧾</div>
+                <div class="card-icon-wrap">{{ icon('receipt') }}</div>
                 <div class="card-body"><div class="card-title">Vendor Invoices <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">The vendor invoice sheet for every non-pump sub contractor: invoices from PO@ waiting to be entered, each one linked to its Jobber invoice, and Christian emailed when it's paid or when an invoice never gets entered.</div></div>
                 <button class="card-cta">Open Vendor Invoices →</button>
@@ -9935,7 +9882,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if timeoff_ok %}
             <div class="app-card card-amber card-disabled" aria-disabled="true">
-                <div class="card-icon-wrap">🗓️</div>
+                <div class="card-icon-wrap">{{ icon('calendar') }}</div>
                 <div class="card-body"><div class="card-title">Time-Off Log <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Approve or deny technician time-off requests, see sick call-outs, and check who's off on any day. (Time off now lives in HR.)</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
@@ -9979,7 +9926,7 @@ function applyLang(l){const t=T[l];
   document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const k=el.getAttribute('data-i18n-ph');if(t[k])el.placeholder=t[k];});
   document.getElementById('greet-time').textContent=t[greetKey()];
   document.getElementById('hero-date').textContent=new Date().toLocaleDateString(l==='es'?'es-US':'en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
-  const b=document.getElementById('langToggleBtn');b.textContent=l==='es'?'🇺🇸 English':'🇪🇸 Español';b.classList.toggle('es-active',l==='es');}
+  const b=document.getElementById('langToggleBtn');b.textContent=l==='es'?'English':'Español';b.classList.toggle('es-active',l==='es');}
 function toggleLanguage(){lang=lang==='en'?'es':'en';localStorage.setItem('techDashLang',lang);applyLang(lang);fetch('/set_user_language',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lang})}).catch(()=>{});}
 
 // user menu
@@ -10017,31 +9964,29 @@ applyLang(lang); refreshSections(); drawRecent();
 '''
 OFFICE_ADMIN_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Office Administrator - Account Management</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -10050,11 +9995,11 @@ OFFICE_ADMIN_TEMPLATE = '''
         }
         body {
             font-family: 'Inter', Arial, sans-serif;
-            background: #f5f5f5;
+            background: #F7F8FA;
             padding: 20px;
         }
         .header {
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             color: white;
             padding: 20px;
             border-radius: 10px;
@@ -10085,11 +10030,11 @@ OFFICE_ADMIN_TEMPLATE = '''
             text-align: center;
         }
         .btn-primary {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
         }
         .btn-primary:hover {
-            background: #218838;
+            background: #1F3FBF;
         }
         .btn-secondary {
             background: rgba(255,255,255,0.2);
@@ -10100,11 +10045,11 @@ OFFICE_ADMIN_TEMPLATE = '''
             background: rgba(255,255,255,0.3);
         }
         .btn-danger {
-            background: #dc3545;
+            background: #B42318;
             color: white;
         }
         .btn-danger:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .container {
             display: grid;
@@ -10125,7 +10070,7 @@ OFFICE_ADMIN_TEMPLATE = '''
             box-shadow: 0 8px 12px rgba(0,0,0,0.15);
         }
         .card h2 {
-            color: #333;
+            color: #101828;
             margin-bottom: 15px;
             font-size: 20px;
             display: flex;
@@ -10133,7 +10078,7 @@ OFFICE_ADMIN_TEMPLATE = '''
             gap: 10px;
         }
         .card p {
-            color: #666;
+            color: #475467;
             margin-bottom: 20px;
             line-height: 1.6;
             font-size: 14px;
@@ -10150,35 +10095,10 @@ OFFICE_ADMIN_TEMPLATE = '''
         .footer {
             text-align: center;
             margin-top: 40px;
-            color: #666;
+            color: #475467;
             font-size: 14px;
         }
 
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -10216,30 +10136,12 @@ OFFICE_ADMIN_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <span style="color:rgba(255,255,255,0.8);font-size:13px;">{{ full_name }}</span>
-            <a href="{{ url_for('dashboard') }}" class="se-nav-btn se-ghost">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('Admin Panel', signout=True) %}<span class="sx-who">{{ full_name }}</span>{% endcall %}
 
     <div class="container">
         <!-- Technician Management -->
         <div class="card">
-            <h2>👷 Technician Accounts</h2>
+            <h2>Technician Accounts</h2>
             <p>Manage all technician accounts, credentials, and assignments. Create new accounts, update passwords, and view technician information.</p>
             <div class="card-buttons">
                 <a href="{{ url_for('manage_techs') }}" class="btn btn-primary">Manage All Techs</a>
@@ -10250,7 +10152,7 @@ OFFICE_ADMIN_TEMPLATE = '''
 
         <!-- Office Administrator Management -->
         <div class="card">
-            <h2>🔑 Office Administrator Accounts</h2>
+            <h2>Office Administrator Accounts</h2>
             <p>Manage office administrator accounts. Add new administrators or remove existing ones. Each administrator can manage all other administrator accounts.</p>
             <div class="card-buttons">
                 <a href="{{ url_for('manage_office_admins') }}" class="btn btn-primary">Manage Admins</a>
@@ -10259,7 +10161,7 @@ OFFICE_ADMIN_TEMPLATE = '''
 
         <!-- Quotes module: what each tech may do -->
         <div class="card">
-            <h2>🎤 Quotes (Cotizaciones)</h2>
+            <h2>Quotes (Cotizaciones)</h2>
             <p>Turn "Send to client" and "Client approved" on or off for each technician (new technicians can only save drafts), set who the office alerts go to, and see the scheduling queue and every quote request with its audit log.</p>
             <div class="card-buttons">
                 <a href="{{ url_for('quotes.admin_page') }}" class="btn btn-primary">Quotes Settings</a>
@@ -10276,31 +10178,29 @@ OFFICE_ADMIN_TEMPLATE = '''
 
 MANAGE_OFFICE_ADMINS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Office Administrators</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -10309,11 +10209,11 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
         }
         body {
             font-family: 'Inter', Arial, sans-serif;
-            background: #f5f5f5;
+            background: #F7F8FA;
             padding: 20px;
         }
         .header {
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             color: white;
             padding: 20px;
             border-radius: 10px;
@@ -10336,22 +10236,22 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
             display: inline-block;
             text-align: center;
         }
-        .btn-primary { background: #28a745; color: white; }
-        .btn-primary:hover { background: #218838; }
+        .btn-primary { background: #1F3FBF; color: white; }
+        .btn-primary:hover { background: #1F3FBF; }
         .btn-secondary { background: rgba(255,255,255,0.2); color: white; border: 2px solid white; }
         .btn-secondary:hover { background: rgba(255,255,255,0.3); }
-        .btn-danger { background: #dc3545; color: white; }
-        .btn-danger:hover { background: #c82333; }
+        .btn-danger { background: #B42318; color: white; }
+        .btn-danger:hover { background: #B42318; }
         .container { max-width: 1200px; margin: 0 auto; }
         .card { background: white; border-radius: 10px; padding: 25px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .card h2 { color: #333; margin-bottom: 20px; font-size: 24px; }
+        .card h2 { color: #101828; margin-bottom: 20px; font-size: 24px; }
         .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; color: #555; font-weight: bold; font-size: 14px; }
-        input { width: 100%; padding: 10px; border: 2px solid #ddd; border-radius: 5px; font-size: 14px; }
+        label { display: block; margin-bottom: 5px; color: #475467; font-weight: bold; font-size: 14px; }
+        input { width: 100%; padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
         .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 15px; }
         .table { width: 100%; border-collapse: collapse; margin-top: 20px; }
         .table th {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
             padding: 12px;
             text-align: left;
@@ -10359,9 +10259,9 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
         }
         .table td {
             padding: 12px;
-            border-bottom: 1px solid #ddd;
+            border-bottom: 1px solid #E4E7EC;
         }
-        .table tr:hover { background: #f9f9f9; }
+        .table tr:hover { background: #F7F8FA; }
         .action-btn {
             padding: 6px 12px;
             margin: 0 5px;
@@ -10371,35 +10271,10 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
             cursor: pointer;
             font-weight: bold;
         }
-        .success { background: #d4edda; color: #155724; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
-        .error { background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
-        .footer { text-align: center; margin-top: 40px; color: #666; font-size: 14px; }
+        .success { background: #ECFDF3; color: #067647; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
+        .error { background: #FEF3F2; color: #B42318; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
+        .footer { text-align: center; margin-top: 40px; color: #475467; font-size: 14px; }
 
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -10437,29 +10312,12 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <a href="{{ url_for('office_admin') }}" class="se-nav-btn se-ghost">← Admin</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('Office Administrators', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
 
     <div class="container">
         <!-- Add New Admin -->
         <div class="card">
-            <h2>➕ Add New Office Administrator</h2>
+            <h2>Add New Office Administrator</h2>
             <form onsubmit="addAdmin(event)">
                 <div class="form-row">
                     <div class="form-group">
@@ -10488,7 +10346,7 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
 
         <!-- List of Admins -->
         <div class="card">
-            <h2>📋 Current Office Administrators ({{ admins|length }})</h2>
+            <h2>Current Office Administrators ({{ admins|length }})</h2>
             {% if admins %}
                 <table class="table">
                     <thead>
@@ -10510,8 +10368,8 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
                             <td>{{ admin[4] or 'N/A' }}</td>
                             <td>{{ admin[5] or 'Never' }}</td>
                             <td>
-                                <button class="action-btn btn-primary" onclick="showEditModal({{ admin[0] }}, '{{ admin[1] }}', '{{ admin[2] }}')">🔑 Password</button>
-                                <button class="action-btn btn-primary" onclick="renameUser({{ admin[0] }}, this.dataset.username)" data-username="{{ admin[1] }}">✏️ Username</button>
+                                <button class="action-btn btn-primary" onclick="showEditModal({{ admin[0] }}, '{{ admin[1] }}', '{{ admin[2] }}')">Password</button>
+                                <button class="action-btn btn-primary" onclick="renameUser({{ admin[0] }}, this.dataset.username)" data-username="{{ admin[1] }}">Username</button>
                                 <button class="action-btn btn-danger" onclick="deleteAdmin({{ admin[0] }}, '{{ admin[2] }}')">Delete</button>
                             </td>
                         </tr>
@@ -10519,7 +10377,7 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
                     </tbody>
                 </table>
             {% else %}
-                <p style="color: #666; margin-top: 20px;">No office administrators found.</p>
+                <p style="color: #475467; margin-top: 20px;">No office administrators found.</p>
             {% endif %}
         </div>
     </div>
@@ -10527,11 +10385,11 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
     <!-- Edit Password Modal -->
     <div id="editModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center;">
         <div style="background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); max-width: 400px; width: 90%;">
-            <h2 style="margin-bottom: 20px; color: #333;">✏️ Edit Password</h2>
+            <h2 style="margin-bottom: 20px; color: #101828;">Edit Password</h2>
             <form onsubmit="submitEditPassword(event)">
                 <input type="hidden" id="editAdminId">
                 <div class="form-group" style="margin-bottom: 15px;">
-                    <label style="display: block; margin-bottom: 5px; color: #555; font-weight: bold;">Administrator: <span id="editAdminName" style="color: #1A5FA6;"></span></label>
+                    <label style="display: block; margin-bottom: 5px; color: #475467; font-weight: bold;">Administrator: <span id="editAdminName" style="color: #1F3FBF;"></span></label>
                 </div>
                 <div class="form-group">
                     <label for="editPassword">New Password *</label>
@@ -10702,65 +10560,36 @@ MANAGE_OFFICE_ADMINS_TEMPLATE = '''
 
 TECH_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Technician Dashboard — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-primary-btn { background: #fff; color: var(--se-green); font-weight: 600; }
-        .se-primary-btn:hover { background: #f0f9f4; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .logout-btn {
             background: rgba(220,38,38,0.75); color: white; padding: 7px 14px;
             text-decoration: none; border-radius: 6px; font-size: 13px; font-weight: 500;
@@ -10770,65 +10599,65 @@ TECH_DASHBOARD_TEMPLATE = '''
             background: white; padding: 20px; border-radius: 10px;
             margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
         }
-        h2 { color: var(--se-green, #1A5FA6); margin-bottom: 16px; font-size: 18px; font-weight: 700; }
+        h2 { color: var(--se-green, #1F3FBF); margin-bottom: 16px; font-size: 18px; font-weight: 700; }
         .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 7px; color: #0D1F35; font-size: 15px; font-weight: 600; }
+        label { display: block; margin-bottom: 7px; color: #18329B; font-size: 15px; font-weight: 600; }
         input, textarea, select {
-            width: 100%; padding: 12px 14px; border: 1.5px solid #E2E8F0;
+            width: 100%; padding: 12px 14px; border: 1.5px solid #E4E7EC;
             border-radius: 9px; font-size: 15px; font-family: inherit;
             outline: none; transition: border-color .2s, box-shadow .2s; background: #fff;
         }
         input:focus, textarea:focus, select:focus {
-            border-color: #2563EB; box-shadow: 0 0 0 4px rgba(37,99,235,.1);
+            border-color: #1F3FBF; box-shadow: 0 0 0 4px rgba(37,99,235,.1);
         }
         textarea { min-height: 100px; resize: vertical; }
         button {
-            background: #2563EB; color: white; padding: 13px 24px;
+            background: #1F3FBF; color: white; padding: 13px 24px;
             border: none; border-radius: 9px; font-size: 15px;
             cursor: pointer; font-weight: 600; font-family: inherit;
             transition: background .2s, box-shadow .2s, transform .15s;
-            box-shadow: 0 2px 8px rgba(37,99,235,.3);
+            box-shadow: 0 2px 8px rgba(31,63,191,.18);
         }
-        button:hover { background: #1D4ED8; box-shadow: 0 4px 14px rgba(37,99,235,.35); transform: translateY(-1px); }
+        button:hover { background: #1F3FBF; box-shadow: 0 4px 14px rgba(37,99,235,.35); transform: translateY(-1px); }
         button:active { transform: translateY(0); }
-        button:hover { background: #0F3D6E; }
+        button:hover { background: #18329B; }
         .request-item {
-            background: #f9f9f9; padding: 15px; border-left: 4px solid var(--se-green, #1A5FA6);
+            background: #F7F8FA; padding: 15px; border-left: 4px solid var(--se-green, #1F3FBF);
             margin-bottom: 15px; border-radius: 5px; position: relative;
         }
-        .request-item.approved { border-left-color: #28a745; }
-        .request-item.denied { border-left-color: #dc3545; }
+        .request-item.approved { border-left-color: #067647; }
+        .request-item.denied { border-left-color: #B42318; }
         .status {
             display: inline-block; padding: 6px 16px; border-radius: 20px;
             font-size: 13px; font-weight: 700; margin-bottom: 10px;
         }
-        .status.pending { background: #ffc107; color: #000; }
-        .status.approved { background: #28a745; color: white; }
-        .status.denied { background: #dc3545; color: white; }
+        .status.pending { background: #FDB022; color: #000; }
+        .status.approved { background: #067647; color: white; }
+        .status.denied { background: #B42318; color: white; }
         .success {
-            background: #d4edda; color: #155724; padding: 15px;
+            background: #ECFDF3; color: #067647; padding: 15px;
             border-radius: 5px; margin-bottom: 20px;
         }
         .invoice-data {
-            background: #e7f3ff; padding: 15px; border-radius: 5px;
-            margin-top: 15px; border-left: 4px solid #0066cc;
+            background: #EEF2FD; padding: 15px; border-radius: 5px;
+            margin-top: 15px; border-left: 4px solid #1F3FBF;
         }
-        .invoice-data h4 { color: #0066cc; margin-bottom: 10px; }
+        .invoice-data h4 { color: #1F3FBF; margin-bottom: 10px; }
         .error-message {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
             padding: 15px;
             border-radius: 5px;
             margin-bottom: 20px;
-            border-left: 4px solid #dc3545;
+            border-left: 4px solid #B42318;
             font-weight: bold;
         }
         .lang-toggle-btn {
-            background: #f0f0f0; color: #333; padding: 10px 16px;
-            border: 2px solid #ccc; border-radius: 5px; font-size: 14px;
+            background: #F7F8FA; color: #101828; padding: 10px 16px;
+            border: 2px solid #D0D5DD; border-radius: 5px; font-size: 14px;
             cursor: pointer; font-weight: bold; transition: all 0.2s;
         }
-        .lang-toggle-btn:hover { background: #e0e0e0; border-color: #999; }
+        .lang-toggle-btn:hover { background: #E4E7EC; border-color: #667085; }
         .lang-toggle-btn.es-active { background: #c8102e; color: white; border-color: #c8102e; }
         .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     </style>
@@ -10868,28 +10697,7 @@ TECH_DASHBOARD_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <span style="color:rgba(255,255,255,0.82);font-size:13px;font-weight:500;">
-                {% if tech_type == 'install' %}<span data-i18n-dynamic="dashboard_title_install" data-name="{{ full_name }}">Install Tech — {{ full_name }}</span>{% else %}<span data-i18n-dynamic="dashboard_title_service" data-name="{{ full_name }}">Service Tech — {{ full_name }}</span>{% endif %}
-            </span>
-            <button class="se-nav-btn se-ghost" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
-            <a href="{{ url_for('dashboard') }}" class="se-nav-btn se-ghost">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger" data-i18n="logout">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('PO Requests', signout=True) %}<span class="sx-who">{% if tech_type == 'install' %}<span data-i18n-dynamic="dashboard_title_install" data-name="{{ full_name }}">Install Tech — {{ full_name }}</span>{% else %}<span data-i18n-dynamic="dashboard_title_service" data-name="{{ full_name }}">Service Tech — {{ full_name }}</span>{% endif %}</span><button class="btn sx-lang" id="langToggleBtn" onclick="toggleLanguage()">Español</button>{% endcall %}
 
     {% with messages = get_flashed_messages() %}
         {% if messages %}
@@ -10898,7 +10706,7 @@ TECH_DASHBOARD_TEMPLATE = '''
                     {% set parts = message.split('|') %}
                     {% set po_num = parts[0] %}
                     {% set job_nm = parts[1] %}
-                    <div style="background: var(--se-green, #1A5FA6); color: white; padding: 25px; border-radius: 12px; margin-bottom: 20px; text-align: center; box-shadow: 0 4px 16px rgba(26,95,166,0.35);">
+                    <div style="background: var(--se-green, #1F3FBF); color: white; padding: 25px; border-radius: 12px; margin-bottom: 20px; text-align: center; box-shadow: 0 4px 16px rgba(26,95,166,0.35);">
                         <div style="font-size: 28px; font-weight: bold; margin-bottom: 8px;" data-i18n="po_submitted">PO SUBMITTED!</div>
                         <div style="font-size: 42px; font-weight: bold; letter-spacing: 2px; margin: 10px 0;">{{ po_num }}</div>
                         <div style="font-size: 22px; margin-bottom: 12px;"><span data-i18n="job_label">Job:</span> <strong>{{ job_nm }}</strong></div>
@@ -10916,7 +10724,7 @@ TECH_DASHBOARD_TEMPLATE = '''
     {% endwith %}
 
     <div class="card">
-        <h2>📝 <span data-i18n="submit_new">Submit New</span> {% if tech_type == 'install' %}<span data-i18n="install_label">Install</span>{% else %}<span data-i18n="service_label">Service</span>{% endif %} <span data-i18n="po_request_label">PO Request</span> <span style="background: #007bff; color: white; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; margin-left: 10px;"><span data-i18n="po_prefix_label">PO Prefix:</span> {% if tech_type == 'install' %}I{% else %}S{% endif %}</span></h2>
+        <h2><span data-i18n="submit_new">Submit New</span> {% if tech_type == 'install' %}<span data-i18n="install_label">Install</span>{% else %}<span data-i18n="service_label">Service</span>{% endif %} <span data-i18n="po_request_label">PO Request</span> <span style="background: #1F3FBF; color: white; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; margin-left: 10px;"><span data-i18n="po_prefix_label">PO Prefix:</span> {% if tech_type == 'install' %}I{% else %}S{% endif %}</span></h2>
         <form method="POST" action="{{ url_for('submit_request') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -10927,7 +10735,7 @@ TECH_DASHBOARD_TEMPLATE = '''
             {% if tech_type == 'install' %}
                 <div class="form-group">
                     <label><span data-i18n="job_project_name">Job/Project Name</span> <span style="color: red;">*</span></label>
-                    <select id="job_name" name="job_name" required style="width: 100%; padding: 10px; border: 2px solid #ddd; border-radius: 5px; font-size: 16px;">
+                    <select id="job_name" name="job_name" required style="width: 100%; padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 16px;">
                         <option value="" data-i18n="select_job">-- Select a Job --</option>
                         {% for job in available_jobs %}
                             <option value="{{ job }}">{{ job }}</option>
@@ -10943,7 +10751,7 @@ TECH_DASHBOARD_TEMPLATE = '''
             <div class="form-group">
                 <label><span data-i18n="client_name_label">Client Name</span> <span style="color: red;">*</span></label>
                 <input type="text" id="client_name" name="client_name" placeholder="e.g., Somerville, Heron's Glen, Reserve" required data-i18n-placeholder="client_name_placeholder">
-                <small style="color: #666; display: block; margin-top: 5px;" data-i18n="client_name_hint">📍 Enter the client/location name for this service (e.g., Somerville, Heron's Glen, etc.)</small>
+                <small style="color: #475467; display: block; margin-top: 5px;" data-i18n="client_name_hint">Enter the client/location name for this service (e.g., Somerville, Heron's Glen, etc.)</small>
             </div>
             {% else %}
             <input type="hidden" name="client_name" value="">
@@ -10967,7 +10775,7 @@ TECH_DASHBOARD_TEMPLATE = '''
     // ── Translation dictionary ──────────────────────────────────────────────
     const TRANSLATIONS = {
         en: {
-            logout: 'Logout',
+            logout: 'Sign Out',
             po_submitted: 'PO SUBMITTED!',
             job_label: 'Job:',
             submit_new: 'Submit New',
@@ -10979,27 +10787,27 @@ TECH_DASHBOARD_TEMPLATE = '''
             select_job: '-- Select a Job --',
             client_name_label: 'Client Name',
             client_name_placeholder: "e.g., Somerville, Heron's Glen, Reserve",
-            client_name_hint: "📍 Enter the client/location name for this service (e.g., Somerville, Heron's Glen, etc.)",
+            client_name_hint: "Enter the client/location name for this service (e.g., Somerville, Heron's Glen, etc.)",
             store_name_label: 'Store Name',
             store_name_placeholder: "e.g., Home Depot, Lowe's, Grainger",
             description_label: 'Description / Items Needed',
             description_placeholder: 'List what you need to purchase...',
             submit_request: 'Submit Request',
             my_po_requests: 'My PO Requests',
-            search_my_pos: '🔍 Search My POs',
+            search_my_pos: 'Search My POs',
             search_placeholder: 'Search by client name or description...',
             clear_btn: 'Clear',
-            delete_btn: '🗑️ Delete',
+            delete_btn: 'Delete',
             client_label: 'Client:',
             description_field: 'Description:',
             submitted_field: 'Submitted:',
             status_denied: 'DENIED',
             reason_field: 'Reason:',
-            invoice_entered: '📄 Invoice Entered by Office',
+            invoice_entered: 'Invoice Entered by Office',
             invoice_number_field: 'Invoice Number:',
             total_cost_field: 'Total Cost:',
             entered_field: 'Entered:',
-            invoice_pending: '⏳ Invoice not yet entered by office',
+            invoice_pending: 'Invoice not yet entered by office',
             no_results: '❌ No POs match your search criteria.',
             no_requests: 'No requests yet. Submit your first PO request above!',
             confirm_delete: 'Are you sure you want to delete this PO request? This action cannot be undone.',
@@ -11022,27 +10830,27 @@ TECH_DASHBOARD_TEMPLATE = '''
             select_job: '-- Seleccionar un Trabajo --',
             client_name_label: 'Nombre del Cliente',
             client_name_placeholder: "ej., Somerville, Heron's Glen, Reserve",
-            client_name_hint: "📍 Ingrese el nombre del cliente/ubicación para este servicio (ej., Somerville, Heron's Glen, etc.)",
+            client_name_hint: "Ingrese el nombre del cliente/ubicación para este servicio (ej., Somerville, Heron's Glen, etc.)",
             store_name_label: 'Nombre de la Tienda',
             store_name_placeholder: "ej., Home Depot, Lowe's, Grainger",
             description_label: 'Descripción / Artículos Necesarios',
             description_placeholder: 'Enumere lo que necesita comprar...',
             submit_request: 'Enviar Solicitud',
             my_po_requests: 'Mis Solicitudes de PO',
-            search_my_pos: '🔍 Buscar Mis POs',
+            search_my_pos: 'Buscar Mis POs',
             search_placeholder: 'Buscar por nombre de cliente o descripción...',
             clear_btn: 'Limpiar',
-            delete_btn: '🗑️ Eliminar',
+            delete_btn: 'Eliminar',
             client_label: 'Cliente:',
             description_field: 'Descripción:',
             submitted_field: 'Enviado:',
             status_denied: 'RECHAZADO',
             reason_field: 'Motivo:',
-            invoice_entered: '📄 Factura Ingresada por la Oficina',
+            invoice_entered: 'Factura Ingresada por la Oficina',
             invoice_number_field: 'Número de Factura:',
             total_cost_field: 'Costo Total:',
             entered_field: 'Ingresado:',
-            invoice_pending: '⏳ Factura aún no ingresada por la oficina',
+            invoice_pending: 'Factura aún no ingresada por la oficina',
             no_results: '❌ Ningún PO coincide con sus criterios de búsqueda.',
             no_requests: '¡Aún no hay solicitudes. Envíe su primera solicitud de PO arriba!',
             confirm_delete: '¿Está seguro de que desea eliminar esta solicitud de PO? Esta acción no se puede deshacer.',
@@ -11100,10 +10908,10 @@ TECH_DASHBOARD_TEMPLATE = '''
         const btn = document.getElementById('langToggleBtn');
         if (btn) {
             if (lang === 'es') {
-                btn.textContent = '🇺🇸 English';
+                btn.textContent = 'English';
                 btn.classList.add('es-active');
             } else {
-                btn.textContent = '🇪🇸 Español';
+                btn.textContent = 'Español';
                 btn.classList.remove('es-active');
             }
         }
@@ -11159,7 +10967,7 @@ TECH_DASHBOARD_TEMPLATE = '''
             if (!noResults) {
                 noResults = document.createElement('div');
                 noResults.className = 'no-results-message';
-                noResults.style.cssText = 'background: #fff3cd; color: #856404; padding: 15px; border-radius: 5px; margin-top: 15px; border-left: 4px solid #ffc107;';
+                noResults.style.cssText = 'background: #FFFAEB; color: #B54708; padding: 15px; border-radius: 5px; margin-top: 15px; border-left: 4px solid #FDB022;';
                 posContainer_id.appendChild(noResults);
             }
             noResults.textContent = TRANSLATIONS[currentLang]['no_results'];
@@ -11203,14 +11011,14 @@ TECH_DASHBOARD_TEMPLATE = '''
 </script>
 
     <div class="card">
-        <h2>📋 <span data-i18n="my_po_requests">My PO Requests</span></h2>
+        <h2><span data-i18n="my_po_requests">My PO Requests</span></h2>
 
         {% if requests %}
-        <div style="background: #f9f9f9; padding: 15px; border-radius: 5px; margin-bottom: 20px; border-left: 4px solid var(--se-green, #1A5FA6);">
-            <h3 style="color: #333; margin-bottom: 15px; font-size: 16px;" data-i18n="search_my_pos">🔍 Search My POs</h3>
+        <div style="background: #F7F8FA; padding: 15px; border-radius: 5px; margin-bottom: 20px; border-left: 4px solid var(--se-green, #1F3FBF);">
+            <h3 style="color: #101828; margin-bottom: 15px; font-size: 16px;" data-i18n="search_my_pos">Search My POs</h3>
             <div style="display: flex; gap: 10px; align-items: flex-end;">
-                <input type="text" id="poSearchFilter" placeholder="Search by client name or description..." style="flex: 1; padding: 10px; border: 2px solid #ddd; border-radius: 4px; font-size: 14px;" data-i18n-placeholder="search_placeholder">
-                <button onclick="clearFilters()" style="background: #6c757d; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;" data-i18n="clear_btn">Clear</button>
+                <input type="text" id="poSearchFilter" placeholder="Search by client name or description..." style="flex: 1; padding: 10px; border: 2px solid #E4E7EC; border-radius: 4px; font-size: 14px;" data-i18n-placeholder="search_placeholder">
+                <button onclick="clearFilters()" style="background: #fff; color:#344054; padding: 10px 20px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer; font-weight:500;" data-i18n="clear_btn">Clear</button>
             </div>
         </div>
         {% endif %}
@@ -11219,18 +11027,18 @@ TECH_DASHBOARD_TEMPLATE = '''
             <div id="posContainer">
             {% for req in requests %}
                 <div class="request-item {{ req[7] }}" data-client="{% if client_name_idx is not none and req|length > client_name_idx and req[client_name_idx] %}{{ req[client_name_idx]|lower }}{% else %}{{ req[4]|lower }}{% endif %}" data-description="{{ req[6]|lower }}">
-                    <button onclick="deleteRequest({{ req[0] }})" style="position: absolute; top: 15px; right: 15px; background: #dc3545; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px;" data-i18n="delete_btn">🗑️ Delete</button>
-                    <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px; flex-wrap: wrap;">
-                        <div style="background: #28a745; color: white; padding: 6px 16px; border-radius: 20px; font-size: 18px; font-weight: bold; letter-spacing: 1px;">
+                    <button onclick="deleteRequest({{ req[0] }})" style="position: absolute; top: 15px; right: 15px; background:#fff; color:#B42318; padding: 5px 11px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer; font-weight:500; font-size: 12px;" data-i18n="delete_btn">Delete</button>
+                    <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding-right: 84px; flex-wrap: wrap;">
+                        <div style="background: #067647; color: white; padding: 6px 16px; border-radius: 20px; font-size: 18px; font-weight: bold; letter-spacing: 1px;">
                             PO #{{ format_po_number(req[0], req[3]) }}
                         </div>
-                        <div style="font-size: 16px; color: #333; font-weight: bold;">{% if client_name_idx is not none and req|length > client_name_idx and req[client_name_idx] %}{{ req[client_name_idx] }}{% else %}Service{% endif %}</div>
+                        <div style="font-size: 16px; color: #101828; font-weight: bold;">{% if client_name_idx is not none and req|length > client_name_idx and req[client_name_idx] %}{{ req[client_name_idx] }}{% else %}Service{% endif %}</div>
                     </div>
                     {% if client_name_idx is not none and req|length > client_name_idx and req[client_name_idx] %}
-                        <p style="margin-left: 0; color: #666; font-size: 14px;">📍 <span data-i18n="client_label">Client:</span> <strong>{{ req[client_name_idx] }}</strong></p>
+                        <p style="margin-left: 0; color: #475467; font-size: 14px;"><span data-i18n="client_label">Client:</span> <strong>{{ req[client_name_idx] }}</strong></p>
                     {% endif %}
                     {% if store_name_idx is not none and req|length > store_name_idx and req[store_name_idx] %}
-                        <p style="margin-left: 0; color: #555; font-size: 14px;">🏪 <span data-i18n="store_name_label">Store Name:</span> <strong>{{ req[store_name_idx] }}</strong></p>
+                        <p style="margin-left: 0; color: #475467; font-size: 14px;"><span data-i18n="store_name_label">Store Name:</span> <strong>{{ req[store_name_idx] }}</strong></p>
                     {% endif %}
                     <p><strong data-i18n="description_field">Description:</strong> {{ req[6] }}</p>
                     <p><strong data-i18n="submitted_field">Submitted:</strong> {{ req[8] }}</p>
@@ -11243,20 +11051,20 @@ TECH_DASHBOARD_TEMPLATE = '''
                     {% elif req[7] == 'approved' %}
                         {% if req|length > inv_filename_idx and req[inv_filename_idx] and req[inv_filename_idx] != '' %}
                             <div class="invoice-data">
-                                <h4 data-i18n="invoice_entered">📄 Invoice Entered by Office</h4>
+                                <h4 data-i18n="invoice_entered">Invoice Entered by Office</h4>
                                 <p><strong data-i18n="invoice_number_field">Invoice Number:</strong> {{ req[inv_number_idx] if req|length > inv_number_idx else 'N/A' }}</p>
                                 <p><strong data-i18n="total_cost_field">Total Cost:</strong> ${{ req[inv_cost_idx] if req|length > inv_cost_idx else '0.00' }}</p>
                                 <p><strong data-i18n="entered_field">Entered:</strong> {{ req[inv_upload_idx] if req|length > inv_upload_idx else 'N/A' }}</p>
                             </div>
                         {% else %}
-                            <p style="color: #666; margin-top: 10px; font-size: 14px;" data-i18n="invoice_pending">⏳ Invoice not yet entered by office</p>
+                            <p style="color: #475467; margin-top: 10px; font-size: 14px;" data-i18n="invoice_pending">Invoice not yet entered by office</p>
                         {% endif %}
                     {% endif %}
                 </div>
             {% endfor %}
             </div>
         {% else %}
-            <p style="color: #999;" data-i18n="no_requests">No requests yet. Submit your first PO request above!</p>
+            <p style="color: #667085;" data-i18n="no_requests">No requests yet. Submit your first PO request above!</p>
         {% endif %}
     </div>
 </body>
@@ -11265,62 +11073,60 @@ TECH_DASHBOARD_TEMPLATE = '''
 
 UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Department Dashboard — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #333; font-size: 28px; }
+        h1 { color: #101828; font-size: 28px; }
         .header-nav { display: flex; gap: 8px; flex-wrap: wrap; }
         .btn { padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: bold; border: none; cursor: pointer; font-size: 14px; display: inline-block; }
-        .btn-primary { background: var(--se-green, #1A5FA6); color: white; }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
-        .btn-success { background: #28a745; color: white; }
+        .btn-primary { background: var(--se-green, #1F3FBF); color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-danger { background: #B42318; color: white; }
+        .btn-success { background: #1F3FBF; color: white; }
 
         .tabs-container { display: flex; gap: 10px; margin-bottom: 20px; }
         .tab-btn {
-            padding: 13px 26px; background: white; border: 2px solid #ddd; border-radius: 8px;
+            padding: 13px 26px; background: white; border: 2px solid #E4E7EC; border-radius: 8px;
             cursor: pointer; font-weight: 600; font-size: 15px; transition: all 0.2s;
         }
-        .tab-btn:hover { background: #f5f5f5; }
-        .tab-btn.active { background: #1A5FA6; color: white; border-color: #1A5FA6; }
-        .tab-btn.service { color: #007bff; }
-        .tab-btn.service.active { background: #007bff; color: white; }
-        .tab-btn.install { color: #28a745; }
-        .tab-btn.install.active { background: #28a745; color: white; }
+        .tab-btn:hover { background: #F7F8FA; }
+        .tab-btn.active { background: #1F3FBF; color: white; border-color: #1F3FBF; }
+        .tab-btn.service { color: #1F3FBF; }
+        .tab-btn.service.active { background: #1F3FBF; color: white; }
+        .tab-btn.install { color: #067647; }
+        .tab-btn.install.active { background: #1F3FBF; color: white; }
 
         .tab-content { display: none; }
         .tab-content.active { display: block; }
@@ -11329,81 +11135,81 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             background: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
         }
-        .year-filter select { padding: 8px 15px; border: 2px solid #ddd; border-radius: 5px; font-size: 14px; }
-        .year-filter button { padding: 8px 15px; background: #1A5FA6; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .year-filter select { padding: 8px 15px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
+        .year-filter button { padding: 8px 15px; background: #1F3FBF; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
 
         .stats-grid {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px;
         }
         .stat-card {
             background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-            border-left: 4px solid var(--se-green, #1A5FA6);
+            border-left: 4px solid var(--se-green, #1F3FBF);
         }
-        .stat-number { font-size: 28px; font-weight: bold; color: #1A5FA6; }
-        .stat-label { color: #3D5A7A; font-size: 14px; margin-top: 5px; }
+        .stat-number { font-size: 28px; font-weight: bold; color: #1F3FBF; }
+        .stat-label { color: #475467; font-size: 14px; margin-top: 5px; }
 
         .jobs-container { display: flex; flex-direction: column; gap: 15px; }
         .job-card {
             background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-            border-left: 4px solid var(--se-green, #1A5FA6);
+            border-left: 4px solid var(--se-green, #1F3FBF);
         }
-        .job-card.inactive { opacity: 0.7; border-left-color: #dc3545; }
+        .job-card.inactive { opacity: 0.7; border-left-color: #B42318; }
         .job-header { display: flex; justify-content: space-between; align-items: start; margin-bottom: 15px; flex-wrap: wrap; gap: 10px; }
-        .job-title { font-size: 18px; font-weight: bold; color: #333; }
-        .job-meta { font-size: 13px; color: #666; display: flex; gap: 15px; flex-wrap: wrap; }
+        .job-title { font-size: 18px; font-weight: bold; color: #101828; }
+        .job-meta { font-size: 13px; color: #475467; display: flex; gap: 15px; flex-wrap: wrap; }
         .status-badge { padding: 5px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; }
-        .status-active { background: #28a745; color: white; }
-        .status-inactive { background: #dc3545; color: white; }
+        .status-active { background: #067647; color: white; }
+        .status-inactive { background: #B42318; color: white; }
 
         .job-stats {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 15px;
         }
-        .job-stat-item { background: #f9f9f9; padding: 10px; border-radius: 5px; }
-        .job-stat-value { font-weight: bold; color: #1A5FA6; }
-        .job-stat-label { font-size: 13px; color: #3D5A7A; }
+        .job-stat-item { background: #F7F8FA; padding: 10px; border-radius: 5px; }
+        .job-stat-value { font-weight: bold; color: #1F3FBF; }
+        .job-stat-label { font-size: 13px; color: #475467; }
 
         .budget-bar {
-            background: #e9ecef; border-radius: 10px; overflow: hidden; height: 20px; margin: 10px 0;
+            background: #E4E7EC; border-radius: 10px; overflow: hidden; height: 20px; margin: 10px 0;
         }
         .budget-fill {
-            height: 100%; border-radius: 10px; transition: width 0.3s; background: #28a745;
+            height: 100%; border-radius: 10px; transition: width 0.3s; background: #067647;
         }
-        .budget-fill.yellow { background: #ffc107; }
-        .budget-fill.red { background: #dc3545; }
+        .budget-fill.yellow { background: #FDB022; }
+        .budget-fill.red { background: #B42318; }
 
         .pos-section {
-            margin-top: 15px; padding-top: 15px; border-top: 1px solid #ddd;
+            margin-top: 15px; padding-top: 15px; border-top: 1px solid #E4E7EC;
         }
-        .pos-title { font-weight: bold; color: #333; margin-bottom: 10px; }
+        .pos-title { font-weight: bold; color: #101828; margin-bottom: 10px; }
         .po-item {
-            background: #f5f7ff; padding: 12px; border-radius: 5px; margin-bottom: 8px;
-            border-left: 3px solid #1A5FA6; font-size: 13px;
+            background: #EEF2FD; padding: 12px; border-radius: 5px; margin-bottom: 8px;
+            border-left: 3px solid #1F3FBF; font-size: 13px;
         }
-        .po-tech { font-weight: bold; color: #007bff; }
+        .po-tech { font-weight: bold; color: #1F3FBF; }
         .po-status { display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; margin-left: 8px; }
-        .po-status.approved { background: #28a745; color: white; }
-        .po-status.awaiting { background: #ffc107; color: #333; }
-        .po-status.matched { background: #28a745; color: white; }
-        .po-status.awaiting_invoice { background: #ffc107; color: #333; }
+        .po-status.approved { background: #067647; color: white; }
+        .po-status.awaiting { background: #FDB022; color: #101828; }
+        .po-status.matched { background: #067647; color: white; }
+        .po-status.awaiting_invoice { background: #FDB022; color: #101828; }
 
         .job-actions { display: flex; gap: 10px; margin-top: 15px; }
         .job-actions button { padding: 8px 16px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; font-size: 13px; }
-        .toggle-job-btn { background: #6c757d; color: white; }
-        .toggle-job-btn.active { background: #28a745; }
+        .toggle-job-btn { background: #475467; color: white; }
+        .toggle-job-btn.active { background: #1F3FBF; }
 
-        .no-jobs { text-align: center; padding: 40px; color: #999; font-style: italic; }
+        .no-jobs { text-align: center; padding: 40px; color: #667085; font-style: italic; }
 
         .add-job-card {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-left: 4px solid var(--se-green, #1A5FA6);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-left: 4px solid var(--se-green, #1F3FBF);
         }
-        .add-job-card h2 { color: #1A5FA6; margin-bottom: 15px; font-size: 18px; }
-        .add-job-card p { color: #666; font-size: 13px; margin-bottom: 15px; }
+        .add-job-card h2 { color: #1F3FBF; margin-bottom: 15px; font-size: 18px; }
+        .add-job-card p { color: #475467; font-size: 13px; margin-bottom: 15px; }
         .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 15px; }
         .form-group { display: flex; flex-direction: column; }
-        .form-group label { font-weight: bold; color: #555; margin-bottom: 5px; font-size: 13px; }
-        .form-group input, .form-group select { padding: 10px; border: 2px solid #ddd; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus, .form-group select:focus { outline: none; border-color: #1A5FA6; }
+        .form-group label { font-weight: bold; color: #475467; margin-bottom: 5px; font-size: 13px; }
+        .form-group input, .form-group select { padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
+        .form-group input:focus, .form-group select:focus { outline: none; border-color: #1F3FBF; }
         .form-actions { display: flex; gap: 10px; }
         .form-actions button { padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; font-size: 14px; }
 
@@ -11411,20 +11217,20 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             background: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; gap: 10px; align-items: center;
         }
-        .search-bar input { flex: 1; padding: 10px 15px; border: 2px solid #ddd; border-radius: 5px; font-size: 14px; }
-        .search-bar input:focus { outline: none; border-color: #1A5FA6; }
-        .search-bar button { padding: 10px 20px; background: #1A5FA6; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .search-bar input { flex: 1; padding: 10px 15px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
+        .search-bar input:focus { outline: none; border-color: #1F3FBF; }
+        .search-bar button { padding: 10px 20px; background: #1F3FBF; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
 
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; overflow-y: auto; }
         .modal.open { display: block; }
         .modal-content { background: white; margin: 30px auto; padding: 30px; border-radius: 10px; max-width: 900px; max-height: 80vh; overflow-y: auto; }
-        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #ddd; }
-        .modal-header h2 { color: #333; }
-        .modal-close { background: #dc3545; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #E4E7EC; }
+        .modal-header h2 { color: #101828; }
+        .modal-close { background: #B42318; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
         .all-pos-table { width: 100%; border-collapse: collapse; }
-        .all-pos-table th, .all-pos-table td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
-        .all-pos-table th { background: #1A5FA6; color: white; font-weight: bold; }
-        .all-pos-table tr:hover { background: #f5f5f5; }
+        .all-pos-table th, .all-pos-table td { padding: 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
+        .all-pos-table th { background: #1F3FBF; color: white; font-weight: bold; }
+        .all-pos-table tr:hover { background: #F7F8FA; }
 
         /* Modal Styles */
         .modal {
@@ -11438,38 +11244,38 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
         }
         .modal-header {
             display: flex; justify-content: space-between; align-items: center;
-            margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #e0e0e0;
+            margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #E4E7EC;
         }
-        .modal-header h2 { margin: 0; font-size: 22px; color: #333; }
-        .modal-close { background: none; border: none; font-size: 24px; cursor: pointer; color: #666; padding: 0; }
+        .modal-header h2 { margin: 0; font-size: 22px; color: #101828; }
+        .modal-close { background: none; border: none; font-size: 24px; cursor: pointer; color: #475467; padding: 0; }
         .modal-close:hover { color: #000; }
         .modal-actions { display: flex; gap: 10px; margin-top: 20px; justify-content: flex-end; }
 
         /* Invoice Upload Styles */
         .invoice-upload-dropzone {
-            border: 3px dashed #1A5FA6; border-radius: 10px; padding: 40px 20px;
-            text-align: center; background: #f9f9f9; cursor: pointer; transition: all 0.3s;
+            border: 3px dashed #1F3FBF; border-radius: 10px; padding: 40px 20px;
+            text-align: center; background: #F7F8FA; cursor: pointer; transition: all 0.3s;
             margin: 15px 0;
         }
-        .invoice-upload-dropzone:hover { background: #f0f0f0; border-color: #1A5FA6; }
+        .invoice-upload-dropzone:hover { background: #F7F8FA; border-color: #1F3FBF; }
         .invoice-upload-dropzone .big-icon { font-size: 48px; margin-bottom: 10px; }
-        .invoice-upload-dropzone p { margin: 5px 0; color: #666; }
+        .invoice-upload-dropzone p { margin: 5px 0; color: #475467; }
         .invoice-upload-dropzone p:first-of-type { font-size: 16px; font-weight: bold; }
 
         /* Matching Results */
         .matching-results {
-            background: #f9f9f9; border: 1px solid #e0e0e0; border-radius: 8px;
+            background: #F7F8FA; border: 1px solid #E4E7EC; border-radius: 8px;
             padding: 15px; margin: 15px 0;
         }
         .matching-results h3 { margin-top: 0; margin-bottom: 10px; }
         .matching-results p { margin: 5px 0; font-size: 13px; }
 
         .po-suggestion {
-            background: white; border: 2px solid #ddd; border-radius: 8px; padding: 12px;
+            background: white; border: 2px solid #E4E7EC; border-radius: 8px; padding: 12px;
             margin: 10px 0; cursor: pointer; transition: all 0.3s;
         }
-        .po-suggestion:hover { border-color: #1A5FA6; background: #f9f9f9; }
-        .po-suggestion.selected { border-color: #28a745; background: #f0f8f0; box-shadow: 0 0 10px rgba(40,167,69,0.2); }
+        .po-suggestion:hover { border-color: #1F3FBF; background: #F7F8FA; }
+        .po-suggestion.selected { border-color: #067647; background: #ECFDF3; box-shadow: 0 0 10px rgba(40,167,69,0.2); }
 
         /* Invoice Dropdown Styles */
         .po-item-header {
@@ -11478,55 +11284,30 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
         }
         .po-item-content { flex: 1; }
         .invoice-dropdown-toggle {
-            background: none; border: none; padding: 4px 8px; cursor: pointer; color: #1A5FA6;
+            background: none; border: none; padding: 4px 8px; cursor: pointer; color: #1F3FBF;
             font-size: 16px; font-weight: bold; display: inline-flex; align-items: center;
             margin-left: 10px; transition: all 0.2s;
         }
-        .invoice-dropdown-toggle:hover { color: #007bff; }
+        .invoice-dropdown-toggle:hover { color: #1F3FBF; }
         .invoice-dropdown-toggle.collapsed::before { content: '▶ '; }
         .invoice-dropdown-toggle.expanded::before { content: '▼ '; }
         .invoice-dropdown-toggle::after { content: ' Invoices'; font-size: 12px; }
 
         .po-invoices-list {
-            display: none; margin-top: 12px; padding: 12px; background: #f9f9f9;
-            border-radius: 5px; border-left: 3px solid #28a745;
+            display: none; margin-top: 12px; padding: 12px; background: #F7F8FA;
+            border-radius: 5px; border-left: 3px solid #067647;
         }
         .po-invoices-list.open { display: block; }
         .invoice-item {
             background: white; padding: 10px; margin-bottom: 8px; border-radius: 4px;
-            border-left: 3px solid #28a745; font-size: 13px;
+            border-left: 3px solid #067647; font-size: 13px;
         }
-        .invoice-item-number { font-weight: bold; color: #333; }
-        .invoice-item-cost { color: #28a745; font-weight: bold; }
-        .invoice-item-date { color: #666; font-size: 12px; }
-        .invoice-item-file { color: #1A5FA6; font-size: 12px; word-break: break-word; }
-        .no-invoices { color: #999; font-style: italic; padding: 10px; }
+        .invoice-item-number { font-weight: bold; color: #101828; }
+        .invoice-item-cost { color: #067647; font-weight: bold; }
+        .invoice-item-date { color: #475467; font-size: 12px; }
+        .invoice-item-file { color: #1F3FBF; font-size: 12px; word-break: break-word; }
+        .no-invoices { color: #667085; font-style: italic; padding: 10px; }
 
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -11564,35 +11345,16 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <button onclick="openInvoiceUploadModal()" class="se-nav-btn" style="background:rgba(40,167,69,0.8);color:#fff;border:1px solid rgba(255,255,255,0.2);">Upload Invoice</button>
-            <button onclick="checkPOEmails()" class="se-nav-btn se-ghost" id="check-emails-btn">Check Emails</button>
-            <a href="{{ url_for('dashboard') }}" class="se-nav-btn se-ghost">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('PO Requests', signout=True) %}<button onclick="checkPOEmails()" class="btn" id="check-emails-btn">Check Emails</button><button onclick="openInvoiceUploadModal()" class="btn btn-primary">Upload Invoice</button>{% endcall %}
 
     <div class="tabs-container">
-        <button class="tab-btn service active" id="service-btn" onclick="switchTab('service', event)">📱 Service Department</button>
-        <button class="tab-btn" id="notifications-btn" onclick="switchTab('notifications')">🔔 No Matching PO
-            <span id="notification-badge" style="display:none;background:#dc3545;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;margin-left:4px;"></span></button>
+        <button class="tab-btn service active" id="service-btn" onclick="switchTab('service', event)">Service Department</button>
+        <button class="tab-btn" id="notifications-btn" onclick="switchTab('notifications')">No Matching PO
+            <span id="notification-badge" style="display:none;background:#B42318;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;margin-left:4px;"></span></button>
     </div>
 
     <div class="search-bar">
-        <input type="text" id="search-input" placeholder="🔍 Search jobs by name..." onkeyup="performSearch()">
+        <input type="text" id="search-input" placeholder="Search jobs by name..." onkeyup="performSearch()">
         <button onclick="clearSearch()">Clear</button>
     </div>
 
@@ -11600,7 +11362,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     <div id="po-modal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>📋 All POs for <span id="modal-job-name"></span></h2>
+                <h2>All POs for <span id="modal-job-name"></span></h2>
                 <button class="modal-close" onclick="closePoModal()">✕ Close</button>
             </div>
             <div id="modal-po-list"></div>
@@ -11611,7 +11373,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     <div id="invoices-modal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>📄 Invoices for <span id="modal-invoice-po-display"></span></h2>
+                <h2>Invoices for <span id="modal-invoice-po-display"></span></h2>
                 <button class="modal-close" onclick="closeInvoicesModal()">✕ Close</button>
             </div>
             <div id="modal-invoices-list"></div>
@@ -11622,34 +11384,34 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     <div id="invoice-upload-modal" class="modal" onclick="if(event.target === this) closeInvoiceUploadModal()">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>📄 Upload Invoice & Auto-Match PO</h2>
+                <h2>Upload Invoice & Auto-Match PO</h2>
                 <button class="modal-close" onclick="closeInvoiceUploadModal()">✕</button>
             </div>
 
-            <p style="color: #666; margin-bottom: 15px;">📌 <strong>How it works:</strong> Upload an invoice file and the system will automatically extract the PO number from it and match it to your PO database. You can also add multiple invoices to the same PO.</p>
+            <p style="color: #475467; margin-bottom: 15px;"><strong>How it works:</strong> Upload an invoice file and the system will automatically extract the PO number from it and match it to your PO database. You can also add multiple invoices to the same PO.</p>
 
             <div id="invoice-upload-dropzone" class="invoice-upload-dropzone">
-                <div class="big-icon">📁</div>
+                <div class="big-icon"><svg class="sx-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg></div>
                 <p><strong>Click to select file or drag & drop here</strong></p>
-                <p style="font-size: 12px; color: #999;">Supported formats: PDF, JPG, PNG</p>
-                <p style="font-size: 11px; color: #999; margin-top: 5px;">The system will look for PO numbers like: <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">S-1</code>, <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">I-123</code>, <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">PO: S-5</code></p>
+                <p style="font-size: 12px; color: #667085;">Supported formats: PDF, JPG, PNG</p>
+                <p style="font-size: 11px; color: #667085; margin-top: 5px;">The system will look for PO numbers like: <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">S-1</code>, <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">I-123</code>, <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">PO: S-5</code></p>
             </div>
 
             <input type="file" id="invoice-file-input" accept=".pdf,.jpg,.jpeg,.png" style="display: none;">
 
             <div id="matching-results" class="matching-results" style="display: none;"></div>
 
-            <div id="invoice-details-section" style="margin-top: 20px; padding-top: 15px; border-top: 1px solid #e0e0e0; display: none;">
-                <h4 style="margin-bottom: 10px;">📋 Invoice Details</h4>
-                <input type="text" id="invoice-number-input" placeholder="Invoice Number (Required)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 5px;">
-                <input type="number" id="invoice-cost-input" placeholder="Invoice Cost (Required)" step="0.01" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 5px;">
-                <input type="text" id="jobber-invoice-input" placeholder="Jobber Invoice Number (Optional)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 5px;">
-                <p style="font-size: 12px; color: #666; margin-top: 10px;">ℹ️ Selected PO: <strong id="selected-po-display"></strong></p>
+            <div id="invoice-details-section" style="margin-top: 20px; padding-top: 15px; border-top: 1px solid #E4E7EC; display: none;">
+                <h4 style="margin-bottom: 10px;">Invoice Details</h4>
+                <input type="text" id="invoice-number-input" placeholder="Invoice Number (Required)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #E4E7EC; border-radius: 5px;">
+                <input type="number" id="invoice-cost-input" placeholder="Invoice Cost (Required)" step="0.01" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #E4E7EC; border-radius: 5px;">
+                <input type="text" id="jobber-invoice-input" placeholder="Jobber Invoice Number (Optional)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #E4E7EC; border-radius: 5px;">
+                <p style="font-size: 12px; color: #475467; margin-top: 10px;">ℹ️ Selected PO: <strong id="selected-po-display"></strong></p>
             </div>
 
             <div class="modal-actions" style="display: flex; gap: 10px; margin-top: 20px; justify-content: flex-end;">
-                <button class="secondary-btn" onclick="closeInvoiceUploadModal()" style="background: #6c757d; color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer;">Cancel</button>
-                <button class="primary-btn" id="submit-invoice-btn" onclick="submitInvoiceUpload()" style="display: none; background: #1A5FA6; color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer;">💾 Save Invoice</button>
+                <button class="secondary-btn" onclick="closeInvoiceUploadModal()" style="background: #fff; color:#344054; padding: 10px 20px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer;">Cancel</button>
+                <button class="primary-btn" id="submit-invoice-btn" onclick="submitInvoiceUpload()" style="display: none; background: #1F3FBF; color: white; padding: 10px 20px; border: none; border-radius:8px; cursor: pointer;">Save Invoice</button>
             </div>
         </div>
     </div>
@@ -11657,22 +11419,22 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     {# SERVICE DEPARTMENT TAB #}
     <div id="service-tab" class="tab-content active">
         <div style="margin-bottom: 20px;">
-            <h2>📋 Service POs</h2>
+            <h2>Service POs</h2>
             <div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; align-items: center;">
-                <input type="text" id="service-po-search" placeholder="Search by client, keyword, PO #, job name or store..." onkeyup="if(event.key==='Enter'){filterServicePOs()}" style="flex: 1; min-width: 260px; padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;">
-                <button onclick="filterServicePOs()" style="background: #1A5FA6; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer;">🔍 Search</button>
-                <button onclick="clearServicePOSearch()" style="background: #999; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer;">Clear</button>
+                <input type="text" id="service-po-search" placeholder="Search by client, keyword, PO #, job name or store..." onkeyup="if(event.key==='Enter'){filterServicePOs()}" style="flex: 1; min-width: 260px; padding: 10px; border: 1px solid #E4E7EC; border-radius: 4px; font-size: 14px;">
+                <button onclick="filterServicePOs()" style="background: #1F3FBF; color: white; padding: 10px 20px; border: none; border-radius:8px; cursor: pointer;">Search</button>
+                <button onclick="clearServicePOSearch()" style="background:#fff; color:#344054; padding: 10px 20px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer;">Clear</button>
             </div>
         </div>
         <div id="service-po-results" style="background: white; border-radius: 8px; padding: 20px;">
-            <p style="text-align: center; color: #999;">Loading service POs...</p>
+            <p style="text-align: center; color: #667085;">Loading service POs...</p>
         </div>
     </div>
 
     {# INSTALL DEPARTMENT TAB #}
     <div id="install-tab" class="tab-content">
         <div class="add-job-card">
-            <h2>➕ Add New Install Job</h2>
+            <h2>Add New Install Job</h2>
             <p>Create a new install job. Job names must be unique.</p>
             <div style="display: flex; flex-direction: column; gap: 15px;">
                 <div class="form-row">
@@ -11694,7 +11456,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     </div>
                 </div>
                 <div class="form-actions">
-                    <button type="button" class="btn btn-success" onclick="submitInstallJob()">✓ Create Job</button>
+                    <button type="button" class="btn btn-success" onclick="submitInstallJob()">Create Job</button>
                 </div>
             </div>
         </div>
@@ -11704,7 +11466,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             <select id="install-year-filter" onchange="filterInstallJobs()">
                 <option value="">All Years</option>
             </select>
-            <button onclick="showAllInstallJobs()" style="background: #28a745; margin-left: 20px;">Show All</button>
+            <button onclick="showAllInstallJobs()" style="background: #1F3FBF; margin-left: 20px;">Show All</button>
         </div>
 
         <div class="stats-grid" id="install-stats"></div>
@@ -11713,26 +11475,26 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
     <div id="all-pos-tab" class="tab-content">
         <div style="margin-bottom: 20px;">
-            <h2>🔍 Search All POs</h2>
+            <h2>Search All POs</h2>
             <div style="display: flex; gap: 10px; margin-bottom: 15px;">
-                <input type="text" id="po-search-input" placeholder="Search by description or tech name..." style="flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;">
-                <button onclick="searchAllPOs()" style="background: #1A5FA6; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer;">🔍 Search</button>
-                <button onclick="clearPOSearch()" style="background: #999; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer;">Clear</button>
+                <input type="text" id="po-search-input" placeholder="Search by description or tech name..." style="flex: 1; padding: 10px; border: 1px solid #E4E7EC; border-radius: 4px; font-size: 14px;">
+                <button onclick="searchAllPOs()" style="background: #1F3FBF; color: white; padding: 10px 20px; border: none; border-radius:8px; cursor: pointer;">Search</button>
+                <button onclick="clearPOSearch()" style="background:#fff; color:#344054; padding: 10px 20px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer;">Clear</button>
             </div>
         </div>
         <div id="all-pos-results" style="background: white; border-radius: 8px; padding: 20px;">
-            <p style="text-align: center; color: #999;">Enter a search term to find POs by description or tech name</p>
+            <p style="text-align: center; color: #667085;">Enter a search term to find POs by description or tech name</p>
         </div>
     </div>
 
     {# NOTIFICATIONS TAB #}
     <div id="notifications-tab" class="tab-content">
         <div style="margin-bottom: 20px;">
-            <h2>🔔 No Matching PO</h2>
-            <p style="color: #666; font-size: 14px;">Invoices emailed to PO@ that don't match an open PO. Match each one to its PO, or dismiss it. One that came in while Claude was unavailable is listed after Claude has tried it again.</p>
+            <h2>No Matching PO</h2>
+            <p style="color: #475467; font-size: 14px;">Invoices emailed to PO@ that don't match an open PO. Match each one to its PO, or dismiss it. One that came in while Claude was unavailable is listed after Claude has tried it again.</p>
         </div>
         <div id="notifications-container" style="background: white; border-radius: 8px; padding: 20px;">
-            <p style="text-align: center; color: #999;">Loading notifications...</p>
+            <p style="text-align: center; color: #667085;">Loading notifications...</p>
         </div>
     </div>
 
@@ -11740,7 +11502,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     <div id="match-notification-modal" class="modal" onclick="if(event.target === this) closeMatchNotificationModal()">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>🔗 Match Invoice to PO</h2>
+                <h2>Match Invoice to PO</h2>
                 <button class="modal-close" onclick="closeMatchNotificationModal()">✕</button>
             </div>
             <div id="match-notification-content" style="padding: 20px;">
@@ -11820,7 +11582,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             const container = document.getElementById('notifications-container');
 
             if (notifications.length === 0) {
-                container.innerHTML = '<p style="text-align: center; color: #28a745; font-size: 16px;">✅ No unmatched invoices - all caught up!</p>';
+                container.innerHTML = '<p style="text-align: center; color: #067647; font-size: 16px;">✅ No unmatched invoices - all caught up!</p>';
                 return;
             }
 
@@ -11828,22 +11590,22 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
             notifications.forEach(notif => {
                 html += `
-                    <div style="background: #fff3cd; border: 2px solid #ff9800; border-radius: 8px; padding: 15px; position: relative;">
+                    <div style="background: #FFFAEB; border: 2px solid #B54708; border-radius: 8px; padding: 15px; position: relative;">
                         <div style="display: flex; justify-content: space-between; align-items: start; gap: 10px; margin-bottom: 10px;">
                             <div style="flex: 1;">
-                                <h3 style="color: #ff9800; margin-bottom: 5px;">📄 Invoice #${escapeHtml(notif.invoice_number)}</h3>
-                                <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>Total:</strong> $${(parseFloat(notif.invoice_cost) || 0).toFixed(2)}</p>
-                                <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>From:</strong> ${escapeHtml(notif.email_sender)}</p>
-                                <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Subject:</strong> ${escapeHtml(notif.email_subject)}</p>
-                                <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Received:</strong> ${notif.email_received_date}</p>
+                                <h3 style="color: #B54708; margin-bottom: 5px;">Invoice #${escapeHtml(notif.invoice_number)}</h3>
+                                <p style="color: #101828; font-size: 14px; margin: 5px 0;"><strong>Total:</strong> $${(parseFloat(notif.invoice_cost) || 0).toFixed(2)}</p>
+                                <p style="color: #101828; font-size: 14px; margin: 5px 0;"><strong>From:</strong> ${escapeHtml(notif.email_sender)}</p>
+                                <p style="color: #475467; font-size: 12px; margin: 5px 0;"><strong>Subject:</strong> ${escapeHtml(notif.email_subject)}</p>
+                                <p style="color: #475467; font-size: 12px; margin: 5px 0;"><strong>Received:</strong> ${notif.email_received_date}</p>
                             </div>
                             <div style="display: flex; gap: 8px; flex-direction: column;">
                                 ${notif.invoice_filename ? `<a href="/view_invoice/${encodeURIComponent(notif.invoice_filename)}" target="_blank" style="text-align: center;">Open PDF</a>` : ''}
-                                <button onclick="showMatchNotificationModal(${notif.id}, '${notif.invoice_number}')" style="background: #1A5FA6; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">🔗 Match to PO</button>
-                                <button onclick="dismissNotification(${notif.id})" style="background: #6c757d; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">✕ Dismiss</button>
+                                <button onclick="showMatchNotificationModal(${notif.id}, '${notif.invoice_number}')" style="background: #1F3FBF; color: white; padding: 8px 16px; border: none; border-radius:8px; cursor: pointer; font-weight:500;">Match to PO</button>
+                                <button onclick="dismissNotification(${notif.id})" style="background: #fff; color:#344054; padding: 8px 16px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer; font-weight:500;">✕ Dismiss</button>
                             </div>
                         </div>
-                        <div style="background: #f5f5f5; padding: 10px; border-radius: 4px; margin-top: 10px; max-height: 100px; overflow-y: auto; font-size: 12px; color: #666;">
+                        <div style="background: #F7F8FA; padding: 10px; border-radius: 4px; margin-top: 10px; max-height: 100px; overflow-y: auto; font-size: 12px; color: #475467;">
                             <strong>Document Preview:</strong><br>
                             ${escapeHtml((notif.text_preview || '').substring(0, 300))}...
                         </div>
@@ -11864,7 +11626,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                 .then(response => response.text())
                 .then(html => {
                     // Get all POs from the page
-                    let poOptions = '<select id="match-po-select" style="width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px;">';
+                    let poOptions = '<select id="match-po-select" style="width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #E4E7EC; border-radius: 4px;">';
                     poOptions += '<option value="">-- Select a PO to match --</option>';
 
                     // Collect all POs from jobAllPOs
@@ -11884,11 +11646,11 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     content.innerHTML = `
                         <div>
                             <h3 style="margin-bottom: 15px;">Match Invoice #${escapeHtml(invoiceNumber)}</h3>
-                            <p style="color: #666; margin-bottom: 15px;">Select the PO you want to match this invoice to:</p>
+                            <p style="color: #475467; margin-bottom: 15px;">Select the PO you want to match this invoice to:</p>
                             ${poOptions}
                             <div style="display: flex; gap: 10px; margin-top: 20px; justify-content: flex-end;">
-                                <button onclick="closeMatchNotificationModal()" style="background: #6c757d; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer;">Cancel</button>
-                                <button onclick="confirmMatchNotification(${notificationId})" style="background: #28a745; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">✓ Confirm Match</button>
+                                <button onclick="closeMatchNotificationModal()" style="background: #fff; color:#344054; padding: 10px 20px; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer;">Cancel</button>
+                                <button onclick="confirmMatchNotification(${notificationId})" style="background: #1F3FBF; color: white; padding: 10px 20px; border: none; border-radius:8px; cursor: pointer; font-weight:500;">✓ Confirm Match</button>
                             </div>
                         </div>
                     `;
@@ -11978,7 +11740,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
         function searchAllPOs() {
             const searchTerm = document.getElementById('po-search-input').value.toLowerCase().trim();
             if (!searchTerm) {
-                document.getElementById('all-pos-results').innerHTML = '<p style="text-align: center; color: #999;">Enter a search term to find POs by description or tech name</p>';
+                document.getElementById('all-pos-results').innerHTML = '<p style="text-align: center; color: #667085;">Enter a search term to find POs by description or tech name</p>';
                 return;
             }
 
@@ -12003,8 +11765,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                         const storeName = po[9] || '-';
                         const invoiceCount = (poInvoices[po[0]] || []).length;
                         const invoiceDisplay = invoiceCount > 0
-                            ? `<button onclick="showInvoicesModal(${po[0]}, '${poDisplay.replace(/'/g, "\\'")}', event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
-                            : '<span style="color: #999;">-</span>';
+                            ? `<button onclick="showInvoicesModal(${po[0]}, '${poDisplay.replace(/'/g, "\\'")}', event)" style="background: #1F3FBF; color: white; padding: 2px 8px; border-radius:8px; font-weight:500; border: none; cursor: pointer;">${invoiceCount}</button>`
+                            : '<span style="color: #667085;">-</span>';
 
                         html += `<tr>
                             <td><strong>#${poDisplay}</strong></td>
@@ -12023,7 +11785,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
             html += '</tbody></table>';
             if (found === 0) {
-                html = '<p style="text-align: center; color: #999;">No POs found matching your search.</p>';
+                html = '<p style="text-align: center; color: #667085;">No POs found matching your search.</p>';
             } else {
                 html = `<p style="margin-bottom: 15px;"><strong>Found ${found} PO(s)</strong></p>` + html;
             }
@@ -12032,7 +11794,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
         function clearPOSearch() {
             document.getElementById('po-search-input').value = '';
-            document.getElementById('all-pos-results').innerHTML = '<p style="text-align: center; color: #999;">Enter a search term to find POs by description or tech name</p>';
+            document.getElementById('all-pos-results').innerHTML = '<p style="text-align: center; color: #667085;">Enter a search term to find POs by description or tech name</p>';
         }
 
         function submitInstallJob() {
@@ -12152,7 +11914,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             const resultsDiv = document.getElementById('service-po-results');
 
             if (!rows.length) {
-                resultsDiv.innerHTML = `<p style="text-align: center; color: #999;">${emptyMessage}</p>`;
+                resultsDiv.innerHTML = `<p style="text-align: center; color: #667085;">${emptyMessage}</p>`;
                 return;
             }
 
@@ -12161,8 +11923,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             rows.forEach(row => {
                 const invoiceCount = (poInvoices[row.poId] || []).length;
                 const invoiceDisplay = invoiceCount > 0
-                    ? `<button onclick="showInvoicesModal(${row.poId}, '${row.poDisplay.replace(/'/g, "\\'")}', event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
-                    : '<span style="color: #999;">-</span>';
+                    ? `<button onclick="showInvoicesModal(${row.poId}, '${row.poDisplay.replace(/'/g, "\\'")}', event)" style="background: #1F3FBF; color: white; padding: 2px 8px; border-radius:8px; font-weight:500; border: none; cursor: pointer;">${invoiceCount}</button>`
+                    : '<span style="color: #667085;">-</span>';
 
                 html += `
                     <tr>
@@ -12271,12 +12033,12 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     <div class="budget-bar">
                         <div class="budget-fill ${budgetColor}" style="width: ${Math.min(budgetPct, 100)}%"></div>
                     </div>
-                    <small style="color: #666;">${budgetPct.toFixed(1)}% of budget used</small>
+                    <small style="color: #475467;">${budgetPct.toFixed(1)}% of budget used</small>
                 `;
             }
 
             if (servicePOs.length > 0) {
-                html += '<div class="pos-section"><div class="pos-title">📋 Active POs:</div>';
+                html += '<div class="pos-section"><div class="pos-title">Active POs:</div>';
                 servicePOs.forEach(po => {
                     const poNum = po[0];
                     const poDisplay = jobCode ? `${jobCode}-${poNum}` : poNum;
@@ -12288,8 +12050,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     const clientName = po[7] || 'N/A';
                     const storeName = po[8] || null;
                     const poItemId = `po-item-${jobId}-${poNum}`;
-                    const clientDisplay = dept === 'service' ? `<br><small style="color: #666; font-style: italic;">Client: ${escapeHtml(clientName)}</small>` : '';
-                    const storeDisplay = storeName ? `<br><small style="color: #555;">🏪 Store: ${escapeHtml(storeName)}</small>` : '';
+                    const clientDisplay = dept === 'service' ? `<br><small style="color: #475467; font-style: italic;">Client: ${escapeHtml(clientName)}</small>` : '';
+                    const storeDisplay = storeName ? `<br><small style="color: #475467;">Store: ${escapeHtml(storeName)}</small>` : '';
 
                     // Get invoices for this PO
                     const invoices = poInvoices[poNum] || [];
@@ -12305,11 +12067,11 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                             const jobberInv = invoice[6] || '';
                             invoicesHtml += `
                                 <div class="invoice-item">
-                                    <div class="invoice-item-number">📄 Invoice #${escapeHtml(invNum)}</div>
+                                    <div class="invoice-item-number">Invoice #${escapeHtml(invNum)}</div>
                                     <div class="invoice-item-cost">Amount: ${formatCurrency(invCost)}</div>
                                     <div class="invoice-item-date">Date: ${invDate}</div>
                                     <div class="invoice-item-file">File: ${escapeHtml(invFile)}</div>
-                                    ${jobberInv ? `<div style="color: #666; font-size: 12px;">Jobber #: ${escapeHtml(jobberInv)}</div>` : ''}
+                                    ${jobberInv ? `<div style="color: #475467; font-size: 12px;">Jobber #: ${escapeHtml(jobberInv)}</div>` : ''}
                                 </div>
                             `;
                         });
@@ -12328,8 +12090,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                                 </div>
                                 <div>
                                     <button class="invoice-dropdown-toggle collapsed" onclick="toggleInvoices(${poNum}, event)" title="Toggle invoices for this PO"></button>
-                                    <button class="po-delete-btn" onclick="deletePO(${jobId}, ${poNum}, '${poDisplay}', event)" title="Delete this PO" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 3px; cursor: pointer; font-size: 12px;">
-                                        🗑️ Delete
+                                    <button class="po-delete-btn" onclick="deletePO(${jobId}, ${poNum}, '${poDisplay}', event)" title="Delete this PO" style="background: #B42318; color: white; border: none; padding: 4px 8px; border-radius:8px; cursor: pointer; font-size: 12px;">
+                                        Delete
                                     </button>
                                 </div>
                             </div>
@@ -12339,7 +12101,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                 });
                 html += '</div>';
             } else {
-                html += '<div class="pos-section"><p style="color: #999; font-style: italic;">No active POs for this job</p></div>';
+                html += '<div class="pos-section"><p style="color: #667085; font-style: italic;">No active POs for this job</p></div>';
             }
 
             html += `
@@ -12347,11 +12109,11 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     <button class="toggle-job-btn ${isActive ? 'active' : ''}" data-id="${jobId}" onclick="toggleJobStatus(${jobId}, '${dept}')">
                         ${isActive ? '✓ Active - Click to Close' : '○ Inactive - Click to Reopen'}
                     </button>
-                    <button style="background: #007bff; color: white;" onclick="showAllPOs(${jobId}, '${jobName.replace(/'/g, "\\'")}', '${jobCode ? jobCode.replace(/'/g, "\\'") : ''}')">
-                        📋 View All POs (${jobAllPOs[jobId] ? jobAllPOs[jobId].length : 0})
+                    <button style="background: #1F3FBF; color: white;" onclick="showAllPOs(${jobId}, '${jobName.replace(/'/g, "\\'")}', '${jobCode ? jobCode.replace(/'/g, "\\'") : ''}')">
+                        View All POs (${jobAllPOs[jobId] ? jobAllPOs[jobId].length : 0})
                     </button>
-                    <button class="delete-job-btn" onclick="deleteJob(${jobId}, '${jobName.replace(/'/g, "\\'")}')" style="background: #dc3545; color: white;">
-                        🗑️ Delete
+                    <button class="delete-job-btn" onclick="deleteJob(${jobId}, '${jobName.replace(/'/g, "\\'")}')" style="background: #B42318; color: white;">
+                        Delete
                     </button>
                 </div>
             </div>
@@ -12518,7 +12280,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             document.getElementById('modal-job-name').textContent = jobName;
 
             if (allPOs.length === 0) {
-                document.getElementById('modal-po-list').innerHTML = '<p style="text-align: center; color: #999;">No POs found for this job.</p>';
+                document.getElementById('modal-po-list').innerHTML = '<p style="text-align: center; color: #667085;">No POs found for this job.</p>';
             } else {
                 let html = '<table class="all-pos-table"><thead><tr><th>PO #</th><th>Tech</th><th>Status</th><th>Invoiced</th><th>Invoices</th><th>Client</th><th>Date</th></tr></thead><tbody>';
 
@@ -12533,8 +12295,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     const clientName = po[8] || 'N/A';
                     const invoiceCount = (poInvoices[poNum] || []).length;
                     const invoiceDisplay = invoiceCount > 0
-                        ? `<button onclick="showInvoicesModal(${poNum}, '${poDisplay.replace(/'/g, "\\'")}', event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
-                        : '<span style="color: #999;">-</span>';
+                        ? `<button onclick="showInvoicesModal(${poNum}, '${poDisplay.replace(/'/g, "\\'")}', event)" style="background: #1F3FBF; color: white; padding: 2px 8px; border-radius:8px; font-weight:500; border: none; cursor: pointer;">${invoiceCount}</button>`
+                        : '<span style="color: #667085;">-</span>';
 
                     html += `<tr>
                         <td><strong>#${poDisplay}</strong></td>
@@ -12564,7 +12326,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
             let html = '';
             if (invoices.length === 0) {
-                html = '<p style="text-align: center; color: #999; padding: 20px;">No invoices matched to this PO</p>';
+                html = '<p style="text-align: center; color: #667085; padding: 20px;">No invoices matched to this PO</p>';
             } else {
                 invoices.forEach(invoice => {
                     const invNum = invoice[2] || 'N/A';
@@ -12576,20 +12338,20 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     const hasFile = invFile && invFile !== 'N/A' && invFile !== 'MANUAL_ENTRY';
                     const invoiceId = invoice[0];
                     html += `
-                        <div id="invoice-item-${invoiceId}" style="background: #f9f9f9; padding: 15px; margin-bottom: 15px; border-radius: 8px; border-left: 4px solid #28a745;">
+                        <div id="invoice-item-${invoiceId}" style="background: #F7F8FA; padding: 15px; margin-bottom: 15px; border-radius: 8px; border-left: 4px solid #067647;">
                             <div style="display: grid; gap: 10px;">
-                                <div><strong>📄 Invoice Number:</strong> ${escapeHtml(invNum)}</div>
-                                <div><strong>💰 Amount:</strong> <span style="color: #28a745; font-weight: bold;">${formatCurrency(invCost)}</span></div>
-                                <div><strong>📅 Date:</strong> ${invDate}</div>
-                                <div><strong>📎 File:</strong> ${escapeHtml(invFile)}</div>
-                                ${jobberInv ? `<div><strong>🔖 Jobber #:</strong> ${escapeHtml(jobberInv)}</div>` : ''}
+                                <div><strong>Invoice Number:</strong> ${escapeHtml(invNum)}</div>
+                                <div><strong>Amount:</strong> <span style="color: #067647; font-weight: bold;">${formatCurrency(invCost)}</span></div>
+                                <div><strong>Date:</strong> ${invDate}</div>
+                                <div><strong>File:</strong> ${escapeHtml(invFile)}</div>
+                                ${jobberInv ? `<div><strong>Jobber #:</strong> ${escapeHtml(jobberInv)}</div>` : ''}
                                 <div style="margin-top: 8px; display: flex; gap: 8px;">
                                     ${hasFile ? `<a href="/view_invoice/${encodeURIComponent(invFile)}" target="_blank"
-                                       style="display: inline-block; background: #0d6efd; color: white; padding: 6px 16px; border-radius: 5px; text-decoration: none; font-weight: bold; font-size: 13px;">
-                                       📄 View PDF
+                                       style="display: inline-block; background: #1F3FBF; color: white; padding: 6px 16px; border-radius:8px; text-decoration: none; font-weight:500; font-size: 13px;">
+                                       View PDF
                                     </a>` : ''}
                                     <button onclick="undoInvoiceMatch(${poNum}, ${invoiceId}, '${escapeHtml(invNum)}')"
-                                       style="background: #dc3545; color: white; padding: 6px 16px; border-radius: 5px; border: none; font-weight: bold; font-size: 13px; cursor: pointer;">
+                                       style="background: #B42318; color: white; padding: 6px 16px; border-radius:8px; border: none; font-weight:500; font-size: 13px; cursor: pointer;">
                                        ↩ Undo Match
                                     </button>
                                 </div>
@@ -12651,7 +12413,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             if (deleteBtn) {
                 deleteBtn.textContent = '↩️ Undo';
                 deleteBtn.onclick = function(e) { undoPODeletion(jobId, poNum, event); };
-                deleteBtn.style.background = '#28a745';
+                deleteBtn.style.background = '#067647';
             }
 
             // Set timeout to actually delete after 5 seconds if not undone
@@ -12685,9 +12447,9 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             const undoBtn = poElement.querySelector('.po-delete-btn');
             if (undoBtn) {
                 const poDisplay = `${jobCode || ''}-${poNum}`.replace(/^-/, '');
-                undoBtn.textContent = '🗑️ Delete';
+                undoBtn.textContent = 'Delete';
                 undoBtn.onclick = function(e) { deletePO(jobId, poNum, poDisplay, e); };
-                undoBtn.style.background = '#dc3545';
+                undoBtn.style.background = '#B42318';
             }
         }
 
@@ -12767,10 +12529,10 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                 modal.style.display = 'flex';
                 selectedInvoiceFile = null;
                 selectedPoId = null;
-                document.getElementById('invoice-upload-dropzone').innerHTML = `<div class="big-icon">📁</div>
+                document.getElementById('invoice-upload-dropzone').innerHTML = `<div class="big-icon"><svg class="sx-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg></div>
                     <p><strong>Click to select file or drag & drop here</strong></p>
-                    <p style="font-size: 12px; color: #999;">Supported formats: PDF, JPG, PNG</p>
-                    <p style="font-size: 11px; color: #999; margin-top: 5px;">The system will look for PO numbers like: <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">S-1</code>, <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">I-123</code></p>`;
+                    <p style="font-size: 12px; color: #667085;">Supported formats: PDF, JPG, PNG</p>
+                    <p style="font-size: 11px; color: #667085; margin-top: 5px;">The system will look for PO numbers like: <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">S-1</code>, <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">I-123</code></p>`;
                 document.getElementById('matching-results').style.display = 'none';
                 document.getElementById('invoice-details-section').style.display = 'none';
                 document.getElementById('submit-invoice-btn').style.display = 'none';
@@ -12789,7 +12551,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
         function checkPOEmails() {
             const btn = document.getElementById('check-emails-btn');
             const originalText = btn.textContent;
-            btn.textContent = '⏳ Starting email check...';
+            btn.textContent = 'Starting email check...';
             btn.disabled = true;
 
             // Start background check
@@ -12800,7 +12562,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             .then(response => response.json())
             .then(data => {
                 if (data.status === 'started' || data.status === 'already_running') {
-                    btn.textContent = '⏳ Processing emails...';
+                    btn.textContent = 'Processing emails...';
                     // Poll for completion
                     pollEmailCheckStatus(btn, originalText);
                 } else if (!data.success) {
@@ -12824,7 +12586,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     // Still running - update button with progress and poll again
                     const r = status.result;
                     if (r && r.emails_processed !== undefined) {
-                        btn.textContent = `⏳ Processed ${r.emails_processed}/${r.emails_checked || '?'} emails (${r.total_matched || 0} matched)...`;
+                        btn.textContent = `Processed ${r.emails_processed}/${r.emails_checked || '?'} emails (${r.total_matched || 0} matched)...`;
                     }
                     setTimeout(() => pollEmailCheckStatus(btn, originalText), 2000);
                 } else {
@@ -12839,8 +12601,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     }
                     if (data.success) {
                         let message = `✅ Email check completed!\n\n`;
-                        message += `📧 Emails processed: ${data.emails_processed || 0}\n`;
-                        message += `📎 Total attachments: ${data.total_attachments || 0}\n`;
+                        message += `Emails processed: ${data.emails_processed || 0}\n`;
+                        message += `Total attachments: ${data.total_attachments || 0}\n`;
                         message += `✅ Matched invoices: ${data.total_matched || 0}\n`;
                         message += `⚠️  Unmatched invoices: ${data.total_unmatched || 0}`;
                         if (data.message) {
@@ -12944,16 +12706,16 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             const resultsDiv = document.getElementById('matching-results');
 
             if (!file.name.toLowerCase().match(/\.(pdf|jpg|jpeg|png)$/)) {
-                resultsDiv.innerHTML = '<p style="color: #dc3545; font-weight: bold;">❌ Invalid file type. Please select PDF, JPG, or PNG.</p>';
+                resultsDiv.innerHTML = '<p style="color: #B42318; font-weight: bold;">❌ Invalid file type. Please select PDF, JPG, or PNG.</p>';
                 selectedInvoiceFile = null;
                 return;
             }
 
-            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${file.name}</p><p style="font-size: 12px; color: #999;">Click to change file</p>`;
+            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${file.name}</p><p style="font-size: 12px; color: #667085;">Click to change file</p>`;
 
             // Show matching results area
             resultsDiv.style.display = 'block';
-            resultsDiv.innerHTML = '<p style="text-align: center; color: #666;">🔍 Scanning invoice for PO number...</p>';
+            resultsDiv.innerHTML = '<p style="text-align: center; color: #475467;">Scanning invoice for PO number...</p>';
 
             // Call server to extract and match PO
             matchInvoiceToPos(file);
@@ -12983,59 +12745,59 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
                 if (data.success) {
                     if (data.matches && data.matches.length > 0) {
-                        let html = '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + (data.message || 'PO Found!') + '</h3>';
+                        let html = '<h3 style="color: #067647; margin-bottom: 10px;">✅ ' + (data.message || 'PO Found!') + '</h3>';
 
                         if (data.extracted_numbers && data.extracted_numbers.length > 0) {
-                            html += `<p style="font-size: 11px; color: #666; margin-bottom: 10px;">📍 Detected: <strong>${data.extracted_numbers.join(', ')}</strong></p>`;
+                            html += `<p style="font-size: 11px; color: #475467; margin-bottom: 10px;">Detected: <strong>${data.extracted_numbers.join(', ')}</strong></p>`;
                         }
 
                         // Show extracted invoice details if found
                         if (data.extracted_invoice_number || data.extracted_invoice_cost) {
-                            html += `<p style="font-size: 11px; color: #28a745; margin-bottom: 10px;">📊 Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + data.extracted_invoice_number + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + data.extracted_invoice_cost + '</strong>' : ''}</p>`;
+                            html += `<p style="font-size: 11px; color: #067647; margin-bottom: 10px;">Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + data.extracted_invoice_number + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + data.extracted_invoice_cost + '</strong>' : ''}</p>`;
                         }
 
-                        html += '<p style="font-size: 12px; color: #666; margin-bottom: 10px;">Select the PO to attach this invoice to:</p>';
+                        html += '<p style="font-size: 12px; color: #475467; margin-bottom: 10px;">Select the PO to attach this invoice to:</p>';
 
                         data.matches.forEach(match => {
                             let methodBadge = '';
                             let confidence = '';
 
                             if (match.match_method === 'direct_extraction') {
-                                methodBadge = ' <span style="background: #4CAF50; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">🎯 Direct Match</span>';
+                                methodBadge = ' <span style="background: #067647; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">Direct Match</span>';
                             } else if (match.match_method === 'claude_ai') {
-                                const confLevel = match.confidence > 0.8 ? '🟢 High' : (match.confidence > 0.6 ? '🟡 Medium' : '🔴 Low');
-                                methodBadge = ` <span style="background: #2196F3; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">🤖 ${confLevel}</span>`;
+                                const confLevel = match.confidence > 0.8 ? 'High' : (match.confidence > 0.6 ? 'Medium' : 'Low');
+                                methodBadge = ` <span style="background: #1F3FBF; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">${confLevel}</span>`;
                             }
 
                             let statusBadge = '';
                             if (match.status === 'awaiting_invoice') {
-                                statusBadge = ' <span style="background: #ff9800; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Awaiting Invoice</span>';
+                                statusBadge = ' <span style="background: #B54708; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Awaiting Invoice</span>';
                             } else if (match.status === 'matched') {
-                                statusBadge = ' <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Has Invoice(s)</span>';
+                                statusBadge = ' <span style="background: #067647; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Has Invoice(s)</span>';
                             }
 
                             html += `<div class="po-suggestion" onclick="selectPoForInvoice(${match.po_id}, this)">
                                 <strong>${match.po_number}</strong> - ${match.job_name}${match.client_name ? ' (' + match.client_name + ')' : ''}${methodBadge}${statusBadge}<br>
-                                <span style="font-size: 11px; color: #999;">Status: ${match.status.replace('_', ' ')}</span>
+                                <span style="font-size: 11px; color: #667085;">Status: ${match.status.replace('_', ' ')}</span>
                             </div>`;
                         });
 
                         resultsDiv.innerHTML = html;
                     } else {
-                        { var _e=document.createElement('p'); _e.style.color='#ff9800'; _e.textContent='⚠️ ' + (data.error || 'No matching POs found'); resultsDiv.textContent=''; resultsDiv.appendChild(_e); }
+                        { var _e=document.createElement('p'); _e.style.color='#B54708'; _e.textContent='⚠️ ' + (data.error || 'No matching POs found'); resultsDiv.textContent=''; resultsDiv.appendChild(_e); }
                     }
                 } else {
                     let errorMsg = data.error || 'Failed to extract PO from invoice';
                     if (data.extracted_numbers && data.extracted_numbers.length > 0) {
                         errorMsg += `<br><strong>Found:</strong> ${data.extracted_numbers.join(', ')}<br><span style="font-size: 11px;">These don't match any POs in database</span>`;
                     } else if (data.tip) {
-                        errorMsg += `<br><span style="font-size: 11px; color: #666;">💡 ${data.tip}</span>`;
+                        errorMsg += `<br><span style="font-size: 11px; color: #475467;">${data.tip}</span>`;
                     }
-                    resultsDiv.innerHTML = `<p style="color: #dc3545;">❌ ${errorMsg}</p>`;
+                    resultsDiv.innerHTML = `<p style="color: #B42318;">❌ ${errorMsg}</p>`;
                 }
             })
             .catch(error => {
-                document.getElementById('matching-results').innerHTML = `<p style="color: #dc3545;">❌ Error: ${error}</p>`;
+                document.getElementById('matching-results').innerHTML = `<p style="color: #B42318;">❌ Error: ${error}</p>`;
             });
         }
 
@@ -13087,7 +12849,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
                 dropzone.addEventListener('dragover', (e) => {
                     e.preventDefault();
-                    dropzone.style.background = '#f0f0f0';
+                    dropzone.style.background = '#F7F8FA';
                 });
 
                 dropzone.addEventListener('dragleave', () => {
@@ -13121,65 +12883,36 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
 OFFICE_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Office Dashboard — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-primary-btn { background: #fff; color: var(--se-green); font-weight: 600; }
-        .se-primary-btn:hover { background: #f0f9f4; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .logout-btn {
             background: rgba(220,38,38,0.75); color: white; padding: 7px 14px;
             text-decoration: none; border-radius: 6px; font-size: 13px; font-weight: 500;
@@ -13191,14 +12924,14 @@ OFFICE_DASHBOARD_TEMPLATE = '''
         }
         .search-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
         .search-form input, .search-form select {
-            flex: 1; min-width: 200px; padding: 13px 14px; border: 1.5px solid #BCCFE8;
+            flex: 1; min-width: 200px; padding: 13px 14px; border: 1.5px solid #C7D3F7;
             border-radius: 7px; font-size: 16px; font-family: inherit;
         }
         .search-btn {
-            background: var(--se-green, #1A5FA6); color: white; padding: 12px 24px; border: none;
+            background: var(--se-green, #1F3FBF); color: white; padding: 12px 24px; border: none;
             border-radius: 8px; font-size: 15px; cursor: pointer; font-weight: 600; transition: background 0.2s;
         }
-        .search-btn:hover { background: var(--se-green-dark, #0F3D6E); }
+        .search-btn:hover { background: var(--se-green-dark, #18329B); }
         .stats {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
             gap: 20px; margin-bottom: 20px;
@@ -13207,16 +12940,16 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             background: white; padding: 20px; border-radius: 10px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); text-align: center;
         }
-        .stat-number { font-size: 34px; font-weight: 700; color: var(--se-green, #1A5FA6); }
-        .stat-label { color: #3D5A7A; margin-top: 6px; font-size: 14px; }
+        .stat-number { font-size: 34px; font-weight: 700; color: var(--se-green, #1F3FBF); }
+        .stat-label { color: #475467; margin-top: 6px; font-size: 14px; }
         .tabs {
             background: white; padding: 0; border-radius: 10px 10px 0 0;
             display: flex; overflow-x: auto;
         }
         .tab {
-            flex: 1; min-width: 150px; padding: 15px 20px; background: #f9f9f9;
+            flex: 1; min-width: 150px; padding: 15px 20px; background: #F7F8FA;
             border: none; cursor: pointer; font-size: 15px; font-weight: 600;
-            color: #3D5A7A; white-space: nowrap;
+            color: #475467; white-space: nowrap;
         }
         .tab.active {
             background: white; color: var(--se-green); border-bottom: 3px solid var(--se-green);
@@ -13227,32 +12960,32 @@ OFFICE_DASHBOARD_TEMPLATE = '''
         }
         .tab-content.active { display: block; }
         .request-item {
-            background: #f9f9f9; padding: 20px; border-left: 4px solid var(--se-green, #1A5FA6);
+            background: #F7F8FA; padding: 20px; border-left: 4px solid var(--se-green, #1F3FBF);
             margin-bottom: 15px; border-radius: 5px; position: relative;
         }
-        .request-item h3 { color: #0D1F35; margin-bottom: 10px; font-size: 16px; font-weight: 700; }
+        .request-item h3 { color: #18329B; margin-bottom: 10px; font-size: 16px; font-weight: 700; }
         .action-form {
-            margin-top: 15px; padding-top: 15px; border-top: 2px solid #ddd;
+            margin-top: 15px; padding-top: 15px; border-top: 2px solid #E4E7EC;
         }
         .action-form textarea {
-            width: 100%; padding: 10px; border: 2px solid #ddd; border-radius: 5px;
+            width: 100%; padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px;
             margin-bottom: 10px; min-height: 60px;
         }
         .action-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
         .approve-btn {
-            flex: 1; min-width: 120px; background: #28a745; color: white;
+            flex: 1; min-width: 120px; background: #1F3FBF; color: white;
             padding: 12px; border: none; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 15px;
         }
         .deny-btn {
-            flex: 1; min-width: 120px; background: #dc3545; color: white;
+            flex: 1; min-width: 120px; background: #B42318; color: white;
             padding: 12px; border: none; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 15px;
         }
         .delete-btn {
-            position: absolute; top: 20px; right: 20px; background: #dc3545;
+            position: absolute; top: 20px; right: 20px; background: #B42318;
             color: white; padding: 6px 12px; border: none; border-radius: 5px;
             cursor: pointer; font-size: 12px; font-weight: bold;
         }
-        .delete-btn:hover { background: #c82333; }
+        .delete-btn:hover { background: #B42318; }
 
         /* Mobile-friendly delete buttons */
         @media (max-width: 768px) {
@@ -13268,19 +13001,19 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             display: inline-block; padding: 6px 16px; border-radius: 20px;
             font-size: 13px; font-weight: 700; margin-bottom: 10px;
         }
-        .status.approved { background: #28a745; color: white; }
-        .status.denied { background: #dc3545; color: white; }
+        .status.approved { background: #067647; color: white; }
+        .status.denied { background: #B42318; color: white; }
         .invoice-data {
-            background: #e7f3ff; padding: 15px; border-radius: 5px;
-            margin-top: 15px; border-left: 4px solid #0066cc;
+            background: #EEF2FD; padding: 15px; border-radius: 5px;
+            margin-top: 15px; border-left: 4px solid #1F3FBF;
         }
-        .invoice-data h4 { color: #0066cc; margin-bottom: 10px; }
+        .invoice-data h4 { color: #1F3FBF; margin-bottom: 10px; }
         .invoices-container {
-            background: #e7f3ff; padding: 15px; border-radius: 5px;
-            margin-top: 15px; border-left: 4px solid #0066cc;
+            background: #EEF2FD; padding: 15px; border-radius: 5px;
+            margin-top: 15px; border-left: 4px solid #1F3FBF;
         }
         .invoices-toggle {
-            background: #0066cc; color: white; border: none; padding: 10px 15px 10px 15px;
+            background: #1F3FBF; color: white; border: none; padding: 10px 15px 10px 15px;
             border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%;
             text-align: left; font-size: 14px; position: relative; min-height: 20px;
         }
@@ -13291,14 +13024,14 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             transform: translateY(-50%);
             display: inline-block;
         }
-        .invoices-toggle:hover { background: #0052a3; }
+        .invoices-toggle:hover { background: #18329B; }
         .invoices-list {
             margin-top: 10px; display: none;
         }
         .invoices-list.expanded { display: block; }
         .invoice-item {
             background: white; padding: 12px; border-radius: 5px;
-            margin-bottom: 8px; border-left: 3px solid #0066cc;
+            margin-bottom: 8px; border-left: 3px solid #1F3FBF;
             display: flex; justify-content: space-between; align-items: flex-start;
             gap: 10px;
         }
@@ -13309,60 +13042,60 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             margin: 5px 0; font-size: 14px;
         }
         .invoice-item-delete {
-            background: #ff9800; color: white; border: none; padding: 6px 10px;
+            background: #B54708; color: white; border: none; padding: 6px 10px;
             border-radius: 3px; cursor: pointer; font-size: 12px; font-weight: bold;
             white-space: nowrap;
         }
-        .invoice-item-delete:hover { background: #e68900; }
+        .invoice-item-delete:hover { background: #B54708; }
         .search-results {
-            background: #fff3cd; padding: 20px; border-radius: 10px;
-            margin-bottom: 20px; border-left: 4px solid #ffc107;
+            background: #FFFAEB; padding: 20px; border-radius: 10px;
+            margin-bottom: 20px; border-left: 4px solid #FDB022;
         }
-        .search-results h3 { color: #856404; margin-bottom: 15px; }
+        .search-results h3 { color: #B54708; margin-bottom: 15px; }
         .success-message {
-            background: #d4edda; color: #155724; padding: 15px;
-            border-radius: 5px; margin-bottom: 20px; border-left: 4px solid #28a745;
+            background: #ECFDF3; color: #067647; padding: 15px;
+            border-radius: 5px; margin-bottom: 20px; border-left: 4px solid #067647;
         }
         .invoice-upload-section {
-            background: #f0f8ff; padding: 15px; border-radius: 5px;
-            margin-top: 15px; border: 2px dashed var(--se-green, #1A5FA6);
+            background: #EEF2FD; padding: 15px; border-radius: 5px;
+            margin-top: 15px; border: 2px dashed var(--se-green, #1F3FBF);
         }
-        .invoice-upload-section h4 { color: var(--se-green, #1A5FA6); margin-bottom: 10px; font-weight: 600; }
+        .invoice-upload-section h4 { color: var(--se-green, #1F3FBF); margin-bottom: 10px; font-weight: 600; }
         .invoice-form { display: grid; gap: 10px; }
         .invoice-form input[type="text"], .invoice-form input[type="number"] {
-            width: 100%; padding: 10px; border: 2px solid #ddd;
+            width: 100%; padding: 10px; border: 2px solid #E4E7EC;
             border-radius: 5px; font-size: 14px;
         }
         .dropzone {
-            border: 2px dashed #ccc; border-radius: 5px; padding: 20px;
-            text-align: center; background: #fafafa; cursor: pointer;
+            border: 2px dashed #D0D5DD; border-radius: 5px; padding: 20px;
+            text-align: center; background: #F7F8FA; cursor: pointer;
             transition: all 0.3s; margin-bottom: 10px;
         }
         .dropzone:hover, .dropzone.dragover {
-            background: #e7f0ff; border-color: #1A5FA6;
+            background: #EEF2FD; border-color: #1F3FBF;
         }
-        .dropzone p { color: #666; font-size: 14px; margin: 0; }
+        .dropzone p { color: #475467; font-size: 14px; margin: 0; }
         .upload-invoice-btn {
-            background: #1A5FA6; color: white; padding: 10px 20px;
+            background: #1F3FBF; color: white; padding: 10px 20px;
             border: none; border-radius: 5px; cursor: pointer;
             font-weight: bold; width: 100%; font-size: 14px;
         }
-        .upload-invoice-btn:hover { background: #0F3D6E; }
-        .upload-invoice-btn:disabled { background: #ccc; cursor: not-allowed; }
+        .upload-invoice-btn:hover { background: #18329B; }
+        .upload-invoice-btn:disabled { background: #D0D5DD; cursor: not-allowed; }
         .file-button {
-            background: #f0f0f0; color: #333; padding: 10px 15px;
-            border: 2px solid #ddd; border-radius: 5px; cursor: pointer;
+            background: #F7F8FA; color: #101828; padding: 10px 15px;
+            border: 2px solid #E4E7EC; border-radius: 5px; cursor: pointer;
             font-size: 14px; width: 100%; text-align: center;
             transition: all 0.3s;
         }
-        .file-button:hover { background: #e7f0ff; border-color: #1A5FA6; }
+        .file-button:hover { background: #EEF2FD; border-color: #1F3FBF; }
         .error-message {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
             padding: 15px;
             border-radius: 5px;
             margin-bottom: 20px;
-            border-left: 4px solid #dc3545;
+            border-left: 4px solid #B42318;
             font-weight: bold;
         }
         .po-checkbox {
@@ -13386,7 +13119,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
 
 #bulk-actions h3 {
     margin: 0 0 15px 0;
-    color: #1A5FA6;
+    color: #1F3FBF;
 }
 
 .bulk-btn {
@@ -13400,22 +13133,22 @@ OFFICE_DASHBOARD_TEMPLATE = '''
 }
 
 .bulk-approve-btn {
-    background: #28a745;
+    background: #1F3FBF;
     color: white;
 }
 
 .bulk-deny-btn {
-    background: #dc3545;
+    background: #B42318;
     color: white;
 }
 
 .bulk-cancel-btn {
-    background: #6c757d;
+    background: #475467;
     color: white;
 }
 
 .select-all-container {
-    background: #f0f4ff;
+    background: #EEF2FD;
     padding: 15px;
     border-radius: 5px;
     margin-bottom: 15px;
@@ -13444,7 +13177,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
 
         #bulk-actions h3 {
             margin: 0 0 15px 0;
-            color: #1A5FA6;
+            color: #1F3FBF;
         }
 
         .bulk-btn {
@@ -13458,22 +13191,22 @@ OFFICE_DASHBOARD_TEMPLATE = '''
         }
 
         .bulk-approve-btn {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
         }
 
         .bulk-deny-btn {
-            background: #dc3545;
+            background: #B42318;
             color: white;
         }
 
         .bulk-cancel-btn {
-            background: #6c757d;
+            background: #475467;
             color: white;
         }
 
         .select-all-container {
-            background: #f0f4ff;
+            background: #EEF2FD;
             padding: 15px;
             border-radius: 5px;
             margin-bottom: 15px;
@@ -13511,41 +13244,41 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             justify-content: space-between;
             align-items: center;
             margin-bottom: 20px;
-            border-bottom: 2px solid #f0f0f0;
+            border-bottom: 2px solid #F7F8FA;
             padding-bottom: 15px;
         }
         .modal-header h2 {
             margin: 0;
-            color: #333;
+            color: #101828;
         }
         .modal-close {
             background: none;
             border: none;
             font-size: 24px;
             cursor: pointer;
-            color: #999;
+            color: #667085;
         }
         .modal-close:hover {
-            color: #333;
+            color: #101828;
         }
         .invoice-upload-dropzone {
-            border: 2px dashed var(--se-green, #1A5FA6);
+            border: 2px dashed var(--se-green, #1F3FBF);
             border-radius: 8px;
             padding: 30px;
             text-align: center;
             margin: 20px 0;
             cursor: pointer;
             transition: all 0.3s;
-            background: #f9faff;
+            background: #EEF2FD;
         }
         .invoice-upload-dropzone:hover,
         .invoice-upload-dropzone.dragover {
-            background: #e7f0ff;
-            border-color: #0F3D6E;
+            background: #EEF2FD;
+            border-color: #18329B;
         }
         .invoice-upload-dropzone p {
             margin: 5px 0;
-            color: #666;
+            color: #475467;
         }
         .invoice-upload-dropzone .big-icon {
             font-size: 36px;
@@ -13557,9 +13290,9 @@ OFFICE_DASHBOARD_TEMPLATE = '''
         .matching-results {
             margin-top: 20px;
             padding: 15px;
-            background: #f0f8ff;
+            background: #EEF2FD;
             border-radius: 8px;
-            border-left: 4px solid var(--se-green, #1A5FA6);
+            border-left: 4px solid var(--se-green, #1F3FBF);
         }
         .po-suggestion {
             background: white;
@@ -13568,15 +13301,15 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             border-radius: 5px;
             cursor: pointer;
             transition: all 0.2s;
-            border: 2px solid #e0e0e0;
+            border: 2px solid #E4E7EC;
         }
         .po-suggestion:hover {
-            border-color: #1A5FA6;
-            background: #f9faff;
+            border-color: #1F3FBF;
+            background: #EEF2FD;
         }
         .po-suggestion.selected {
-            border-color: #1A5FA6;
-            background: #e7f0ff;
+            border-color: #1F3FBF;
+            background: #EEF2FD;
             font-weight: bold;
         }
         .modal-actions {
@@ -13594,22 +13327,22 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             font-size: 14px;
         }
         .modal-actions .primary-btn {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
         }
         .modal-actions .primary-btn:hover {
-            background: #0F3D6E;
+            background: #18329B;
         }
         .modal-actions .primary-btn:disabled {
-            background: #ccc;
+            background: #D0D5DD;
             cursor: not-allowed;
         }
         .modal-actions .secondary-btn {
-            background: #f0f0f0;
-            color: #333;
+            background: #F7F8FA;
+            color: #101828;
         }
         .modal-actions .secondary-btn:hover {
-            background: #e0e0e0;
+            background: #E4E7EC;
         }
     </style>
     <script>
@@ -13660,7 +13393,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                 const file = files[0];
                 const label = document.getElementById('file-label-' + poId);
                 if (label) {
-                    label.innerHTML = '<span style="color: #28a745; font-weight: bold;">✓ File: ' + file.name + '</span>';
+                    label.innerHTML = '<span style="color: #067647; font-weight: bold;">✓ File: ' + file.name + '</span>';
                 }
             }
         }
@@ -13670,7 +13403,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                 const file = input.files[0];
                 const label = document.getElementById('file-label-' + poId);
                 if (label) {
-                    label.innerHTML = '<span style="color: #28a745; font-weight: bold;">✓ File: ' + file.name + '</span>';
+                    label.innerHTML = '<span style="color: #067647; font-weight: bold;">✓ File: ' + file.name + '</span>';
                 }
             }
         }
@@ -13704,17 +13437,17 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                     document.getElementById('file-label-' + poId).textContent = '';
                     fetchPoInvoices(poId);
                     btn.disabled = false;
-                    btn.textContent = '💾 Save Invoice';
+                    btn.textContent = 'Save Invoice';
                 } else {
                     alert('Error: ' + data.error);
                     btn.disabled = false;
-                    btn.textContent = '💾 Save Invoice';
+                    btn.textContent = 'Save Invoice';
                 }
             })
             .catch(error => {
                 alert('Error uploading: ' + error);
                 btn.disabled = false;
-                btn.textContent = '💾 Save Invoice';
+                btn.textContent = 'Save Invoice';
             });
         }
 
@@ -13787,12 +13520,12 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                         displayInvoices(poId, data.invoices);
                     } else {
                         document.getElementById('invoices-list-' + poId).innerHTML =
-                            '<div style="color: #dc3545; padding: 10px;">Error loading invoices: ' + data.error + '</div>';
+                            '<div style="color: #B42318; padding: 10px;">Error loading invoices: ' + data.error + '</div>';
                     }
                 })
                 .catch(error => {
                     document.getElementById('invoices-list-' + poId).innerHTML =
-                        '<div style="color: #dc3545; padding: 10px;">Error: ' + error + '</div>';
+                        '<div style="color: #B42318; padding: 10px;">Error: ' + error + '</div>';
                 });
         }
 
@@ -13803,7 +13536,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             count.textContent = invoices.length;
 
             if (invoices.length === 0) {
-                list.innerHTML = '<div style="padding: 10px; color: #666; text-align: center;">No invoices yet</div>';
+                list.innerHTML = '<div style="padding: 10px; color: #475467; text-align: center;">No invoices yet</div>';
                 return;
             }
 
@@ -13812,8 +13545,8 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                 const cost = inv.invoice_cost ? '$' + parseFloat(inv.invoice_cost).toFixed(2) : 'N/A';
                 const date = inv.invoice_upload_date ? new Date(inv.invoice_upload_date).toLocaleDateString() : 'N/A';
                 const fileLink = inv.invoice_filename && inv.invoice_filename !== 'MANUAL_ENTRY'
-                    ? '<a href="/view_invoice/' + inv.invoice_filename + '" target="_blank" style="color: #1A5FA6; text-decoration: underline;">📄 View</a>'
-                    : '<span style="color: #999;">No file</span>';
+                    ? '<a href="/view_invoice/' + inv.invoice_filename + '" target="_blank" style="color: #1F3FBF; text-decoration: underline;">View</a>'
+                    : '<span style="color: #667085;">No file</span>';
 
                 html += `
                     <div class="invoice-item">
@@ -13824,7 +13557,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                             <p><strong>File:</strong> ${fileLink}</p>
                             ${inv.jobber_invoice_number ? '<p><strong>Jobber Inv:</strong> ' + inv.jobber_invoice_number + '</p>' : ''}
                         </div>
-                        <button class="invoice-item-delete" onclick="deleteInvoiceItem(${inv.id}, ${poId})">🗑️ Delete</button>
+                        <button class="invoice-item-delete" onclick="deleteInvoiceItem(${inv.id}, ${poId})">Delete</button>
                     </div>
                 `;
             });
@@ -13873,7 +13606,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             }
 
             btn.disabled = true;
-            btn.textContent = '⏳ Processing...';
+            btn.textContent = 'Processing...';
             statusDiv.style.display = 'block';
             statusDiv.innerHTML = '<p style="color: white;">Processing PDF, please wait...</p>';
 
@@ -13893,17 +13626,17 @@ OFFICE_DASHBOARD_TEMPLATE = '''
             .then(data => {
                 console.log('Response data:', data);
                 btn.disabled = false;
-                btn.textContent = '📤 Process PDF';
+                btn.textContent = 'Process PDF';
 
                 if (data.success) {
-                    let html = '<div style="background: white; color: #333; padding: 15px; border-radius: 5px;">';
-                    html += '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + data.message + '</h3>';
+                    let html = '<div style="background: white; color: #101828; padding: 15px; border-radius: 5px;">';
+                    html += '<h3 style="color: #067647; margin-bottom: 10px;">✅ ' + data.message + '</h3>';
 
                     if (data.details && data.details.length > 0) {
                         html += '<h4 style="margin-top: 15px;">Matched Invoices:</h4><ul style="list-style: none; padding: 0;">';
                         data.details.forEach(detail => {
-                            html += '<li style="padding: 8px; background: #e7f3ff; margin: 5px 0; border-radius: 3px;">';
-                            html += '📄 Page ' + detail.page + ' → <strong>PO #' + detail.po_number + ' - ' + detail.job_name;
+                            html += '<li style="padding: 8px; background: #EEF2FD; margin: 5px 0; border-radius: 3px;">';
+                            html += 'Page ' + detail.page + ' → <strong>PO #' + detail.po_number + ' - ' + detail.job_name;
                             if (detail.estimated_cost !== undefined) {
                                   html += ' - Est. $' + Number(detail.estimated_cost).toFixed(2);
                             }
@@ -13914,45 +13647,45 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                     }
 
                     if (data.errors && data.errors.length > 0) {
-                        html += '<h4 style="margin-top: 15px; color: #dc3545;">❌ ERRORS: ' + data.errors.length + '</h4>';
+                        html += '<h4 style="margin-top: 15px; color: #B42318;">❌ ERRORS: ' + data.errors.length + '</h4>';
                         html += '<p style="font-size: 14px;">These invoices were found but have NO associated PO:</p>';
                         html += '<ul style="list-style: none; padding: 0;">';
                         data.errors.forEach(error => {
-                            html += '<li style="padding: 8px; background: #f8d7da; margin: 5px 0; border-radius: 3px; font-size: 12px; border-left: 3px solid #dc3545;">';
+                            html += '<li style="padding: 8px; background: #FEF3F2; margin: 5px 0; border-radius: 3px; font-size: 12px; border-left: 3px solid #B42318;">';
                             html += '<strong>Page ' + error.page + ':</strong> Invoice #' + error.invoice_number + ' | Cost: $' + error.cost + '<br>';
-                            html += '<span style="color: #dc3545; font-weight: bold;">ERROR: ' + error.error + '</span>';
+                            html += '<span style="color: #B42318; font-weight: bold;">ERROR: ' + error.error + '</span>';
                             html += '</li>';
                         });
                         html += '</ul>';
                     }
 
                     if (data.unmatched && data.unmatched.length > 0) {
-                        html += '<h4 style="margin-top: 15px; color: #856404;">⚠️ Unmatched Pages: ' + data.unmatched.length + '</h4>';
+                        html += '<h4 style="margin-top: 15px; color: #B54708;">⚠️ Unmatched Pages: ' + data.unmatched.length + '</h4>';
                         html += '<p style="font-size: 14px;">These pages could not be matched automatically:</p>';
                         html += '<ul style="list-style: none; padding: 0;">';
                         data.unmatched.forEach(page => {
-                            html += '<li style="padding: 8px; background: #fff3cd; margin: 5px 0; border-radius: 3px; font-size: 12px;">';
-                            html += '📄 Page ' + page.page;
+                            html += '<li style="padding: 8px; background: #FFFAEB; margin: 5px 0; border-radius: 3px; font-size: 12px;">';
+                            html += 'Page ' + page.page;
                             if (page.filename) {
-                                 html += ' - <a href="/view_invoice/' + page.filename + '" target="_blank" style="color: #1A5FA6; text-decoration: underline;">View PDF</a>';
+                                 html += ' - <a href="/view_invoice/' + page.filename + '" target="_blank" style="color: #1F3FBF; text-decoration: underline;">View PDF</a>';
                             }
                             html += '</li>';
                         });
                         html += '</ul>';
                     }
 
-                    html += '<button onclick="location.reload()" style="margin-top: 15px; padding: 10px 20px; background: #1A5FA6; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">Refresh to See Updates</button>';
+                    html += '<button onclick="location.reload()" style="margin-top: 15px; padding: 10px 20px; background: #1F3FBF; color: white; border: none; border-radius:8px; cursor: pointer; font-weight:500;">Refresh to See Updates</button>';
                     html += '</div>';
                     statusDiv.innerHTML = html;
                 } else {
-                    { var _e=document.createElement('p'); _e.textContent=data.error; statusDiv.innerHTML='<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px;"><strong>Error:</strong> '; statusDiv.appendChild(_e); }
+                    { var _e=document.createElement('p'); _e.textContent=data.error; statusDiv.innerHTML='<div style="background: #FEF3F2; color: #B42318; padding: 15px; border-radius: 5px;"><strong>Error:</strong> '; statusDiv.appendChild(_e); }
                 }
             })
             .catch(error => {
                 console.error('Fetch error:', error);
                 btn.disabled = false;
-                btn.textContent = '📤 Process PDF';
-                { var _e=document.createElement('p'); _e.textContent=error; statusDiv.innerHTML='<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px;"><strong>Error:</strong> '; statusDiv.appendChild(_e); }
+                btn.textContent = 'Process PDF';
+                { var _e=document.createElement('p'); _e.textContent=error; statusDiv.innerHTML='<div style="background: #FEF3F2; color: #B42318; padding: 15px; border-radius: 5px;"><strong>Error:</strong> '; statusDiv.appendChild(_e); }
             });
         }
 
@@ -14060,16 +13793,16 @@ function searchInTab(tabId, searchInputId) {
             const resultsDiv = document.getElementById('matching-results');
 
             if (!file.name.toLowerCase().match(/\.(pdf|jpg|jpeg|png)$/)) {
-                resultsDiv.innerHTML = '<p style="color: #dc3545; font-weight: bold;">❌ Invalid file type. Please select PDF, JPG, or PNG.</p>';
+                resultsDiv.innerHTML = '<p style="color: #B42318; font-weight: bold;">❌ Invalid file type. Please select PDF, JPG, or PNG.</p>';
                 selectedInvoiceFile = null;
                 return;
             }
 
-            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${file.name}</p><p style="font-size: 12px; color: #999;">Click to change file</p>`;
+            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${file.name}</p><p style="font-size: 12px; color: #667085;">Click to change file</p>`;
 
             // Show matching results area
             resultsDiv.style.display = 'block';
-            resultsDiv.innerHTML = '<p style="text-align: center; color: #666;">🔍 Scanning invoice for PO number...</p>';
+            resultsDiv.innerHTML = '<p style="text-align: center; color: #475467;">Scanning invoice for PO number...</p>';
 
             // Call server to extract and match PO
             matchInvoiceToPos(file);
@@ -14099,59 +13832,59 @@ function searchInTab(tabId, searchInputId) {
 
                 if (data.success) {
                     if (data.matches && data.matches.length > 0) {
-                        let html = '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + (data.message || 'PO Found!') + '</h3>';
+                        let html = '<h3 style="color: #067647; margin-bottom: 10px;">✅ ' + (data.message || 'PO Found!') + '</h3>';
 
                         if (data.extracted_numbers && data.extracted_numbers.length > 0) {
-                            html += `<p style="font-size: 11px; color: #666; margin-bottom: 10px;">📍 Detected: <strong>${data.extracted_numbers.join(', ')}</strong></p>`;
+                            html += `<p style="font-size: 11px; color: #475467; margin-bottom: 10px;">Detected: <strong>${data.extracted_numbers.join(', ')}</strong></p>`;
                         }
 
                         // Show extracted invoice details if found
                         if (data.extracted_invoice_number || data.extracted_invoice_cost) {
-                            html += `<p style="font-size: 11px; color: #28a745; margin-bottom: 10px;">📊 Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + data.extracted_invoice_number + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + data.extracted_invoice_cost + '</strong>' : ''}</p>`;
+                            html += `<p style="font-size: 11px; color: #067647; margin-bottom: 10px;">Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + data.extracted_invoice_number + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + data.extracted_invoice_cost + '</strong>' : ''}</p>`;
                         }
 
-                        html += '<p style="font-size: 12px; color: #666; margin-bottom: 10px;">Select the PO to attach this invoice to:</p>';
+                        html += '<p style="font-size: 12px; color: #475467; margin-bottom: 10px;">Select the PO to attach this invoice to:</p>';
 
                         data.matches.forEach(match => {
                             let methodBadge = '';
                             let confidence = '';
 
                             if (match.match_method === 'direct_extraction') {
-                                methodBadge = ' <span style="background: #4CAF50; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">🎯 Direct Match</span>';
+                                methodBadge = ' <span style="background: #067647; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">Direct Match</span>';
                             } else if (match.match_method === 'claude_ai') {
-                                const confLevel = match.confidence > 0.8 ? '🟢 High' : (match.confidence > 0.6 ? '🟡 Medium' : '🔴 Low');
-                                methodBadge = ` <span style="background: #2196F3; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">🤖 ${confLevel}</span>`;
+                                const confLevel = match.confidence > 0.8 ? 'High' : (match.confidence > 0.6 ? 'Medium' : 'Low');
+                                methodBadge = ` <span style="background: #1F3FBF; color: white; padding: 2px 6px; border-radius: 3px; font-size: 9px;">${confLevel}</span>`;
                             }
 
                             let statusBadge = '';
                             if (match.status === 'awaiting_invoice') {
-                                statusBadge = ' <span style="background: #ff9800; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Awaiting Invoice</span>';
+                                statusBadge = ' <span style="background: #B54708; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Awaiting Invoice</span>';
                             } else if (match.status === 'matched') {
-                                statusBadge = ' <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Has Invoice(s)</span>';
+                                statusBadge = ' <span style="background: #067647; color: white; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold;">Has Invoice(s)</span>';
                             }
 
                             html += `<div class="po-suggestion" onclick="selectPoForInvoice(${match.po_id}, this)">
                                 <strong>${match.po_number}</strong> - ${match.job_name}${match.client_name ? ' (' + match.client_name + ')' : ''}${methodBadge}${statusBadge}<br>
-                                <span style="font-size: 11px; color: #999;">Status: ${match.status.replace('_', ' ')}</span>
+                                <span style="font-size: 11px; color: #667085;">Status: ${match.status.replace('_', ' ')}</span>
                             </div>`;
                         });
 
                         resultsDiv.innerHTML = html;
                     } else {
-                        { var _e=document.createElement('p'); _e.style.color='#ff9800'; _e.textContent='⚠️ ' + (data.error || 'No matching POs found'); resultsDiv.textContent=''; resultsDiv.appendChild(_e); }
+                        { var _e=document.createElement('p'); _e.style.color='#B54708'; _e.textContent='⚠️ ' + (data.error || 'No matching POs found'); resultsDiv.textContent=''; resultsDiv.appendChild(_e); }
                     }
                 } else {
                     let errorMsg = data.error || 'Failed to extract PO from invoice';
                     if (data.extracted_numbers && data.extracted_numbers.length > 0) {
                         errorMsg += `<br><strong>Found:</strong> ${data.extracted_numbers.join(', ')}<br><span style="font-size: 11px;">These don't match any POs in database</span>`;
                     } else if (data.tip) {
-                        errorMsg += `<br><span style="font-size: 11px; color: #666;">💡 ${data.tip}</span>`;
+                        errorMsg += `<br><span style="font-size: 11px; color: #475467;">${data.tip}</span>`;
                     }
-                    resultsDiv.innerHTML = `<p style="color: #dc3545;">❌ ${errorMsg}</p>`;
+                    resultsDiv.innerHTML = `<p style="color: #B42318;">❌ ${errorMsg}</p>`;
                 }
             })
             .catch(error => {
-                document.getElementById('matching-results').innerHTML = `<p style="color: #dc3545;">❌ Error: ${error}</p>`;
+                document.getElementById('matching-results').innerHTML = `<p style="color: #B42318;">❌ Error: ${error}</p>`;
             });
         }
 
@@ -14222,13 +13955,13 @@ function searchInTab(tabId, searchInputId) {
                 } else {
                     alert('Error: ' + data.error);
                     btn.disabled = false;
-                    btn.textContent = '💾 Save Invoice';
+                    btn.textContent = 'Save Invoice';
                 }
             })
             .catch(error => {
                 alert('Error: ' + error);
                 btn.disabled = false;
-                btn.textContent = '💾 Save Invoice';
+                btn.textContent = 'Save Invoice';
             });
         }
 
@@ -14289,26 +14022,7 @@ function searchInTab(tabId, searchInputId) {
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <span style="color:rgba(255,255,255,0.8);font-size:13px;">{{ username }}</span>
-            <button onclick="openInvoiceUploadModal()" class="se-nav-btn" style="background:rgba(40,167,69,0.8);color:#fff;border:1px solid rgba(255,255,255,0.2);">Upload Invoice</button>
-            <a href="{{ url_for('dashboard') }}" class="se-nav-btn se-ghost">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('PO Requests', signout=True) %}<span class="sx-who">{{ username }}</span><button onclick="openInvoiceUploadModal()" class="btn btn-primary">Upload Invoice</button>{% endcall %}
 
     {% with messages = get_flashed_messages() %}
         {% if messages %}
@@ -14322,12 +14036,12 @@ function searchInTab(tabId, searchInputId) {
         {% endif %}
     {% endwith %}
 
-    <div class="search-card" style="background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%); color: white;">
-        <h2 style="color: white; margin-bottom: 15px;">📦 Bulk Invoice Upload (Auto-Process)</h2>
+    <div class="search-card" style="background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%); color: white;">
+        <h2 style="color: white; margin-bottom: 15px;">Bulk Invoice Upload (Auto-Process)</h2>
         <p style="margin-bottom: 15px; opacity: 0.95;">Upload a multi-page PDF with multiple invoices. System will extract invoice numbers, costs, match to POs, and split the PDF automatically.</p>
         <form id="bulk-upload-form" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-            <input type="file" id="bulk-pdf-input" accept=".pdf" style="flex: 1; min-width: 200px; padding: 12px; border: 2px solid white; border-radius: 5px; background: white; color: #333;">
-            <button type="button" onclick="uploadBulkPDF()" id="bulk-upload-btn" style="background: #28a745; color: white; padding: 12px 30px; border: none; border-radius: 5px; font-size: 16px; cursor: pointer; font-weight: bold;">📤 Process PDF</button>
+            <input type="file" id="bulk-pdf-input" accept=".pdf" style="flex: 1; min-width: 200px; padding: 12px; border: 2px solid white; border-radius: 5px; background: white; color: #101828;">
+            <button type="button" onclick="uploadBulkPDF()" id="bulk-upload-btn" style="background: #1F3FBF; color: white; padding: 12px 30px; border: none; border-radius:8px; font-size: 16px; cursor: pointer; font-weight:500;">Process PDF</button>
         </form>
         <div id="bulk-upload-status" style="margin-top: 15px; display: none;"></div>
     </div>
@@ -14352,52 +14066,52 @@ function searchInTab(tabId, searchInputId) {
     </div>
 
     <div class="tabs">
-        <button class="tab active" onclick="showTab('service-awaiting')">📱 Service - Awaiting ({{ stats.service_awaiting }})</button>
-        <button class="tab" onclick="showTab('service-invoiced')">📱 Service - Invoiced ({{ stats.service_invoiced }})</button>
-        <button class="tab" onclick="showTab('install-awaiting')">🔧 Install - Awaiting ({{ stats.install_awaiting }})</button>
-        <button class="tab" onclick="showTab('install-invoiced')">🔧 Install - Invoiced ({{ stats.install_invoiced }})</button>
+        <button class="tab active" onclick="showTab('service-awaiting')">Service - Awaiting ({{ stats.service_awaiting }})</button>
+        <button class="tab" onclick="showTab('service-invoiced')">Service - Invoiced ({{ stats.service_invoiced }})</button>
+        <button class="tab" onclick="showTab('install-awaiting')">Install - Awaiting ({{ stats.install_awaiting }})</button>
+        <button class="tab" onclick="showTab('install-invoiced')">Install - Invoiced ({{ stats.install_invoiced }})</button>
         {% if stats.legacy_awaiting > 0 or stats.legacy_invoiced > 0 %}
-            <button class="tab" onclick="showTab('legacy-awaiting')">📦 Legacy - Awaiting ({{ stats.legacy_awaiting }})</button>
-            <button class="tab" onclick="showTab('legacy-invoiced')">📦 Legacy - Invoiced ({{ stats.legacy_invoiced }})</button>
+            <button class="tab" onclick="showTab('legacy-awaiting')">Legacy - Awaiting ({{ stats.legacy_awaiting }})</button>
+            <button class="tab" onclick="showTab('legacy-invoiced')">Legacy - Invoiced ({{ stats.legacy_invoiced }})</button>
         {% endif %}
     </div>
 
     {# SERVICE - AWAITING INVOICE #}
     <div id="service-awaiting" class="tab-content active">
-    <div style="background: #f0f4ff; padding: 15px; border-radius: 5px; margin-bottom: 15px;">
+    <div style="background: #EEF2FD; padding: 15px; border-radius: 5px; margin-bottom: 15px;">
         <input type="text"
                id="search-service-awaiting"
-               placeholder="🔍 Search Service POs (PO#, tech, job, description, store)..."
+               placeholder="Search Service POs (PO#, tech, job, description, store)..."
                onkeyup="searchInTab('service-awaiting', 'search-service-awaiting')"
-               style="width: 100%; padding: 10px; border: 2px solid #007bff; border-radius: 5px; font-size: 14px;">
-        <div class="search-result-count" style="margin-top: 8px; color: #007bff; font-size: 13px; display: none;"></div>
+               style="width: 100%; padding: 10px; border: 2px solid #1F3FBF; border-radius: 5px; font-size: 14px;">
+        <div class="search-result-count" style="margin-top: 8px; color: #1F3FBF; font-size: 13px; display: none;"></div>
     </div>
 
     {% if service_awaiting_requests %}
         {% for req in service_awaiting_requests %}
             <div class="request-item" data-po-id="{{ req[0] }}">
-                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">🗑️ Delete</button>
-                <h3>📱 {{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
+                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">Delete</button>
+                <h3>{{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
                 <p><strong>Technician:</strong> {{ req[2] }} ({{ req[1] }})</p>
                 <p><strong>Job:</strong> {{ req[3] }}</p>
                 <p><strong>Description:</strong> {{ req[6] }}</p>
                 <p><strong>Requested:</strong> {{ req[8] }}</p>
                 <div class="invoice-upload-section">
-                    <h4>📄 Add Invoice Details</h4>
+                    <h4>Add Invoice Details</h4>
                     <form id="invoice-form-{{ req[0] }}" class="invoice-form">
                         <input type="text" name="invoice_number" placeholder="Invoice Number (Required)" required>
                         <input type="number" step="0.01" name="invoice_cost" placeholder="Total Cost (Required)" required>
                         <input type="text" name="jobber_invoice_number" placeholder="Jobber Invoice Number (Optional)">
-                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">📁 Choose File (Optional)</button>
+                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">Choose File (Optional)</button>
                         <input type="file" id="file-{{ req[0] }}" name="invoice" accept=".pdf,.jpg,.jpeg,.png" style="display: none;" onchange="updateFileLabel(this, {{ req[0] }})">
-                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #666; font-size: 13px;"></div>
-                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">💾 Save Invoice Details</button>
+                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #475467; font-size: 13px;"></div>
+                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">Save Invoice Details</button>
                     </form>
                 </div>
             </div>
         {% endfor %}
     {% else %}
-        <p style="color: #999; text-align: center; padding: 40px;">No Service POs awaiting invoices</p>
+        <p style="color: #667085; text-align: center; padding: 40px;">No Service POs awaiting invoices</p>
     {% endif %}
 </div>
 
@@ -14406,77 +14120,77 @@ function searchInTab(tabId, searchInputId) {
     {% if service_invoiced_requests %}
         {% for req in service_invoiced_requests %}
             <div class="request-item" data-po-id="{{ req[0] }}">
-                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">🗑️ Delete</button>
-                <button onclick="deleteInvoice({{ req[0] }})" class="delete-btn" style="right: 120px; background: #ff9800;">🗑️ Remove All Invoices</button>
-                <h3>📱 {{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
+                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">Delete</button>
+                <button onclick="deleteInvoice({{ req[0] }})" class="delete-btn" style="right: 120px; background: #1F3FBF;">Remove All Invoices</button>
+                <h3>{{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
                 <p><strong>Technician:</strong> {{ req[2] }} ({{ req[1] }})</p>
                 <p><strong>Job:</strong> {{ req[3] }}</p>
                 <p><strong>Description:</strong> {{ req[6] }}</p>
                 <p><strong>Requested:</strong> {{ req[8] }}</p>
                 <div class="invoices-container">
                     <button class="invoices-toggle" onclick="toggleInvoicesList({{ req[0] }})">
-                        <span>📄 Invoices (<span class="invoice-count" id="count-{{ req[0] }}">0</span>)</span>
+                        <span>Invoices (<span class="invoice-count" id="count-{{ req[0] }}">0</span>)</span>
                         <span id="toggle-icon-{{ req[0] }}">[▼]</span>
                     </button>
                     <div class="invoices-list" id="invoices-list-{{ req[0] }}">
-                        <div style="text-align: center; padding: 10px; color: #666;">Loading invoices...</div>
+                        <div style="text-align: center; padding: 10px; color: #475467;">Loading invoices...</div>
                     </div>
                 </div>
                 <div class="invoice-upload-section" style="margin-top: 15px;">
-                    <h4>➕ Add Another Invoice</h4>
+                    <h4>Add Another Invoice</h4>
                     <form id="invoice-form-{{ req[0] }}" class="invoice-form">
                         <input type="text" name="invoice_number" placeholder="Invoice Number (Required)" required>
                         <input type="number" step="0.01" name="invoice_cost" placeholder="Total Cost (Required)" required>
                         <input type="text" name="jobber_invoice_number" placeholder="Jobber Invoice Number (Optional)">
-                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">📁 Choose File (Optional)</button>
+                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">Choose File (Optional)</button>
                         <input type="file" id="file-{{ req[0] }}" name="invoice" accept=".pdf,.jpg,.jpeg,.png" style="display: none;" onchange="updateFileLabel(this, {{ req[0] }})">
-                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #666; font-size: 13px;"></div>
-                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">💾 Save Invoice</button>
+                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #475467; font-size: 13px;"></div>
+                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">Save Invoice</button>
                     </form>
                 </div>
             </div>
         {% endfor %}
     {% else %}
-        <p style="color: #999; text-align: center; padding: 40px;">No Service invoiced requests</p>
+        <p style="color: #667085; text-align: center; padding: 40px;">No Service invoiced requests</p>
     {% endif %}
 </div>
 
     {# INSTALL - AWAITING INVOICE #}
     <div id="install-awaiting" class="tab-content">
-    <div style="background: #f0f4ff; padding: 15px; border-radius: 5px; margin-bottom: 15px;">
+    <div style="background: #EEF2FD; padding: 15px; border-radius: 5px; margin-bottom: 15px;">
         <input type="text"
                id="search-install-awaiting"
-               placeholder="🔍 Search Install POs (PO#, tech, job, description, store)..."
+               placeholder="Search Install POs (PO#, tech, job, description, store)..."
                onkeyup="searchInTab('install-awaiting', 'search-install-awaiting')"
-               style="width: 100%; padding: 10px; border: 2px solid #28a745; border-radius: 5px; font-size: 14px;">
-        <div class="search-result-count" style="margin-top: 8px; color: #28a745; font-size: 13px; display: none;"></div>
+               style="width: 100%; padding: 10px; border: 2px solid #067647; border-radius: 5px; font-size: 14px;">
+        <div class="search-result-count" style="margin-top: 8px; color: #067647; font-size: 13px; display: none;"></div>
     </div>
 
     {% if install_awaiting_requests %}
         {% for req in install_awaiting_requests %}
             <div class="request-item" data-po-id="{{ req[0] }}">
-                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">🗑️ Delete</button>
-                <h3>🔧 {{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
+                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">Delete</button>
+                <h3>{{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
                 <p><strong>Technician:</strong> {{ req[2] }} ({{ req[1] }})</p>
                 <p><strong>Job:</strong> {{ req[3] }}</p>
                 <p><strong>Description:</strong> {{ req[6] }}</p>
                 <p><strong>Requested:</strong> {{ req[8] }}</p>
                 <div class="invoice-upload-section">
-                    <h4>📄 Add Invoice Details</h4>
+                    <h4>Add Invoice Details</h4>
                     <form id="invoice-form-{{ req[0] }}" class="invoice-form">
                         <input type="text" name="invoice_number" placeholder="Invoice Number (Required)" required>
                         <input type="number" step="0.01" name="invoice_cost" placeholder="Total Cost (Required)" required>
                         <input type="text" name="jobber_invoice_number" placeholder="Jobber Invoice Number (Optional)">
-                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">📁 Choose File (Optional)</button>
+                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">Choose File (Optional)</button>
                         <input type="file" id="file-{{ req[0] }}" name="invoice" accept=".pdf,.jpg,.jpeg,.png" style="display: none;" onchange="updateFileLabel(this, {{ req[0] }})">
-                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #666; font-size: 13px;"></div>
-                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">💾 Save Invoice Details</button>
+                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #475467; font-size: 13px;"></div>
+                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">Save Invoice Details</button>
                     </form>
                 </div>
             </div>
         {% endfor %}
     {% else %}
-        <p style="color: #999; text-align: center; padding: 40px;">No Install POs awaiting invoices</p>
+        <p style="color: #667085; text-align: center; padding: 40px;">No Install POs awaiting invoices</p>
     {% endif %}
 </div>
 
@@ -14485,78 +14199,78 @@ function searchInTab(tabId, searchInputId) {
     {% if install_invoiced_requests %}
         {% for req in install_invoiced_requests %}
             <div class="request-item" data-po-id="{{ req[0] }}">
-                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">🗑️ Delete</button>
-                <button onclick="deleteInvoice({{ req[0] }})" class="delete-btn" style="right: 120px; background: #ff9800;">🗑️ Remove All Invoices</button>
-                <h3>🔧 {{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
+                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">Delete</button>
+                <button onclick="deleteInvoice({{ req[0] }})" class="delete-btn" style="right: 120px; background: #1F3FBF;">Remove All Invoices</button>
+                <h3>{{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
                 <p><strong>Technician:</strong> {{ req[2] }} ({{ req[1] }})</p>
                 <p><strong>Job:</strong> {{ req[3] }}</p>
                 <p><strong>Description:</strong> {{ req[6] }}</p>
                 <p><strong>Requested:</strong> {{ req[8] }}</p>
                 <div class="invoices-container">
                     <button class="invoices-toggle" onclick="toggleInvoicesList({{ req[0] }})">
-                        <span>📄 Invoices (<span class="invoice-count" id="count-{{ req[0] }}">0</span>)</span>
+                        <span>Invoices (<span class="invoice-count" id="count-{{ req[0] }}">0</span>)</span>
                         <span id="toggle-icon-{{ req[0] }}">[▼]</span>
                     </button>
                     <div class="invoices-list" id="invoices-list-{{ req[0] }}">
-                        <div style="text-align: center; padding: 10px; color: #666;">Loading invoices...</div>
+                        <div style="text-align: center; padding: 10px; color: #475467;">Loading invoices...</div>
                     </div>
                 </div>
                 <div class="invoice-upload-section" style="margin-top: 15px;">
-                    <h4>➕ Add Another Invoice</h4>
+                    <h4>Add Another Invoice</h4>
                     <form id="invoice-form-{{ req[0] }}" class="invoice-form">
                         <input type="text" name="invoice_number" placeholder="Invoice Number (Required)" required>
                         <input type="number" step="0.01" name="invoice_cost" placeholder="Total Cost (Required)" required>
                         <input type="text" name="jobber_invoice_number" placeholder="Jobber Invoice Number (Optional)">
-                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">📁 Choose File (Optional)</button>
+                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">Choose File (Optional)</button>
                         <input type="file" id="file-{{ req[0] }}" name="invoice" accept=".pdf,.jpg,.jpeg,.png" style="display: none;" onchange="updateFileLabel(this, {{ req[0] }})">
-                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #666; font-size: 13px;"></div>
-                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">💾 Save Invoice</button>
+                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #475467; font-size: 13px;"></div>
+                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">Save Invoice</button>
                     </form>
                 </div>
             </div>
         {% endfor %}
     {% else %}
-        <p style="color: #999; text-align: center; padding: 40px;">No Install invoiced requests</p>
+        <p style="color: #667085; text-align: center; padding: 40px;">No Install invoiced requests</p>
     {% endif %}
 </div>
 
     {# LEGACY - AWAITING INVOICE (for backwards compatibility) #}
     {% if stats.legacy_awaiting > 0 %}
     <div id="legacy-awaiting" class="tab-content">
-    <div style="background: #f0f4ff; padding: 15px; border-radius: 5px; margin-bottom: 15px;">
+    <div style="background: #EEF2FD; padding: 15px; border-radius: 5px; margin-bottom: 15px;">
         <input type="text"
                id="search-legacy-awaiting"
-               placeholder="🔍 Search Legacy POs (PO#, tech, job, description, store)..."
+               placeholder="Search Legacy POs (PO#, tech, job, description, store)..."
                onkeyup="searchInTab('legacy-awaiting', 'search-legacy-awaiting')"
-               style="width: 100%; padding: 10px; border: 2px solid #fd7e14; border-radius: 5px; font-size: 14px;">
-        <div class="search-result-count" style="margin-top: 8px; color: #fd7e14; font-size: 13px; display: none;"></div>
+               style="width: 100%; padding: 10px; border: 2px solid #B54708; border-radius: 5px; font-size: 14px;">
+        <div class="search-result-count" style="margin-top: 8px; color: #B54708; font-size: 13px; display: none;"></div>
     </div>
 
     {% if legacy_awaiting_requests %}
         {% for req in legacy_awaiting_requests %}
             <div class="request-item" data-po-id="{{ req[0] }}">
-                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">🗑️ Delete</button>
-                <h3>📦 {{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
+                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">Delete</button>
+                <h3>{{ format_po_number(req[0], req[3]) }} - {{ req[3] }}</h3>
                 <p><strong>Technician:</strong> {{ req[2] }} ({{ req[1] }})</p>
                 <p><strong>Job:</strong> {{ req[3] }}</p>
                 <p><strong>Description:</strong> {{ req[6] }}</p>
                 <p><strong>Requested:</strong> {{ req[8] }}</p>
                 <div class="invoice-upload-section">
-                    <h4>📄 Add Invoice Details</h4>
+                    <h4>Add Invoice Details</h4>
                     <form id="invoice-form-{{ req[0] }}" class="invoice-form">
                         <input type="text" name="invoice_number" placeholder="Invoice Number (Required)" required>
                         <input type="number" step="0.01" name="invoice_cost" placeholder="Total Cost (Required)" required>
                         <input type="text" name="jobber_invoice_number" placeholder="Jobber Invoice Number (Optional)">
-                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">📁 Choose File (Optional)</button>
+                        <button type="button" onclick="document.getElementById('file-{{ req[0] }}').click()" class="file-button">Choose File (Optional)</button>
                         <input type="file" id="file-{{ req[0] }}" name="invoice" accept=".pdf,.jpg,.jpeg,.png" style="display: none;" onchange="updateFileLabel(this, {{ req[0] }})">
-                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #666; font-size: 13px;"></div>
-                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">💾 Save Invoice Details</button>
+                        <div id="file-label-{{ req[0] }}" style="margin-top: 8px; color: #475467; font-size: 13px;"></div>
+                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">Save Invoice Details</button>
                     </form>
                 </div>
             </div>
         {% endfor %}
     {% else %}
-        <p style="color: #999; text-align: center; padding: 40px;">No Legacy POs awaiting invoices</p>
+        <p style="color: #667085; text-align: center; padding: 40px;">No Legacy POs awaiting invoices</p>
     {% endif %}
 </div>
     {% endif %}
@@ -14567,41 +14281,41 @@ function searchInTab(tabId, searchInputId) {
     {% if legacy_invoiced_requests %}
         {% for req in legacy_invoiced_requests %}
             <div class="request-item" data-po-id="{{ req[0] }}">
-                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">🗑️ Delete</button>
-                <button onclick="deleteInvoice({{ req[0] }})" class="delete-btn" style="right: 120px; background: #ff9800;">🗑️ Remove Invoice</button>
-                <h3>📦 {{ format_po_number(req[0], req[3]) }} - {{ req[3] }} - ${{ "%.2f"|format((req[inv_cost_idx]|float(0) if req[inv_cost_idx] else 0) if req|length > inv_cost_idx else 0) }}</h3>
+                <button onclick="deleteRequest({{ req[0] }})" class="delete-btn">Delete</button>
+                <button onclick="deleteInvoice({{ req[0] }})" class="delete-btn" style="right: 120px; background: #1F3FBF;">Remove Invoice</button>
+                <h3>{{ format_po_number(req[0], req[3]) }} - {{ req[3] }} - ${{ "%.2f"|format((req[inv_cost_idx]|float(0) if req[inv_cost_idx] else 0) if req|length > inv_cost_idx else 0) }}</h3>
                 <p><strong>Technician:</strong> {{ req[2] }} ({{ req[1] }})</p>
                 <p><strong>Job:</strong> {{ req[3] }}</p>
                 <p><strong>Description:</strong> {{ req[6] }}</p>
                 <p><strong>Requested:</strong> {{ req[8] }}</p>
                 <div class="invoice-data">
-                    <h4>📄 Invoice Details</h4>
+                    <h4>Invoice Details</h4>
                     <p><strong>Invoice Number:</strong> {{ req[inv_number_idx] if req|length > inv_number_idx else 'Not entered' }}</p>
                     <p><strong>Total Cost:</strong> ${{ req[inv_cost_idx] if req|length > inv_cost_idx else '0.00' }}</p>
                     <p><strong>Entered:</strong> {{ req[inv_upload_idx] if req|length > inv_upload_idx else 'N/A' }}</p>
                     {% if req[inv_filename_idx] and req[inv_filename_idx] != 'MANUAL_ENTRY' %}
-                        <p><strong>File:</strong> <a href="{{ url_for('view_invoice', filename=req[inv_filename_idx]) }}" target="_blank" style="color: #1A5FA6; text-decoration: underline;">📄 View Invoice PDF</a></p>
+                        <p><strong>File:</strong> <a href="{{ url_for('view_invoice', filename=req[inv_filename_idx]) }}" target="_blank" style="color: #1F3FBF; text-decoration: underline;">View Invoice PDF</a></p>
                     {% else %}
-                        <p><strong>File:</strong> <span style="color: #666;">No file attached (manual entry)</span></p>
+                        <p><strong>File:</strong> <span style="color: #475467;">No file attached (manual entry)</span></p>
                     {% endif %}
                 </div>
                 <div class="invoice-upload-section" style="margin-top: 15px;">
-                    <h4>✏️ Edit Invoice Details</h4>
+                    <h4>Edit Invoice Details</h4>
                     <form id="invoice-form-{{ req[0] }}" class="invoice-form">
                         <input type="text" name="invoice_number" placeholder="Invoice Number" value="{{ req[inv_number_idx] if req|length > inv_number_idx else '' }}" required>
                         <input type="number" step="0.01" name="invoice_cost" placeholder="Total Cost" value="{{ req[inv_cost_idx] if req|length > inv_cost_idx else '' }}" required>
                         <input type="text" name="jobber_invoice_number" placeholder="Jobber Invoice Number (Optional)" value="{{ req[jobber_invoice_idx] if jobber_invoice_idx and req|length > jobber_invoice_idx else '' }}">
                         <div id="dropzone-{{ req[0] }}" class="dropzone">
-                            <p>📎 Replace invoice file (optional)</p>
+                            <p>Replace invoice file (optional)</p>
                         </div>
                         <input type="file" id="file-{{ req[0] }}" name="invoice" accept=".pdf,.jpg,.jpeg,.png" style="display: none;">
-                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">💾 Update Invoice Details</button>
+                        <button type="button" onclick="uploadInvoice({{ req[0] }})" class="upload-invoice-btn">Update Invoice Details</button>
                     </form>
                 </div>
             </div>
         {% endfor %}
     {% else %}
-        <p style="color: #999; text-align: center; padding: 40px;">No Legacy invoiced requests</p>
+        <p style="color: #667085; text-align: center; padding: 40px;">No Legacy invoiced requests</p>
     {% endif %}
 </div>
     {% endif %}
@@ -14610,34 +14324,34 @@ function searchInTab(tabId, searchInputId) {
     <div id="invoice-upload-modal" class="modal" onclick="if(event.target === this) closeInvoiceUploadModal()">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>📄 Upload Invoice & Auto-Match PO</h2>
+                <h2>Upload Invoice & Auto-Match PO</h2>
                 <button class="modal-close" onclick="closeInvoiceUploadModal()">✕</button>
             </div>
 
-            <p style="color: #666; margin-bottom: 15px;">📌 <strong>How it works:</strong> Upload an invoice file and the system will automatically extract the PO number from it and match it to your PO database. You can also add multiple invoices to the same PO.</p>
+            <p style="color: #475467; margin-bottom: 15px;"><strong>How it works:</strong> Upload an invoice file and the system will automatically extract the PO number from it and match it to your PO database. You can also add multiple invoices to the same PO.</p>
 
             <div id="invoice-upload-dropzone" class="invoice-upload-dropzone">
-                <div class="big-icon">📁</div>
+                <div class="big-icon"><svg class="sx-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg></div>
                 <p><strong>Click to select file or drag & drop here</strong></p>
-                <p style="font-size: 12px; color: #999;">Supported formats: PDF, JPG, PNG</p>
-                <p style="font-size: 11px; color: #999; margin-top: 5px;">The system will look for PO numbers like: <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">S-1</code>, <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">I-123</code>, <code style="background: #f0f0f0; padding: 2px 4px; border-radius: 3px;">PO: S-5</code></p>
+                <p style="font-size: 12px; color: #667085;">Supported formats: PDF, JPG, PNG</p>
+                <p style="font-size: 11px; color: #667085; margin-top: 5px;">The system will look for PO numbers like: <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">S-1</code>, <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">I-123</code>, <code style="background: #F7F8FA; padding: 2px 4px; border-radius: 3px;">PO: S-5</code></p>
             </div>
 
             <input type="file" id="invoice-file-input" accept=".pdf,.jpg,.jpeg,.png">
 
             <div id="matching-results" class="matching-results" style="display: none;"></div>
 
-            <div id="invoice-details-section" style="margin-top: 20px; padding-top: 15px; border-top: 1px solid #e0e0e0; display: none;">
-                <h4 style="margin-bottom: 10px;">📋 Invoice Details</h4>
-                <input type="text" id="invoice-number-input" placeholder="Invoice Number (Required)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 5px;">
-                <input type="number" id="invoice-cost-input" placeholder="Invoice Cost (Required)" step="0.01" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 5px;">
-                <input type="text" id="jobber-invoice-input" placeholder="Jobber Invoice Number (Optional)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 5px;">
-                <p style="font-size: 12px; color: #666; margin-top: 10px;">ℹ️ Selected PO: <strong id="selected-po-display"></strong></p>
+            <div id="invoice-details-section" style="margin-top: 20px; padding-top: 15px; border-top: 1px solid #E4E7EC; display: none;">
+                <h4 style="margin-bottom: 10px;">Invoice Details</h4>
+                <input type="text" id="invoice-number-input" placeholder="Invoice Number (Required)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #E4E7EC; border-radius: 5px;">
+                <input type="number" id="invoice-cost-input" placeholder="Invoice Cost (Required)" step="0.01" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #E4E7EC; border-radius: 5px;">
+                <input type="text" id="jobber-invoice-input" placeholder="Jobber Invoice Number (Optional)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #E4E7EC; border-radius: 5px;">
+                <p style="font-size: 12px; color: #475467; margin-top: 10px;">ℹ️ Selected PO: <strong id="selected-po-display"></strong></p>
             </div>
 
             <div class="modal-actions">
                 <button class="secondary-btn" onclick="closeInvoiceUploadModal()">Cancel</button>
-                <button class="primary-btn" id="submit-invoice-btn" onclick="submitInvoiceUpload()" style="display: none;">💾 Save Invoice</button>
+                <button class="primary-btn" id="submit-invoice-btn" onclick="submitInvoiceUpload()" style="display: none;">Save Invoice</button>
             </div>
         </div>
     </div>
@@ -14647,29 +14361,27 @@ function searchInTab(tabId, searchInputId) {
 '''
 REGISTER_TEMPLATE = '''
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head>
     <title>Create Account — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
-        :root { --brand:#2563EB; --brand-dark:#1D4ED8; --brand-light:#EFF6FF; --brand-glow:rgba(37,99,235,.3); --se-green:#2563EB; --se-green-dark:#1D4ED8; --bg-page:#F8FAFC; --bg-card:#FFFFFF; --border:#E2E8F0; --text-primary:#0F172A; --text-secondary:#475569; --text-muted:#94A3B8; --se-bg:#F8FAFC; --se-border:#E2E8F0; --se-text:#0F172A; --se-muted:#64748B; }
+        :root { --brand:#1F3FBF; --brand-dark:#1F3FBF; --brand-light:#EEF2FD; --brand-glow:rgba(31,63,191,.18); --se-green:#1F3FBF; --se-green-dark:#1F3FBF; --bg-page:#F7F8FA; --bg-card:#FFFFFF; --border:#E4E7EC; --text-primary:#101828; --text-secondary:#475467; --text-muted:#667085; --se-bg:#F7F8FA; --se-border:#E4E7EC; --se-text:#101828; --se-muted:#475467; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family:'Inter',Arial,sans-serif; background:linear-gradient(160deg,#081F3D 0%,#0C2E4E 100%); min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; }
+        body { font-family:'Inter',Arial,sans-serif; background:linear-gradient(160deg,#18329B 0%,#18329B 100%); min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; }
         .wrap { width:100%; max-width:460px; }
         .logo-block { text-align:center; margin-bottom:24px; }
         .logo-block img { max-height:60px; max-width:240px; object-fit:contain; }
         .logo-txt { display:none; flex-direction:column; align-items:center; gap:4px; }
         .logo-txt .co { font-size:20px; font-weight:700; color:#fff; }
-        .logo-txt hr { width:36px; border:none; border-top:2px solid #C49A1A; margin:2px auto; }
+        .logo-txt hr { width:36px; border:none; border-top:2px solid #B54708; margin:2px auto; }
         .card { background:#fff; border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,0.35); overflow:hidden; }
         .card-header { background:var(--se-green); padding:22px 32px 18px; text-align:center; }
         .card-header h1 { font-size:20px; font-weight:700; color:#fff; margin-bottom:3px; }
         .card-header p { font-size:13px; color:rgba(255,255,255,0.75); }
         .card-body { padding:28px 32px 24px; }
-        .alert-error { background:#FEF2F2; border:1px solid #FECACA; color:#B91C1C; padding:11px 14px; border-radius:7px; margin-bottom:18px; font-size:14px; }
-        .alert-success { background:#F0FDF4; border:1px solid #BBF7D0; color:#166534; padding:11px 14px; border-radius:7px; margin-bottom:18px; font-size:14px; }
+        .alert-error { background:#FEF3F2; border:1px solid #FECDCA; color:#B42318; padding:11px 14px; border-radius:7px; margin-bottom:18px; font-size:14px; }
+        .alert-success { background:#ECFDF3; border:1px solid #ABEFC6; color:#067647; padding:11px 14px; border-radius:7px; margin-bottom:18px; font-size:14px; }
         .fg { margin-bottom:18px; }
         .fg label { display:block; margin-bottom:8px; color:var(--se-text); font-size:15px; font-weight:600; }
         .fg input { width:100%; padding:13px 14px; border:1.5px solid var(--se-border); border-radius:7px; font-size:16px; font-family:inherit; color:var(--se-text); background:var(--se-bg); transition:border-color .2s,box-shadow .2s; }
@@ -14719,9 +14431,7 @@ REGISTER_TEMPLATE = '''
 <body>
     <div class="wrap">
         <div class="logo-block">
-            <img src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; document.querySelector('.logo-txt').style.display='flex';">
+            <img src="/ui/logo.png" alt="Stahlman-England">
             <div class="logo-txt">
                 <span class="co">Stahlman-England</span>
                 <hr>
@@ -14763,101 +14473,74 @@ REGISTER_TEMPLATE = '''
 
 ACTIVITY_LOG_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Activity Log — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #0D1F35; font-size: 22px; font-weight: 700; }
+        h1 { color: #18329B; font-size: 22px; font-weight: 700; }
         .btn {
             padding: 10px 20px; border-radius: 5px; text-decoration: none;
             font-weight: bold; font-size: 14px; border: none; cursor: pointer;
         }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-danger { background: #B42318; color: white; }
         .card {
             background: white; padding: 20px; border-radius: 10px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px;
         }
         .filter-controls {
-            background: #f0f4ff; padding: 15px; border-radius: 5px;
+            background: #EEF2FD; padding: 15px; border-radius: 5px;
             margin-bottom: 20px; display: flex; gap: 10px; flex-wrap: wrap;
         }
         .filter-controls input, .filter-controls select {
-            padding: 8px; border: 2px solid #1A5FA6; border-radius: 5px;
+            padding: 8px; border: 2px solid #1F3FBF; border-radius: 5px;
             font-size: 14px;
         }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
-        th { background: #1A5FA6; color: white; font-weight: bold; }
-        tr:hover { background: #f5f5f5; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
+        th { background: #1F3FBF; color: white; font-weight: bold; }
+        tr:hover { background: #F7F8FA; }
         .action-badge {
             padding: 5px 10px; border-radius: 20px; font-size: 12px;
             font-weight: bold; display: inline-block;
         }
-        .action-approved { background: #28a745; color: white; }
-        .action-denied { background: #dc3545; color: white; }
-        .action-login { background: #17a2b8; color: white; }
-        .action-registered { background: #1A5FA6; color: white; }
-        .action-bulk { background: #ffc107; color: #000; }
+        .action-approved { background: #067647; color: white; }
+        .action-denied { background: #B42318; color: white; }
+        .action-login { background: #1F3FBF; color: white; }
+        .action-registered { background: #1F3FBF; color: white; }
+        .action-bulk { background: #FDB022; color: #000; }
 
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -14895,27 +14578,10 @@ ACTIVITY_LOG_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <a href="{{ url_for('office_dashboard') }}" class="se-nav-btn se-ghost">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('Activity Log', back=url_for('office_dashboard'), back_label='POs', signout=True) %}{% endcall %}
 
     <div class="card">
-        <h2 style="color: #1A5FA6; margin-bottom: 15px;">Filter Activity</h2>
+        <h2 style="color: #1F3FBF; margin-bottom: 15px;">Filter Activity</h2>
         <form method="GET" class="filter-controls">
             <input type="text" name="filter_user" placeholder="Filter by user..." value="{{ filter_user }}">
             <select name="filter_action">
@@ -14930,7 +14596,7 @@ ACTIVITY_LOG_TEMPLATE = '''
     </div>
 
     <div class="card">
-        <h2 style="color: #1A5FA6; margin-bottom: 20px;">Recent Activity (Last 500 entries)</h2>
+        <h2 style="color: #1F3FBF; margin-bottom: 20px;">Recent Activity (Last 500 entries)</h2>
         <table>
             <thead>
                 <tr>
@@ -14969,31 +14635,29 @@ ACTIVITY_LOG_TEMPLATE = '''
 
 ADMIN_USERS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>User Management - Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -15002,7 +14666,7 @@ ADMIN_USERS_TEMPLATE = '''
         }
         body {
             font-family: 'Segoe UI', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             padding: 20px;
         }
@@ -15019,7 +14683,7 @@ ADMIN_USERS_TEMPLATE = '''
             gap: 15px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             font-size: 28px;
             display: flex;
             align-items: center;
@@ -15041,25 +14705,25 @@ ADMIN_USERS_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-primary {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
         }
-        .btn-primary:hover { background: #0F3D6E; }
+        .btn-primary:hover { background: #18329B; }
         .btn-secondary {
-            background: #6c757d;
+            background: #475467;
             color: white;
         }
-        .btn-secondary:hover { background: #5a6268; }
+        .btn-secondary:hover { background: #475467; }
         .btn-danger {
-            background: #dc3545;
+            background: #B42318;
             color: white;
         }
-        .btn-danger:hover { background: #c82333; }
+        .btn-danger:hover { background: #B42318; }
         .btn-success {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
         }
-        .btn-success:hover { background: #218838; }
+        .btn-success:hover { background: #1F3FBF; }
         .container {
             background: white;
             padding: 30px;
@@ -15074,14 +14738,14 @@ ADMIN_USERS_TEMPLATE = '''
             margin-bottom: 20px;
         }
         .success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #ECFDF3;
+            color: #067647;
+            border: 1px solid #ABEFC6;
         }
         .error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            background: #FEF3F2;
+            color: #B42318;
+            border: 1px solid #FECDCA;
         }
         table {
             width: 100%;
@@ -15089,7 +14753,7 @@ ADMIN_USERS_TEMPLATE = '''
             margin-top: 20px;
         }
         th {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
             padding: 15px;
             text-align: left;
@@ -15097,9 +14761,9 @@ ADMIN_USERS_TEMPLATE = '''
         }
         td {
             padding: 15px;
-            border-bottom: 1px solid #ddd;
+            border-bottom: 1px solid #E4E7EC;
         }
-        tr:hover { background: #f8f9fa; }
+        tr:hover { background: #F7F8FA; }
         .role-badge {
             padding: 5px 12px;
             border-radius: 20px;
@@ -15107,19 +14771,19 @@ ADMIN_USERS_TEMPLATE = '''
             font-weight: bold;
             display: inline-block;
         }
-        .role-admin { background: #dc3545; color: white; }
-        .role-office { background: #28a745; color: white; }
-        .role-technician { background: #007bff; color: white; }
+        .role-admin { background: #B42318; color: white; }
+        .role-office { background: #067647; color: white; }
+        .role-technician { background: #1F3FBF; color: white; }
         .action-buttons {
             display: flex;
             gap: 10px;
         }
         .user-count {
-            background: #e7f3ff;
+            background: #EEF2FD;
             padding: 15px;
             border-radius: 5px;
             margin-bottom: 20px;
-            color: #0066cc;
+            color: #1F3FBF;
             font-weight: bold;
         }
         .delete-form {
@@ -15167,13 +14831,7 @@ ADMIN_USERS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>👥 User Management</h1>
-        <div class="header-buttons">
-            <a href="{{ url_for('admin_create_user') }}" class="btn btn-success">+ Create New User</a>
-            <a href="{{ url_for('admin_dashboard') }}" class="btn btn-secondary">← Back to Dashboard</a>
-        </div>
-    </div>
+    {% call topbar('User Management', back=url_for('admin_dashboard'), back_label='Administration', signout=True) %}<a href="{{ url_for('admin_create_user') }}" class="btn btn-primary">Create New User</a>{% endcall %}
 
     <div class="container">
         {% with messages = get_flashed_messages() %}
@@ -15187,7 +14845,7 @@ ADMIN_USERS_TEMPLATE = '''
         {% endwith %}
 
         <div class="user-count">
-            📊 Total Users: {{ users|length }}
+            Total Users: {{ users|length }}
         </div>
 
         <table>
@@ -15220,14 +14878,14 @@ ADMIN_USERS_TEMPLATE = '''
                     <td>
                         <div class="action-buttons">
                             <a href="{{ url_for('admin_edit_user', user_id=user[0]) }}"
-                               class="btn btn-primary">✏️ Edit</a>
+                               class="btn btn-primary">Edit</a>
                             {% if user[1] != session['username'] %}
                             <form method="POST" action="{{ url_for('admin_delete_user', user_id=user[0]) }}"
                                   class="delete-form"
                                   onsubmit="return confirm('Are you sure you want to delete user {{ user[1] }}?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button type="submit" class="btn btn-danger">🗑️ Delete</button>
+                                <button type="submit" class="btn btn-danger">Delete</button>
                             </form>
                             {% endif %}
                         </div>
@@ -15243,31 +14901,29 @@ ADMIN_USERS_TEMPLATE = '''
 
 ADMIN_EDIT_USER_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Edit User - Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -15276,7 +14932,7 @@ ADMIN_EDIT_USER_TEMPLATE = '''
         }
         body {
             font-family: 'Inter', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             display: flex;
             align-items: center;
@@ -15292,12 +14948,12 @@ ADMIN_EDIT_USER_TEMPLATE = '''
             max-width: 500px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 10px;
             font-size: 28px;
         }
         .subtitle {
-            color: #666;
+            color: #475467;
             margin-bottom: 30px;
         }
         .form-group {
@@ -15306,19 +14962,19 @@ ADMIN_EDIT_USER_TEMPLATE = '''
         label {
             display: block;
             margin-bottom: 5px;
-            color: #555;
+            color: #475467;
             font-weight: bold;
         }
         input, select {
             width: 100%;
             padding: 12px;
-            border: 2px solid #ddd;
+            border: 2px solid #E4E7EC;
             border-radius: 5px;
             font-size: 16px;
         }
         input:focus, select:focus {
             outline: none;
-            border-color: #1A5FA6;
+            border-color: #1F3FBF;
         }
         .btn {
             padding: 12px 24px;
@@ -15332,30 +14988,30 @@ ADMIN_EDIT_USER_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-primary {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
             width: 100%;
         }
-        .btn-primary:hover { background: #0F3D6E; }
+        .btn-primary:hover { background: #18329B; }
         .btn-secondary {
-            background: #6c757d;
+            background: #475467;
             color: white;
             margin-top: 10px;
             text-align: center;
             width: 100%;
         }
-        .btn-secondary:hover { background: #5a6268; }
+        .btn-secondary:hover { background: #475467; }
         .error {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
             padding: 12px;
             border-radius: 5px;
             margin-bottom: 20px;
-            border: 1px solid #f5c6cb;
+            border: 1px solid #FECDCA;
         }
         .note {
-            background: #fff3cd;
-            color: #856404;
+            background: #FFFAEB;
+            color: #B54708;
             padding: 10px;
             border-radius: 5px;
             font-size: 14px;
@@ -15398,8 +15054,9 @@ ADMIN_EDIT_USER_TEMPLATE = '''
     </script>
 </head>
 <body>
+    {% call topbar('Edit User', back=url_for('admin_users'), back_label='Users', signout=True) %}{% endcall %}
     <div class="container">
-        <h1>✏️ Edit User</h1>
+        <h2>Edit User</h2>
         <p class="subtitle">Update user information</p>
 
         {% with messages = get_flashed_messages() %}
@@ -15421,7 +15078,7 @@ ADMIN_EDIT_USER_TEMPLATE = '''
             <div class="form-group">
                 <label>Password</label>
                 <input type="password" name="password" placeholder="Leave blank to keep current">
-                <div class="note">⚠️ Only enter a password if you want to change it</div>
+                <div class="note">Only enter a password if you want to change it</div>
             </div>
 
             <div class="form-group">
@@ -15443,7 +15100,7 @@ ADMIN_EDIT_USER_TEMPLATE = '''
                 <input type="text" name="full_name" value="{{ user[4] or '' }}" required>
             </div>
 
-            <button type="submit" class="btn btn-primary">💾 Save Changes</button>
+            <button type="submit" class="btn btn-primary">Save Changes</button>
             <a href="{{ url_for('admin_users') }}" class="btn btn-secondary">Cancel</a>
         </form>
     </div>
@@ -15453,31 +15110,29 @@ ADMIN_EDIT_USER_TEMPLATE = '''
 
 ADMIN_CREATE_USER_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Create User - Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -15486,7 +15141,7 @@ ADMIN_CREATE_USER_TEMPLATE = '''
         }
         body {
             font-family: 'Inter', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             display: flex;
             align-items: center;
@@ -15502,12 +15157,12 @@ ADMIN_CREATE_USER_TEMPLATE = '''
             max-width: 500px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 10px;
             font-size: 28px;
         }
         .subtitle {
-            color: #666;
+            color: #475467;
             margin-bottom: 30px;
         }
         .form-group {
@@ -15516,19 +15171,19 @@ ADMIN_CREATE_USER_TEMPLATE = '''
         label {
             display: block;
             margin-bottom: 5px;
-            color: #555;
+            color: #475467;
             font-weight: bold;
         }
         input, select {
             width: 100%;
             padding: 12px;
-            border: 2px solid #ddd;
+            border: 2px solid #E4E7EC;
             border-radius: 5px;
             font-size: 16px;
         }
         input:focus, select:focus {
             outline: none;
-            border-color: #1A5FA6;
+            border-color: #1F3FBF;
         }
         .btn {
             padding: 12px 24px;
@@ -15542,26 +15197,26 @@ ADMIN_CREATE_USER_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-success {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
             width: 100%;
         }
-        .btn-success:hover { background: #218838; }
+        .btn-success:hover { background: #1F3FBF; }
         .btn-secondary {
-            background: #6c757d;
+            background: #475467;
             color: white;
             margin-top: 10px;
             text-align: center;
             width: 100%;
         }
-        .btn-secondary:hover { background: #5a6268; }
+        .btn-secondary:hover { background: #475467; }
         .error {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
             padding: 12px;
             border-radius: 5px;
             margin-bottom: 20px;
-            border: 1px solid #f5c6cb;
+            border: 1px solid #FECDCA;
         }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -15600,8 +15255,9 @@ ADMIN_CREATE_USER_TEMPLATE = '''
     </script>
 </head>
 <body>
+    {% call topbar('Create New User', back=url_for('admin_users'), back_label='Users', signout=True) %}{% endcall %}
     <div class="container">
-        <h1>➕ Create New User</h1>
+        <h2>Create New User</h2>
         <p class="subtitle">Add a new user to the system</p>
 
         {% with messages = get_flashed_messages() %}
@@ -15644,7 +15300,7 @@ ADMIN_CREATE_USER_TEMPLATE = '''
                 <input type="text" name="full_name" required>
             </div>
 
-            <button type="submit" class="btn btn-success">✓ Create User</button>
+            <button type="submit" class="btn btn-success">Create User</button>
             <a href="{{ url_for('admin_users') }}" class="btn btn-secondary">Cancel</a>
         </form>
     </div>
@@ -15877,31 +15533,29 @@ def admin_create_user():
 
 ADMIN_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Admin Dashboard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -15910,7 +15564,7 @@ ADMIN_DASHBOARD_TEMPLATE = '''
         }
         body {
             font-family: 'Segoe UI', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             padding: 20px;
         }
@@ -15926,15 +15580,15 @@ ADMIN_DASHBOARD_TEMPLATE = '''
             flex-wrap: wrap;
         }
         h1 {
-            color: #333;
+            color: #101828;
             font-size: 28px;
         }
         .user-info {
-            color: #666;
+            color: #475467;
             font-size: 14px;
         }
         .logout-btn {
-            background: #dc3545;
+            background: #B42318;
             color: white;
             padding: 10px 20px;
             border-radius: 5px;
@@ -15961,11 +15615,11 @@ ADMIN_DASHBOARD_TEMPLATE = '''
         .stat-value {
             font-size: 36px;
             font-weight: bold;
-            color: #1A5FA6;
+            color: #1F3FBF;
             margin-bottom: 5px;
         }
         .stat-label {
-            color: #666;
+            color: #475467;
             font-size: 14px;
         }
         .action-grid {
@@ -15981,7 +15635,7 @@ ADMIN_DASHBOARD_TEMPLATE = '''
             box-shadow: 0 2px 10px rgba(0,0,0,0.1);
             text-align: center;
             text-decoration: none;
-            color: #333;
+            color: #101828;
             transition: transform 0.3s, box-shadow 0.3s;
         }
         .action-card:hover {
@@ -15993,7 +15647,7 @@ ADMIN_DASHBOARD_TEMPLATE = '''
             margin-bottom: 15px;
         }
         .action-card h3 {
-            color: #1A5FA6;
+            color: #1F3FBF;
             margin-bottom: 10px;
         }
         .recent-activity {
@@ -16004,45 +15658,20 @@ ADMIN_DASHBOARD_TEMPLATE = '''
         }
         .activity-item {
             padding: 15px;
-            border-bottom: 1px solid #eee;
+            border-bottom: 1px solid #E4E7EC;
         }
         .activity-item:last-child {
             border-bottom: none;
         }
         .activity-time {
-            color: #999;
+            color: #667085;
             font-size: 12px;
         }
         .activity-action {
             font-weight: bold;
-            color: #1A5FA6;
+            color: #1F3FBF;
         }
 
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -16080,43 +15709,26 @@ ADMIN_DASHBOARD_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <span style="color:rgba(255,255,255,0.8);font-size:13px;">{{ session['username'] }}</span>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('Administration', signout=True) %}<span class="sx-who">{{ session["username"] }}</span>{% endcall %}
 
     <div class="dashboard-grid">
         <div class="stat-card">
-            <div class="stat-icon">👥</div>
+            <div class="stat-icon">{{ icon('users') }}</div>
             <div class="stat-value">{{ stats['total_users'] }}</div>
             <div class="stat-label">Total Users</div>
         </div>
         <div class="stat-card">
-            <div class="stat-icon">📋</div>
+            <div class="stat-icon">{{ icon('po') }}</div>
             <div class="stat-value">{{ stats['total_pos'] }}</div>
             <div class="stat-label">Total PO Requests</div>
         </div>
         <div class="stat-card">
-            <div class="stat-icon">⏳</div>
+            <div class="stat-icon">{{ icon('clock') }}</div>
             <div class="stat-value">{{ stats['pending_pos'] }}</div>
             <div class="stat-label">Pending POs</div>
         </div>
         <div class="stat-card">
-            <div class="stat-icon">💼</div>
+            <div class="stat-icon">{{ icon('briefcase') }}</div>
             <div class="stat-value">{{ stats['active_jobs'] }}</div>
             <div class="stat-label">Active Jobs</div>
         </div>
@@ -16124,29 +15736,29 @@ ADMIN_DASHBOARD_TEMPLATE = '''
 
     <div class="action-grid">
         <a href="{{ url_for('admin_users') }}" class="action-card">
-            <div class="action-icon">👥</div>
+            <div class="action-icon">{{ icon('users') }}</div>
             <h3>User Management</h3>
             <p>View, edit, create, and delete user accounts</p>
-            <p style="margin-top:10px; color:#999;">{{ stats['tech_count'] }} Techs | {{ stats['office_count'] }} Office | {{ stats['admin_count'] }} Admins</p>
+            <p style="margin-top:10px; color:#667085;">{{ stats['tech_count'] }} Techs | {{ stats['office_count'] }} Office | {{ stats['admin_count'] }} Admins</p>
         </a>
 
         <a href="{{ url_for('office_dashboard') }}" class="action-card">
-            <div class="action-icon">📋</div>
+            <div class="action-icon">{{ icon('po') }}</div>
             <h3>PO Requests</h3>
             <p>View and manage all purchase orders</p>
-            <p style="margin-top:10px; color:#999;">{{ stats['approved_pos'] }} Approved</p>
+            <p style="margin-top:10px; color:#667085;">{{ stats['approved_pos'] }} Approved</p>
         </a>
 
         <a href="{{ url_for('activity_log') }}" class="action-card">
-            <div class="action-icon">📊</div>
+            <div class="action-icon">{{ icon('chart') }}</div>
             <h3>Activity Log</h3>
             <p>View system activity and audit trail</p>
-            <p style="margin-top:10px; color:#999;">{{ stats['total_logs'] }} Log Entries</p>
+            <p style="margin-top:10px; color:#667085;">{{ stats['total_logs'] }} Log Entries</p>
         </a>
     </div>
 
     <div class="recent-activity">
-        <h2 style="margin-bottom: 20px; color: #333;">📈 Recent Activity</h2>
+        <h2 style="margin-bottom: 20px; color: #101828;">Recent Activity</h2>
         {% for activity in recent_activity %}
         <div class="activity-item">
             <div class="activity-action">{{ activity[1] }}</div>
@@ -16161,31 +15773,29 @@ ADMIN_DASHBOARD_TEMPLATE = '''
 
 ADMIN_USERS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>User Management - Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -16194,7 +15804,7 @@ ADMIN_USERS_TEMPLATE = '''
         }
         body {
             font-family: 'Segoe UI', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             padding: 20px;
         }
@@ -16211,7 +15821,7 @@ ADMIN_USERS_TEMPLATE = '''
             gap: 15px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             font-size: 28px;
             display: flex;
             align-items: center;
@@ -16233,25 +15843,25 @@ ADMIN_USERS_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-primary {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
         }
-        .btn-primary:hover { background: #0F3D6E; }
+        .btn-primary:hover { background: #18329B; }
         .btn-secondary {
-            background: #6c757d;
+            background: #475467;
             color: white;
         }
-        .btn-secondary:hover { background: #5a6268; }
+        .btn-secondary:hover { background: #475467; }
         .btn-danger {
-            background: #dc3545;
+            background: #B42318;
             color: white;
         }
-        .btn-danger:hover { background: #c82333; }
+        .btn-danger:hover { background: #B42318; }
         .btn-success {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
         }
-        .btn-success:hover { background: #218838; }
+        .btn-success:hover { background: #1F3FBF; }
         .container {
             background: white;
             padding: 30px;
@@ -16266,14 +15876,14 @@ ADMIN_USERS_TEMPLATE = '''
             margin-bottom: 20px;
         }
         .success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #ECFDF3;
+            color: #067647;
+            border: 1px solid #ABEFC6;
         }
         .error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            background: #FEF3F2;
+            color: #B42318;
+            border: 1px solid #FECDCA;
         }
         table {
             width: 100%;
@@ -16281,7 +15891,7 @@ ADMIN_USERS_TEMPLATE = '''
             margin-top: 20px;
         }
         th {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
             padding: 15px;
             text-align: left;
@@ -16289,9 +15899,9 @@ ADMIN_USERS_TEMPLATE = '''
         }
         td {
             padding: 15px;
-            border-bottom: 1px solid #ddd;
+            border-bottom: 1px solid #E4E7EC;
         }
-        tr:hover { background: #f8f9fa; }
+        tr:hover { background: #F7F8FA; }
         .role-badge {
             padding: 5px 12px;
             border-radius: 20px;
@@ -16299,19 +15909,19 @@ ADMIN_USERS_TEMPLATE = '''
             font-weight: bold;
             display: inline-block;
         }
-        .role-admin { background: #dc3545; color: white; }
-        .role-office { background: #28a745; color: white; }
-        .role-technician { background: #007bff; color: white; }
+        .role-admin { background: #B42318; color: white; }
+        .role-office { background: #067647; color: white; }
+        .role-technician { background: #1F3FBF; color: white; }
         .action-buttons {
             display: flex;
             gap: 10px;
         }
         .user-count {
-            background: #e7f3ff;
+            background: #EEF2FD;
             padding: 15px;
             border-radius: 5px;
             margin-bottom: 20px;
-            color: #0066cc;
+            color: #1F3FBF;
             font-weight: bold;
         }
         .delete-form {
@@ -16359,13 +15969,7 @@ ADMIN_USERS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="header">
-        <h1>👥 User Management</h1>
-        <div class="header-buttons">
-            <a href="{{ url_for('admin_create_user') }}" class="btn btn-success">+ Create New User</a>
-            <a href="{{ url_for('admin_dashboard') }}" class="btn btn-secondary">← Back to Dashboard</a>
-        </div>
-    </div>
+    {% call topbar('User Management', back=url_for('admin_dashboard'), back_label='Administration', signout=True) %}<a href="{{ url_for('admin_create_user') }}" class="btn btn-primary">Create New User</a>{% endcall %}
 
     <div class="container">
         {% with messages = get_flashed_messages() %}
@@ -16379,7 +15983,7 @@ ADMIN_USERS_TEMPLATE = '''
         {% endwith %}
 
         <div class="user-count">
-            📊 Total Users: {{ users|length }}
+            Total Users: {{ users|length }}
         </div>
 
         <table>
@@ -16412,14 +16016,14 @@ ADMIN_USERS_TEMPLATE = '''
                     <td>
                         <div class="action-buttons">
                             <a href="{{ url_for('admin_edit_user', user_id=user[0]) }}"
-                               class="btn btn-primary">✏️ Edit</a>
+                               class="btn btn-primary">Edit</a>
                             {% if user[1] != session['username'] %}
                             <form method="POST" action="{{ url_for('admin_delete_user', user_id=user[0]) }}"
                                   class="delete-form"
                                   onsubmit="return confirm('Are you sure you want to delete user {{ user[1] }}?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button type="submit" class="btn btn-danger">🗑️ Delete</button>
+                                <button type="submit" class="btn btn-danger">Delete</button>
                             </form>
                             {% endif %}
                         </div>
@@ -16435,31 +16039,29 @@ ADMIN_USERS_TEMPLATE = '''
 
 ADMIN_EDIT_USER_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Edit User - Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -16468,7 +16070,7 @@ ADMIN_EDIT_USER_TEMPLATE = '''
         }
         body {
             font-family: 'Inter', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             display: flex;
             align-items: center;
@@ -16484,12 +16086,12 @@ ADMIN_EDIT_USER_TEMPLATE = '''
             max-width: 500px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 10px;
             font-size: 28px;
         }
         .subtitle {
-            color: #666;
+            color: #475467;
             margin-bottom: 30px;
         }
         .form-group {
@@ -16498,19 +16100,19 @@ ADMIN_EDIT_USER_TEMPLATE = '''
         label {
             display: block;
             margin-bottom: 5px;
-            color: #555;
+            color: #475467;
             font-weight: bold;
         }
         input, select {
             width: 100%;
             padding: 12px;
-            border: 2px solid #ddd;
+            border: 2px solid #E4E7EC;
             border-radius: 5px;
             font-size: 16px;
         }
         input:focus, select:focus {
             outline: none;
-            border-color: #1A5FA6;
+            border-color: #1F3FBF;
         }
         .btn {
             padding: 12px 24px;
@@ -16524,30 +16126,30 @@ ADMIN_EDIT_USER_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-primary {
-            background: #1A5FA6;
+            background: #1F3FBF;
             color: white;
             width: 100%;
         }
-        .btn-primary:hover { background: #0F3D6E; }
+        .btn-primary:hover { background: #18329B; }
         .btn-secondary {
-            background: #6c757d;
+            background: #475467;
             color: white;
             margin-top: 10px;
             text-align: center;
             width: 100%;
         }
-        .btn-secondary:hover { background: #5a6268; }
+        .btn-secondary:hover { background: #475467; }
         .error {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
             padding: 12px;
             border-radius: 5px;
             margin-bottom: 20px;
-            border: 1px solid #f5c6cb;
+            border: 1px solid #FECDCA;
         }
         .note {
-            background: #fff3cd;
-            color: #856404;
+            background: #FFFAEB;
+            color: #B54708;
             padding: 10px;
             border-radius: 5px;
             font-size: 14px;
@@ -16590,8 +16192,9 @@ ADMIN_EDIT_USER_TEMPLATE = '''
     </script>
 </head>
 <body>
+    {% call topbar('Edit User', back=url_for('admin_users'), back_label='Users', signout=True) %}{% endcall %}
     <div class="container">
-        <h1>✏️ Edit User</h1>
+        <h2>Edit User</h2>
         <p class="subtitle">Update user information</p>
 
         {% with messages = get_flashed_messages() %}
@@ -16613,7 +16216,7 @@ ADMIN_EDIT_USER_TEMPLATE = '''
             <div class="form-group">
                 <label>Password</label>
                 <input type="password" name="password" placeholder="Leave blank to keep current">
-                <div class="note">⚠️ Only enter a password if you want to change it</div>
+                <div class="note">Only enter a password if you want to change it</div>
             </div>
 
             <div class="form-group">
@@ -16635,7 +16238,7 @@ ADMIN_EDIT_USER_TEMPLATE = '''
                 <input type="text" name="full_name" value="{{ user[4] or '' }}" required>
             </div>
 
-            <button type="submit" class="btn btn-primary">💾 Save Changes</button>
+            <button type="submit" class="btn btn-primary">Save Changes</button>
             <a href="{{ url_for('admin_users') }}" class="btn btn-secondary">Cancel</a>
         </form>
     </div>
@@ -16645,31 +16248,29 @@ ADMIN_EDIT_USER_TEMPLATE = '''
 
 ADMIN_CREATE_USER_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Create User - Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
@@ -16678,7 +16279,7 @@ ADMIN_CREATE_USER_TEMPLATE = '''
         }
         body {
             font-family: 'Inter', Arial, sans-serif;
-            background: linear-gradient(135deg, #1A5FA6 0%, #083A6E 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
             min-height: 100vh;
             display: flex;
             align-items: center;
@@ -16694,12 +16295,12 @@ ADMIN_CREATE_USER_TEMPLATE = '''
             max-width: 500px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 10px;
             font-size: 28px;
         }
         .subtitle {
-            color: #666;
+            color: #475467;
             margin-bottom: 30px;
         }
         .form-group {
@@ -16708,19 +16309,19 @@ ADMIN_CREATE_USER_TEMPLATE = '''
         label {
             display: block;
             margin-bottom: 5px;
-            color: #555;
+            color: #475467;
             font-weight: bold;
         }
         input, select {
             width: 100%;
             padding: 12px;
-            border: 2px solid #ddd;
+            border: 2px solid #E4E7EC;
             border-radius: 5px;
             font-size: 16px;
         }
         input:focus, select:focus {
             outline: none;
-            border-color: #1A5FA6;
+            border-color: #1F3FBF;
         }
         .btn {
             padding: 12px 24px;
@@ -16734,26 +16335,26 @@ ADMIN_CREATE_USER_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-success {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
             width: 100%;
         }
-        .btn-success:hover { background: #218838; }
+        .btn-success:hover { background: #1F3FBF; }
         .btn-secondary {
-            background: #6c757d;
+            background: #475467;
             color: white;
             margin-top: 10px;
             text-align: center;
             width: 100%;
         }
-        .btn-secondary:hover { background: #5a6268; }
+        .btn-secondary:hover { background: #475467; }
         .error {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
             padding: 12px;
             border-radius: 5px;
             margin-bottom: 20px;
-            border: 1px solid #f5c6cb;
+            border: 1px solid #FECDCA;
         }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -16792,8 +16393,9 @@ ADMIN_CREATE_USER_TEMPLATE = '''
     </script>
 </head>
 <body>
+    {% call topbar('Create New User', back=url_for('admin_users'), back_label='Users', signout=True) %}{% endcall %}
     <div class="container">
-        <h1>➕ Create New User</h1>
+        <h2>Create New User</h2>
         <p class="subtitle">Add a new user to the system</p>
 
         {% with messages = get_flashed_messages() %}
@@ -16836,7 +16438,7 @@ ADMIN_CREATE_USER_TEMPLATE = '''
                 <input type="text" name="full_name" required>
             </div>
 
-            <button type="submit" class="btn btn-success">✓ Create User</button>
+            <button type="submit" class="btn btn-success">Create User</button>
             <a href="{{ url_for('admin_users') }}" class="btn btn-secondary">Cancel</a>
         </form>
     </div>
@@ -16850,131 +16452,104 @@ ADMIN_CREATE_USER_TEMPLATE = '''
 
 SETTINGS_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Settings — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F8FAFC; padding: 24px; min-height: 100vh; }
+        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
         .header {
             background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
             justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
-        h1 { color: #0D1F35; font-size: 22px; font-weight: 700; }
-        h2 { color: #1A5FA6; font-size: 18px; margin-bottom: 15px; }
+        h1 { color: #18329B; font-size: 22px; font-weight: 700; }
+        h2 { color: #1F3FBF; font-size: 18px; margin-bottom: 15px; }
         .btn {
             padding: 10px 20px; border-radius: 5px; text-decoration: none;
             font-weight: bold; border: none; cursor: pointer; font-size: 14px;
         }
-        .btn-primary { background: var(--se-green, #1A5FA6); color: white; }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn-success { background: #28a745; color: white; }
-        .btn-danger { background: #dc3545; color: white; }
+        .btn-primary { background: var(--se-green, #1F3FBF); color: white; }
+        .btn-secondary { background: #475467; color: white; }
+        .btn-success { background: #1F3FBF; color: white; }
+        .btn-danger { background: #B42318; color: white; }
         .card {
             background: white; padding: 20px; border-radius: 10px;
             margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
         }
         .setting-row {
             display: flex; justify-content: space-between; align-items: center;
-            padding: 15px 0; border-bottom: 1px solid #eee;
+            padding: 15px 0; border-bottom: 1px solid #E4E7EC;
         }
         .setting-row:last-child { border-bottom: none; }
         .setting-info { flex: 1; }
-        .setting-name { font-weight: bold; color: #333; }
-        .setting-desc { color: #666; font-size: 13px; margin-top: 5px; }
+        .setting-name { font-weight: bold; color: #101828; }
+        .setting-desc { color: #475467; font-size: 13px; margin-top: 5px; }
         .toggle-switch {
             position: relative; width: 60px; height: 30px;
         }
         .toggle-switch input { opacity: 0; width: 0; height: 0; }
         .slider {
             position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
-            background-color: #ccc; transition: .3s; border-radius: 30px;
+            background-color: #D0D5DD; transition: .3s; border-radius: 30px;
         }
         .slider:before {
             position: absolute; content: ""; height: 22px; width: 22px; left: 4px; bottom: 4px;
             background-color: white; transition: .3s; border-radius: 50%;
         }
-        input:checked + .slider { background-color: #28a745; }
+        input:checked + .slider { background-color: #067647; }
         input:checked + .slider:before { transform: translateX(30px); }
         .stats-grid {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px;
         }
         .stat-box {
-            background: #f8f9fa; padding: 15px; border-radius: 8px; text-align: center;
+            background: #F7F8FA; padding: 15px; border-radius: 8px; text-align: center;
         }
-        .stat-value { font-size: 24px; font-weight: bold; color: #1A5FA6; }
-        .stat-label { color: #666; font-size: 12px; margin-top: 5px; }
+        .stat-value { font-size: 24px; font-weight: bold; color: #1F3FBF; }
+        .stat-label { color: #475467; font-size: 12px; margin-top: 5px; }
         table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-        th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #eee; font-size: 14px; }
-        th { background: #f8f9fa; font-weight: bold; color: #333; }
-        .success { color: #28a745; }
-        .error { color: #dc3545; }
+        th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #E4E7EC; font-size: 14px; }
+        th { background: #F7F8FA; font-weight: bold; color: #101828; }
+        .success { color: #067647; }
+        .error { color: #B42318; }
         .badge {
             display: inline-block; padding: 3px 8px; border-radius: 12px;
             font-size: 11px; font-weight: bold;
         }
-        .badge-success { background: #d4edda; color: #155724; }
-        .badge-danger { background: #f8d7da; color: #721c24; }
-        .badge-info { background: #cce5ff; color: #004085; }
+        .badge-success { background: #ECFDF3; color: #067647; }
+        .badge-danger { background: #FEF3F2; color: #B42318; }
+        .badge-info { background: #EEF2FD; color: #18329B; }
         .api-status {
             display: inline-flex; align-items: center; gap: 8px;
             padding: 8px 15px; border-radius: 20px; font-weight: bold;
         }
-        .api-status.available { background: #d4edda; color: #155724; }
-        .api-status.unavailable { background: #f8d7da; color: #721c24; }
+        .api-status.available { background: #ECFDF3; color: #067647; }
+        .api-status.unavailable { background: #FEF3F2; color: #B42318; }
 
-        /* ── Premium White Header ── */
-        .se-header {
-            background: #fff; padding: 0 28px; display: flex;
-            align-items: center; justify-content: space-between; min-height: 66px;
-            border-bottom: 1px solid #E2E8F0; box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            margin: -20px -20px 28px; flex-wrap: wrap; gap: 8px;
-        }
-        .se-header-left { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
-        .se-logo-img { height: 38px; object-fit: contain; }
-        .se-logo-txt { display: none; flex-direction: column; line-height: 1.2; }
-        .se-logo-txt .co { font-size: 14px; font-weight: 700; color: #0F172A; }
-        .se-logo-txt .sub { font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 1.5px; }
-        .se-hdivider { width: 1px; height: 28px; background: #E2E8F0; }
-        .se-header-title { font-size: 15px; font-weight: 600; color: #475569; }
-        .se-header-right { display: flex; align-items: center; gap: 8px; padding: 12px 0; flex-wrap: wrap; }
-        .se-nav-btn {
-            font-family: 'Inter', Arial, sans-serif; font-size: 13px; font-weight: 500;
-            padding: 8px 16px; border-radius: 8px; cursor: pointer;
-            text-decoration: none; transition: all .2s; border: none; display: inline-block;
-        }
-        .se-ghost { background: #F8FAFC; color: #475569; border: 1.5px solid #E2E8F0 !important; }
-        .se-ghost:hover { background: #F1F5F9; color: #0F172A; border-color: #CBD5E1 !important; }
-        .se-ghost.es-active { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
-        .se-danger { background: #FEF2F2; color: #B91C1C; border: 1.5px solid #FECACA !important; }
-        .se-danger:hover { background: #DC2626; color: #fff; border-color: #DC2626 !important; }
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -17012,27 +16587,10 @@ SETTINGS_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <header class="se-header">
-        <div class="se-header-left">
-            <img class="se-logo-img"
-                 src="https://www.stahlman-england.com/wp-content/uploads/stahlman-england-logo.png"
-                 alt="Stahlman-England"
-                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-            <div class="se-logo-txt">
-                <span class="co">Stahlman-England</span>
-                <span class="sub">Irrigation</span>
-            </div>
-            <div class="se-hdivider"></div>
-            <span class="se-header-title">The Office App</span>
-        </div>
-        <div class="se-header-right">
-            <a href="{{ url_for('office_dashboard') }}" class="se-nav-btn se-ghost">← Dashboard</a>
-            <a href="{{ url_for('logout') }}" class="se-nav-btn se-danger">Sign Out</a>
-        </div>
-    </header>
+    {% call topbar('Settings', back=url_for('office_dashboard'), back_label='POs', signout=True) %}{% endcall %}
 
     <div class="card">
-        <h2>🤖 Claude AI Matching</h2>
+        <h2>Claude AI Matching</h2>
 
         <div class="api-status {{ 'available' if api_available else 'unavailable' }}">
             {% if api_available %}
@@ -17043,7 +16601,7 @@ SETTINGS_TEMPLATE = '''
         </div>
 
         {% if not api_available %}
-        <p style="margin-top: 15px; color: #666;">
+        <p style="margin-top: 15px; color: #475467;">
             To enable Claude AI matching, set the <code>ANTHROPIC_API_KEY</code> environment variable.
         </p>
         {% endif %}
@@ -17065,7 +16623,7 @@ SETTINGS_TEMPLATE = '''
     </div>
 
     <div class="card">
-        <h2>📊 Claude API Usage Statistics</h2>
+        <h2>Claude API Usage Statistics</h2>
 
         <div class="stats-grid">
             <div class="stat-box">
@@ -17119,13 +16677,13 @@ SETTINGS_TEMPLATE = '''
             </tbody>
         </table>
         {% else %}
-        <p style="color: #666; margin-top: 15px;">No API calls recorded yet.</p>
+        <p style="color: #475467; margin-top: 15px;">No API calls recorded yet.</p>
         {% endif %}
     </div>
 
     <div class="card">
-        <h2>📈 Invoice Match Methods</h2>
-        <p style="color: #666; margin-bottom: 15px;">
+        <h2>Invoice Match Methods</h2>
+        <p style="color: #475467; margin-bottom: 15px;">
             Shows which methods have been used to match invoices to POs.
         </p>
 
@@ -17152,7 +16710,7 @@ SETTINGS_TEMPLATE = '''
                     // Visual feedback
                     const status = document.querySelector('.api-status');
                     if (status) {
-                        status.innerHTML = enabled ? '✅ Claude AI Enabled' : '⏸️ Claude AI Disabled';
+                        status.innerHTML = enabled ? '✅ Claude AI Enabled' : 'Claude AI Disabled';
                     }
                 } else {
                     alert('Failed to update setting: ' + (data.error || 'Unknown error'));
@@ -17173,7 +16731,7 @@ SETTINGS_TEMPLATE = '''
 # Community Maintenance Templates
 COMMUNITY_BILLING_TECH_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Community Maintenance - Technician</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -17181,36 +16739,36 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --accent:        #14B8A6;
-            --accent-dark:   #0D9488;
-            --accent-light:  #F0FDFA;
-            --accent-glow:   rgba(20,184,166,.22);
-            --brand:         #14B8A6;
-            --brand-dark:    #0D9488;
-            --brand-light:   #F0FDFA;
-            --brand-glow:    rgba(20,184,166,.22);
-            --se-green:      #14B8A6;
-            --se-green-dark: #0D9488;
-            --se-bg:         #F1F5F9;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F1F5F9;
+            --accent:        #1F3FBF;
+            --accent-dark:   #18329B;
+            --accent-light:  #EEF2FD;
+            --accent-glow:   rgba(31,63,191,.18);
+            --brand:         #1F3FBF;
+            --brand-dark:    #18329B;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #18329B;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        14px;
             --radius-sm:     8px;
             --nav-h:         62px;
-            --success-bg:#D1FAE5; --success-text:#065F46;
-            --warning-bg:#FEF3C7; --warning-text:#92400E;
-            --danger-bg: #FEE2E2; --danger-text: #991B1B;
-            --info-bg:   #DBEAFE; --info-text:   #1E40AF;
+            --success-bg:#ECFDF3; --success-text:#067647;
+            --warning-bg:#FFFAEB; --warning-text:#B54708;
+            --danger-bg: #FEF3F2; --danger-text: #B42318;
+            --info-bg:   #EEF2FD; --info-text:   #1F3FBF;
         }
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -17228,12 +16786,12 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
             width: 100%;
         }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 10px;
             font-size: 24px;
         }
         .subtitle {
-            color: #666;
+            color: #475467;
             margin-bottom: 25px;
             font-size: 16px;
         }
@@ -17242,7 +16800,7 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         }
         label {
             display: block;
-            color: #333;
+            color: #101828;
             font-weight: 600;
             margin-bottom: 8px;
             font-size: 16px;
@@ -17250,7 +16808,7 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         select, input[type="date"] {
             width: 100%;
             padding: 14px;
-            border: 2px solid #ddd;
+            border: 2px solid #E4E7EC;
             border-radius: 8px;
             font-size: 16px;
             transition: border-color 0.3s;
@@ -17259,7 +16817,7 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         }
         select:focus, input[type="date"]:focus {
             outline: none;
-            border-color: #14B8A6;
+            border-color: #1F3FBF;
         }
         .button-group {
             display: flex;
@@ -17277,29 +16835,29 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-next {
-            background: #14B8A6;
+            background: #1F3FBF;
             color: white;
         }
         .btn-next:hover {
-            background: #0D9488;
+            background: #18329B;
             transform: translateY(-2px);
             box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
         }
         .btn-back {
-            background: #f0f0f0;
-            color: #333;
+            background: #F7F8FA;
+            color: #101828;
         }
         .btn-back:hover {
-            background: #e0e0e0;
+            background: #E4E7EC;
         }
         .username {
-            color: #14B8A6;
+            color: #1F3FBF;
             font-weight: 600;
         }
         .error {
-            background: #fee;
-            border: 1px solid #fcc;
-            color: #c00;
+            background: #FEF3F2;
+            border: 1px solid #FECDCA;
+            color: #B42318;
             padding: 12px;
             border-radius: 6px;
             margin-bottom: 20px;
@@ -17324,22 +16882,6 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         }
 
         /* ─── Navigation ─── */
-        .cm-nav {
-            position: sticky; top: 0; z-index: 200; background: #fff;
-            border-bottom: 1px solid var(--border); box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            height: var(--nav-h); display: flex; align-items: center; padding: 0 28px;
-        }
-        .cm-nav-inner { width:100%; display:flex; align-items:center; justify-content:space-between; gap:16px; }
-        .cm-nav-brand { display:flex; align-items:center; gap:12px; }
-        .cm-nav-logo {
-            width:36px; height:36px; border-radius:10px;
-            background: linear-gradient(135deg,#1B3A6B,#122944);
-            display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;
-        }
-        .cm-nav-titles { display:flex; flex-direction:column; line-height:1.2; }
-        .cm-nav-title { font-size:15px; font-weight:700; color:var(--text-primary); }
-        .cm-nav-sub { font-size:11px; color:var(--text-muted); }
-        .cm-nav-right { display:flex; align-items:center; gap:10px; flex-shrink:0; }
         /* ─── Buttons ─── */
         .btn {
             display:inline-flex; align-items:center; gap:6px;
@@ -17350,30 +16892,30 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         }
         .btn-primary  { background:var(--accent); color:#fff; box-shadow:0 2px 8px var(--accent-glow); }
         .btn-primary:hover  { background:var(--accent-dark); transform:translateY(-1px); box-shadow:0 4px 14px var(--accent-glow); }
-        .btn-secondary { background:#E9EDF2; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-secondary:hover { background:#D1D5DB; color:var(--text-primary); }
-        .btn-danger  { background:#FEE2E2; color:#991B1B; border:1.5px solid #FECACA; }
-        .btn-danger:hover  { background:#DC2626; color:#fff; border-color:#DC2626; }
-        .btn-success { background:#D1FAE5; color:#065F46; border:1.5px solid #A7F3D0; }
-        .btn-success:hover { background:#059669; color:#fff; border-color:#059669; }
+        .btn-secondary { background:#E4E7EC; color:var(--text-secondary); border:1.5px solid var(--border); }
+        .btn-secondary:hover { background:#D0D5DD; color:var(--text-primary); }
+        .btn-danger  { background:#FEF3F2; color:#B42318; border:1.5px solid #FECDCA; }
+        .btn-danger:hover  { background:#B42318; color:#fff; border-color:#B42318; }
+        .btn-success { background:#ECFDF3; color:#067647; border:1.5px solid #ABEFC6; }
+        .btn-success:hover { background:#1F3FBF; color:#fff; border-color:#067647; }
         .btn-ghost { background:transparent; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-ghost:hover { background:#E9EDF2; }
+        .btn-ghost:hover { background:#E4E7EC; }
         .btn-sm { padding:7px 13px; font-size:13px; border-radius:8px; }
         .btn-xs { padding:4px 9px; font-size:12px; border-radius:6px; }
         button:disabled { opacity:.5; cursor:not-allowed; }
         /* ─── Unified navy/grey button theme ─── */
         .btn-next  { background:var(--accent)!important; color:#fff!important; box-shadow:0 2px 8px var(--accent-glow)!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; border:none!important; }
         .btn-next:hover { background:var(--accent-dark)!important; transform:translateY(-1px)!important; }
-        .btn-back  { background:#64748B!important; color:#fff!important; border:1.5px solid #4B5563!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; }
-        .btn-back:hover { background:#4B5563!important; color:#fff!important; }
+        .btn-back  { background:#fff!important; color:#344054!important; border:1px solid #D0D5DD!important; }
+        .btn-back:hover { background:#F9FAFB!important; }
         .btn-search  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-search:hover { background:var(--accent-dark)!important; }
         .btn-export  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-export:hover { background:var(--accent-dark)!important; color:#fff!important; }
         .btn-save, .btn-add-house, .btn-add-address { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-save:hover, .btn-add-house:hover, .btn-add-address:hover { background:var(--accent-dark)!important; color:#fff!important; }
-        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEE2E2!important; color:#991B1B!important; border:1.5px solid #FECACA!important; }
-        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#DC2626!important; color:#fff!important; border-color:#DC2626!important; }
+        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEF3F2!important; color:#B42318!important; border:1.5px solid #FECDCA!important; }
+        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#B42318!important; color:#fff!important; border-color:#B42318!important; }
         /* ─── Badges / Status ─── */
         .status, .badge {
             display:inline-flex; align-items:center; padding:3px 10px;
@@ -17399,10 +16941,10 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         }
         /* ─── Tables ─── */
         table { width:100%; border-collapse:collapse; font-size:13px; }
-        thead { background:#F8FAFC; border-bottom:2px solid var(--border); }
+        thead { background:#F7F8FA; border-bottom:2px solid var(--border); }
         th { padding:11px 14px; text-align:left; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted); white-space:nowrap; }
         td { padding:11px 14px; border-bottom:1px solid var(--border); color:var(--text-secondary); }
-        tbody tr:hover { background:#F8FAFC; }
+        tbody tr:hover { background:#F7F8FA; }
         tbody tr:last-child td { border-bottom:none; }
         /* ─── Cards ─── */
         .container, .card {
@@ -17429,11 +16971,11 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         .btn-primary-ctrl { background:var(--accent)!important; color:#fff!important; border-color:var(--accent-dark)!important; }
         /* ─── Alerts ─── */
         .alert { padding:12px 16px; border-radius:10px; font-size:14px; margin-bottom:16px; }
-        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #BFDBFE; }
-        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #A7F3D0; }
-        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FDE68A; }
-        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
-        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
+        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #C7D3F7; }
+        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #ABEFC6; }
+        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FEDF89; }
+        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
+        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
         /* ─── Submission / Community cards ─── */
         .submission-card {
             background:var(--bg-card); border:1px solid var(--border);
@@ -17455,12 +16997,12 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
         }
         /* ─── Clock/address items ─── */
         .clock-container { background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:12px; }
-        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F8FAFC; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
-        .clock-header:hover { background:#F1F5F9; }
+        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F7F8FA; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
+        .clock-header:hover { background:#F7F8FA; }
         .clock-title { font-weight:700; color:var(--text-primary); flex:1; font-size:14px; }
         .clock-toggle { font-size:12px; color:var(--text-muted); transition:transform .2s; }
         .clock-toggle.expanded { transform:rotate(180deg); }
-        .house-item { background:#F8FAFC; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
+        .house-item { background:#F7F8FA; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
         .house-number-text { font-weight:500; color:var(--text-primary); font-size:14px; }
         /* ─── Language toggle ─── */
         .lang-toggle-btn {
@@ -17468,13 +17010,13 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
             padding:7px 13px; border:1.5px solid var(--border); border-radius:8px;
             font-size:13px; font-weight:600; cursor:pointer; transition:all .15s;
         }
-        .lang-toggle-btn:hover { background:#F1F5F9; }
-        .lang-toggle-btn.es-active { background:#FEF2F2; color:#B91C1C; border-color:#FECACA; }
+        .lang-toggle-btn:hover { background:#F7F8FA; }
+        .lang-toggle-btn.es-active { background:#FEF3F2; color:#B42318; border-color:#FECDCA; }
         .top-right { position:fixed; top:16px; right:20px; z-index:300; }
         /* ─── Error box ─── */
-        .error { background:var(--danger-bg); border:1px solid #FECACA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
+        .error { background:var(--danger-bg); border:1px solid #FECDCA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
         /* ─── Misc ─── */
-        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F8FAFC; border-radius:12px; }
+        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F7F8FA; border-radius:12px; }
         .subtitle { color:var(--text-muted); font-size:14px; margin-bottom:20px; }
         .username { color:var(--accent); font-weight:700; }
         h1 { font-size:24px; font-weight:800; color:var(--text-primary); margin-bottom:8px; }
@@ -17519,21 +17061,7 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <nav class="cm-nav">
-        <div class="cm-nav-inner">
-            <div class="cm-nav-brand">
-                <div class="cm-nav-logo">🌿</div>
-                <div class="cm-nav-titles">
-                    <div class="cm-nav-title">Community Maintenance</div>
-                    <div class="cm-nav-sub">Stahlman-England Irrigation</div>
-                </div>
-            </div>
-            <div class="cm-nav-right">
-                <button class="lang-toggle-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
-                <a href="/dashboard" class="btn btn-secondary btn-sm">← Dashboard</a>
-            </div>
-        </div>
-    </nav>
+    {% call topbar('Community Maintenance') %}<button class="btn sx-lang" id="langToggleBtn" onclick="toggleLanguage()">Español</button>{% endcall %}
 <div class="container">
         <h1 data-i18n="page_title">Community Maintenance Entry</h1>
         <p class="subtitle"><span data-i18n="welcome">Welcome,</span> <span class="username">{{ username }}</span></p>
@@ -17542,8 +17070,8 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
 
         <!-- This Month's Submissions Section -->
         {% if submissions %}
-        <div style="background: #f5f7fa; border-radius: 10px; padding: 16px; margin-bottom: 25px; border: 1px solid #ddd;">
-            <h2 style="margin-top: 0; margin-bottom: 14px; color: #333; font-size: 20px;" data-i18n="submissions_heading">📋 This Month's Submissions</h2>
+        <div style="background: #F7F8FA; border-radius: 10px; padding: 16px; margin-bottom: 25px; border: 1px solid #E4E7EC;">
+            <h2 style="margin-top: 0; margin-bottom: 14px; color: #101828; font-size: 20px;" data-i18n="submissions_heading">This Month's Submissions</h2>
             <div style="max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px;">
                 {% for submission in submissions %}
                 <div style="display: flex; flex-direction: column; gap: 0;">
@@ -17551,35 +17079,35 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
                         <input type="hidden" name="community" value="{{ submission.community }}">
                         <input type="hidden" name="work_date" value="{{ submission.work_date }}">
                         <input type="hidden" name="submission_id" value="{{ submission.id }}">
-                        <button type="submit" style="width: 100%; text-align: left; background: {% if submission.status == 'deleted' %}#fff0f0{% else %}white{% endif %}; border: 1px solid {% if submission.status == 'deleted' %}#f5c6cb{% else %}#e0e0e0{% endif %}; border-radius: 8px; padding: 14px 16px; cursor: {% if submission.status == 'deleted' %}default{% else %}pointer{% endif %}; display: flex; justify-content: space-between; align-items: center; transition: background 0.2s; gap: 10px;" {% if submission.status == 'deleted' %}disabled{% endif %}>
+                        <button type="submit" style="width: 100%; text-align: left; background: {% if submission.status == 'deleted' %}#FEF3F2{% else %}white{% endif %}; border: 1px solid {% if submission.status == 'deleted' %}#FECDCA{% else %}#E4E7EC{% endif %}; border-radius: 8px; padding: 14px 16px; cursor: {% if submission.status == 'deleted' %}default{% else %}pointer{% endif %}; display: flex; justify-content: space-between; align-items: center; transition: background 0.2s; gap: 10px;" {% if submission.status == 'deleted' %}disabled{% endif %}>
                             <div style="flex: 1; min-width: 0;">
-                                <div style="font-size: 11px; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 3px;">{{ submission.community }}</div>
+                                <div style="font-size: 11px; font-weight: 600; color: #667085; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 3px;">{{ submission.community }}</div>
                                 {% if submission.clocks_label %}
-                                <div style="font-size: 19px; font-weight: 800; color: {% if submission.status == 'deleted' %}#dc3545{% else %}#333{% endif %}; line-height: 1.2; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; {% if submission.status == 'deleted' %}text-decoration:line-through;{% endif %}">{{ submission.clocks_label }}</div>
+                                <div style="font-size: 19px; font-weight: 800; color: {% if submission.status == 'deleted' %}#B42318{% else %}#101828{% endif %}; line-height: 1.2; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; {% if submission.status == 'deleted' %}text-decoration:line-through;{% endif %}">{{ submission.clocks_label }}</div>
                                 {% else %}
-                                <div style="font-size: 19px; font-weight: 800; color: {% if submission.status == 'deleted' %}#dc3545{% else %}#333{% endif %}; line-height: 1.2; margin-bottom: 4px; {% if submission.status == 'deleted' %}text-decoration:line-through;{% endif %}">{{ submission.community }}</div>
+                                <div style="font-size: 19px; font-weight: 800; color: {% if submission.status == 'deleted' %}#B42318{% else %}#101828{% endif %}; line-height: 1.2; margin-bottom: 4px; {% if submission.status == 'deleted' %}text-decoration:line-through;{% endif %}">{{ submission.community }}</div>
                                 {% endif %}
                                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                                    <span style="font-size: 12px; color: #666;"><span data-i18n="date_label">Date:</span> {{ submission.work_date }}</span>
+                                    <span style="font-size: 12px; color: #475467;"><span data-i18n="date_label">Date:</span> {{ submission.work_date }}</span>
                                     {% if submission.status == 'deleted' %}
-                                        <span style="font-size: 12px; color: #dc3545; font-weight: 700;">🗑 This submission was deleted</span>
+                                        <span style="font-size: 12px; color: #B42318; font-weight: 700;">This submission was deleted</span>
                                     {% elif submission.status == 'submitted' %}
-                                        <span style="font-size: 12px; color: #28a745; font-weight: 600;" data-i18n="status_finalized">✓ Finalized</span>
+                                        <span style="font-size: 12px; color: #067647; font-weight: 600;" data-i18n="status_finalized">✓ Finalized</span>
                                     {% else %}
-                                        <span style="font-size: 12px; color: #ff9800; font-weight: 600;" data-i18n="status_draft">● Draft</span>
+                                        <span style="font-size: 12px; color: #B54708; font-weight: 600;" data-i18n="status_draft">● Draft</span>
                                     {% endif %}
                                 </div>
                             </div>
                             {% if submission.status != 'deleted' %}
-                            <div style="color: #14B8A6; font-weight: 700; font-size: 15px; flex-shrink: 0;">{% if submission.status == 'submitted' %}<span data-i18n="view_btn">View →</span>{% else %}<span data-i18n="edit_btn">Edit →</span>{% endif %}</div>
+                            <div style="color: #1F3FBF; font-weight: 700; font-size: 15px; flex-shrink: 0;">{% if submission.status == 'submitted' %}<span data-i18n="view_btn">View →</span>{% else %}<span data-i18n="edit_btn">Edit →</span>{% endif %}</div>
                             {% endif %}
                         </button>
                     </form>
                     {% if submission.status == 'draft' %}
-                    <button type="button" onclick="event.stopPropagation(); deleteDraft({{ submission.id }}, '{{ submission.community }}')" style="background: #fff5f5; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 8px 8px; padding: 8px 16px; cursor: pointer; color: #dc3545; font-size: 13px; font-weight: 600; transition: all 0.2s; text-align: center; width: 100%;" data-i18n="delete_draft_btn">🗑 Delete This Draft</button>
+                    <button type="button" onclick="event.stopPropagation(); deleteDraft({{ submission.id }}, '{{ submission.community }}')" style="background: #FEF3F2; border: 1px solid #E4E7EC; border-top: none; border-radius: 0 0 8px 8px; padding: 8px 16px; cursor: pointer; color: #B42318; font-size: 13px; font-weight:500; transition: all 0.2s; text-align: center; width: 100%;" data-i18n="delete_draft_btn">Delete This Draft</button>
                     {% endif %}
                     {% if submission.status == 'deleted' %}
-                    <div style="background: #dc3545; border-radius: 0 0 8px 8px; padding: 6px 16px; text-align: center; color: white; font-size: 12px; font-weight: 700; letter-spacing: 0.4px;">DELETED</div>
+                    <div style="background: #B42318; border-radius: 0 0 8px 8px; padding: 6px 16px; text-align: center; color: white; font-size: 12px; font-weight: 700; letter-spacing: 0.4px;">DELETED</div>
                     {% endif %}
                 </div>
                 {% endfor %}
@@ -17616,13 +17144,13 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
             en: {
                 page_title: 'Community Maintenance Entry',
                 welcome: 'Welcome,',
-                submissions_heading: "📋 This Month's Submissions",
+                submissions_heading: "This Month's Submissions",
                 date_label: 'Date:',
                 status_finalized: '✓ Finalized',
                 status_draft: '● Draft',
                 view_btn: 'View →',
                 edit_btn: 'Edit →',
-                delete_draft_btn: '🗑 Delete This Draft',
+                delete_draft_btn: 'Delete This Draft',
                 select_community_label: 'Select Community *',
                 choose_community: '-- Choose a community --',
                 select_date_label: 'Select Date *',
@@ -17638,13 +17166,13 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
             es: {
                 page_title: 'Entrada de Mantenimiento Comunitario',
                 welcome: 'Bienvenido,',
-                submissions_heading: '📋 Envíos de Este Mes',
+                submissions_heading: 'Envíos de Este Mes',
                 date_label: 'Fecha:',
                 status_finalized: '✓ Finalizado',
                 status_draft: '● Borrador',
                 view_btn: 'Ver →',
                 edit_btn: 'Editar →',
-                delete_draft_btn: '🗑 Eliminar Este Borrador',
+                delete_draft_btn: 'Eliminar Este Borrador',
                 select_community_label: 'Seleccionar Comunidad *',
                 choose_community: '-- Elegir una comunidad --',
                 select_date_label: 'Seleccionar Fecha *',
@@ -17671,10 +17199,10 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
             const btn = document.getElementById('langToggleBtn');
             if (btn) {
                 if (lang === 'es') {
-                    btn.textContent = '🇺🇸 English';
+                    btn.textContent = 'English';
                     btn.classList.add('es-active');
                 } else {
-                    btn.textContent = '🇪🇸 Español';
+                    btn.textContent = 'Español';
                     btn.classList.remove('es-active');
                 }
             }
@@ -17798,7 +17326,7 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
 
 COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Community Maintenance Spreadsheet</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -17806,36 +17334,36 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --accent:        #14B8A6;
-            --accent-dark:   #0D9488;
-            --accent-light:  #F0FDFA;
-            --accent-glow:   rgba(20,184,166,.22);
-            --brand:         #14B8A6;
-            --brand-dark:    #0D9488;
-            --brand-light:   #F0FDFA;
-            --brand-glow:    rgba(20,184,166,.22);
-            --se-green:      #14B8A6;
-            --se-green-dark: #0D9488;
-            --se-bg:         #F1F5F9;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F1F5F9;
+            --accent:        #1F3FBF;
+            --accent-dark:   #18329B;
+            --accent-light:  #EEF2FD;
+            --accent-glow:   rgba(31,63,191,.18);
+            --brand:         #1F3FBF;
+            --brand-dark:    #18329B;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #18329B;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        14px;
             --radius-sm:     8px;
             --nav-h:         62px;
-            --success-bg:#D1FAE5; --success-text:#065F46;
-            --warning-bg:#FEF3C7; --warning-text:#92400E;
-            --danger-bg: #FEE2E2; --danger-text: #991B1B;
-            --info-bg:   #DBEAFE; --info-text:   #1E40AF;
+            --success-bg:#ECFDF3; --success-text:#067647;
+            --warning-bg:#FFFAEB; --warning-text:#B54708;
+            --danger-bg: #FEF3F2; --danger-text: #B42318;
+            --info-bg:   #EEF2FD; --info-text:   #1F3FBF;
         }
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -17849,11 +17377,11 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             margin-bottom: 20px;
         }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 5px;
         }
         .info {
-            color: #666;
+            color: #475467;
             font-size: 14px;
             margin-bottom: 15px;
         }
@@ -17866,12 +17394,12 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             margin-left: 10px;
         }
         .status.draft {
-            background: #fef3cd;
-            color: #856404;
+            background: #FFFAEB;
+            color: #B54708;
         }
         .status.submitted {
-            background: #d4edda;
-            color: #155724;
+            background: #ECFDF3;
+            color: #067647;
         }
         .spreadsheet {
             overflow-x: auto;
@@ -17883,22 +17411,22 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             font-size: 13px;
         }
         thead {
-            background: #f8f9fa;
-            border-bottom: 2px solid #ddd;
+            background: #F7F8FA;
+            border-bottom: 2px solid #E4E7EC;
         }
         th {
             padding: 12px;
             text-align: left;
             font-weight: 600;
-            color: #333;
+            color: #101828;
             white-space: nowrap;
         }
         td {
             padding: 10px;
-            border-bottom: 1px solid #eee;
+            border-bottom: 1px solid #E4E7EC;
         }
         tbody tr:hover {
-            background: #f9f9f9;
+            background: #F7F8FA;
         }
         input[type="text"],
         input[type="number"],
@@ -17931,18 +17459,18 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             transition: all 0.2s;
         }
         .btn-save {
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
         }
         .btn-save:hover {
-            background: #218838;
+            background: #1F3FBF;
         }
         .btn-delete {
-            background: #dc3545;
+            background: #B42318;
             color: white;
         }
         .btn-delete:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .controls {
             position: fixed;
@@ -17963,7 +17491,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         }
         .btn-primary {
             padding: 10px 20px;
-            background: #14B8A6;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 6px;
@@ -17972,11 +17500,11 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-primary:hover {
-            background: #0D9488;
+            background: #18329B;
         }
         .btn-secondary {
             padding: 10px 20px;
-            background: #6c757d;
+            background: #475467;
             color: white;
             border: none;
             border-radius: 6px;
@@ -17986,14 +17514,14 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             pointer-events: auto;
         }
         .btn-secondary:hover {
-            background: #5a6268;
+            background: #475467;
         }
         .btn-secondary:active {
             transform: scale(0.98);
         }
         .btn-success {
             padding: 10px 20px;
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 6px;
@@ -18002,10 +17530,10 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-success:hover {
-            background: #218838;
+            background: #1F3FBF;
         }
         .btn-success:disabled {
-            background: #aaa;
+            background: #667085;
             cursor: not-allowed;
         }
         .alert {
@@ -18014,19 +17542,19 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             margin-bottom: 15px;
         }
         .alert-info {
-            background: #d1ecf1;
+            background: #EEF2FD;
             color: #0c5460;
-            border: 1px solid #bee5eb;
+            border: 1px solid #C7D3F7;
         }
         .alert-success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #ECFDF3;
+            color: #067647;
+            border: 1px solid #ABEFC6;
         }
         .alert-danger {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            background: #FEF3F2;
+            color: #B42318;
+            border: 1px solid #FECDCA;
         }
         /* Verona Walk tech layout */
         .vw-clock-selector {
@@ -18036,14 +17564,14 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             width: 100%;
             padding: 10px 12px;
             font-size: 15px;
-            border: 2px solid #ddd;
+            border: 2px solid #E4E7EC;
             border-radius: 6px;
             background: white;
             cursor: pointer;
             font-weight: 600;
         }
         .vw-clock-selector select:focus {
-            border-color: #14B8A6;
+            border-color: #1F3FBF;
             outline: none;
         }
         .vw-columns {
@@ -18063,24 +17591,24 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             text-align: center;
         }
         .vw-column-header.addresses {
-            background: #e3f2fd;
-            color: #1565c0;
+            background: #EEF2FD;
+            color: #1F3FBF;
         }
         .vw-column-header.common-area {
-            background: #fff3e0;
-            color: #e65100;
+            background: #FFFAEB;
+            color: #B54708;
         }
         .vw-column-body {
-            border: 1px solid #e0e0e0;
+            border: 1px solid #E4E7EC;
             border-top: none;
             border-radius: 0 0 6px 6px;
             padding: 10px;
             min-height: 80px;
-            background: #fafafa;
+            background: #F7F8FA;
         }
         .vw-address-card {
             background: white;
-            border: 1px solid #e0e0e0;
+            border: 1px solid #E4E7EC;
             border-radius: 6px;
             padding: 10px;
             margin-bottom: 10px;
@@ -18091,10 +17619,10 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         .vw-address-name {
             font-weight: 600;
             font-size: 13px;
-            color: #333;
+            color: #101828;
             margin-bottom: 8px;
             padding-bottom: 6px;
-            border-bottom: 1px solid #eee;
+            border-bottom: 1px solid #E4E7EC;
         }
         .vw-fields-grid {
             display: grid;
@@ -18133,7 +17661,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             outline: none !important;
         }
         .vw-empty {
-            color: #999;
+            color: #667085;
             font-size: 13px;
             text-align: center;
             padding: 20px;
@@ -18155,16 +17683,16 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             gap: 5px;
             margin-top: 5px;
             padding: 4px 10px;
-            background: #e8f0fe;
-            border: 1px solid #4a90e2;
+            background: #EEF2FD;
+            border: 1px solid #1F3FBF;
             border-radius: 4px;
             font-size: 13px;
             font-weight: 600;
-            color: #1a56b0;
+            color: #1F3FBF;
             cursor: pointer;
             user-select: none;
         }
-        .photo-upload-label:hover { background: #d0e4ff; }
+        .photo-upload-label:hover { background: #EEF2FD; }
         .photo-thumbs-row {
             display: flex;
             flex-wrap: wrap;
@@ -18180,14 +17708,14 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             height: 56px;
             object-fit: cover;
             border-radius: 4px;
-            border: 1px solid #ccc;
+            border: 1px solid #D0D5DD;
             display: block;
         }
         .photo-thumb-remove {
             position: absolute;
             top: -5px;
             right: -5px;
-            background: #dc3545;
+            background: #B42318;
             color: white;
             border: none;
             border-radius: 50%;
@@ -18201,35 +17729,19 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         }
         .lang-toggle-btn {
             padding: 10px 16px;
-            background: #14B8A6;
+            background: #1F3FBF;
             color: white;
-            border: 2px solid #0D9488;
+            border: 2px solid #18329B;
             border-radius: 6px;
             font-size: 14px;
             font-weight: bold;
             cursor: pointer;
             transition: background 0.3s ease;
         }
-        .lang-toggle-btn:hover { background: #0D9488; }
+        .lang-toggle-btn:hover { background: #18329B; }
         .lang-toggle-btn.es-active { background: #c8102e; border-color: #c8102e; }
 
         /* ─── Navigation ─── */
-        .cm-nav {
-            position: sticky; top: 0; z-index: 200; background: #fff;
-            border-bottom: 1px solid var(--border); box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            height: var(--nav-h); display: flex; align-items: center; padding: 0 28px;
-        }
-        .cm-nav-inner { width:100%; display:flex; align-items:center; justify-content:space-between; gap:16px; }
-        .cm-nav-brand { display:flex; align-items:center; gap:12px; }
-        .cm-nav-logo {
-            width:36px; height:36px; border-radius:10px;
-            background: linear-gradient(135deg,#1B3A6B,#122944);
-            display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;
-        }
-        .cm-nav-titles { display:flex; flex-direction:column; line-height:1.2; }
-        .cm-nav-title { font-size:15px; font-weight:700; color:var(--text-primary); }
-        .cm-nav-sub { font-size:11px; color:var(--text-muted); }
-        .cm-nav-right { display:flex; align-items:center; gap:10px; flex-shrink:0; }
         /* ─── Buttons ─── */
         .btn {
             display:inline-flex; align-items:center; gap:6px;
@@ -18240,30 +17752,30 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         }
         .btn-primary  { background:var(--accent); color:#fff; box-shadow:0 2px 8px var(--accent-glow); }
         .btn-primary:hover  { background:var(--accent-dark); transform:translateY(-1px); box-shadow:0 4px 14px var(--accent-glow); }
-        .btn-secondary { background:#E9EDF2; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-secondary:hover { background:#D1D5DB; color:var(--text-primary); }
-        .btn-danger  { background:#FEE2E2; color:#991B1B; border:1.5px solid #FECACA; }
-        .btn-danger:hover  { background:#DC2626; color:#fff; border-color:#DC2626; }
-        .btn-success { background:#D1FAE5; color:#065F46; border:1.5px solid #A7F3D0; }
-        .btn-success:hover { background:#059669; color:#fff; border-color:#059669; }
+        .btn-secondary { background:#E4E7EC; color:var(--text-secondary); border:1.5px solid var(--border); }
+        .btn-secondary:hover { background:#D0D5DD; color:var(--text-primary); }
+        .btn-danger  { background:#FEF3F2; color:#B42318; border:1.5px solid #FECDCA; }
+        .btn-danger:hover  { background:#B42318; color:#fff; border-color:#B42318; }
+        .btn-success { background:#ECFDF3; color:#067647; border:1.5px solid #ABEFC6; }
+        .btn-success:hover { background:#1F3FBF; color:#fff; border-color:#067647; }
         .btn-ghost { background:transparent; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-ghost:hover { background:#E9EDF2; }
+        .btn-ghost:hover { background:#E4E7EC; }
         .btn-sm { padding:7px 13px; font-size:13px; border-radius:8px; }
         .btn-xs { padding:4px 9px; font-size:12px; border-radius:6px; }
         button:disabled { opacity:.5; cursor:not-allowed; }
         /* ─── Unified navy/grey button theme ─── */
         .btn-next  { background:var(--accent)!important; color:#fff!important; box-shadow:0 2px 8px var(--accent-glow)!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; border:none!important; }
         .btn-next:hover { background:var(--accent-dark)!important; transform:translateY(-1px)!important; }
-        .btn-back  { background:#64748B!important; color:#fff!important; border:1.5px solid #4B5563!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; }
-        .btn-back:hover { background:#4B5563!important; color:#fff!important; }
+        .btn-back  { background:#fff!important; color:#344054!important; border:1px solid #D0D5DD!important; }
+        .btn-back:hover { background:#F9FAFB!important; }
         .btn-search  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-search:hover { background:var(--accent-dark)!important; }
         .btn-export  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-export:hover { background:var(--accent-dark)!important; color:#fff!important; }
         .btn-save, .btn-add-house, .btn-add-address { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-save:hover, .btn-add-house:hover, .btn-add-address:hover { background:var(--accent-dark)!important; color:#fff!important; }
-        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEE2E2!important; color:#991B1B!important; border:1.5px solid #FECACA!important; }
-        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#DC2626!important; color:#fff!important; border-color:#DC2626!important; }
+        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEF3F2!important; color:#B42318!important; border:1.5px solid #FECDCA!important; }
+        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#B42318!important; color:#fff!important; border-color:#B42318!important; }
         /* ─── Badges / Status ─── */
         .status, .badge {
             display:inline-flex; align-items:center; padding:3px 10px;
@@ -18289,10 +17801,10 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         }
         /* ─── Tables ─── */
         table { width:100%; border-collapse:collapse; font-size:13px; }
-        thead { background:#F8FAFC; border-bottom:2px solid var(--border); }
+        thead { background:#F7F8FA; border-bottom:2px solid var(--border); }
         th { padding:11px 14px; text-align:left; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted); white-space:nowrap; }
         td { padding:11px 14px; border-bottom:1px solid var(--border); color:var(--text-secondary); }
-        tbody tr:hover { background:#F8FAFC; }
+        tbody tr:hover { background:#F7F8FA; }
         tbody tr:last-child td { border-bottom:none; }
         /* ─── Cards ─── */
         .container, .card {
@@ -18319,11 +17831,11 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         .btn-primary-ctrl { background:var(--accent)!important; color:#fff!important; border-color:var(--accent-dark)!important; }
         /* ─── Alerts ─── */
         .alert { padding:12px 16px; border-radius:10px; font-size:14px; margin-bottom:16px; }
-        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #BFDBFE; }
-        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #A7F3D0; }
-        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FDE68A; }
-        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
-        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
+        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #C7D3F7; }
+        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #ABEFC6; }
+        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FEDF89; }
+        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
+        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
         /* ─── Submission / Community cards ─── */
         .submission-card {
             background:var(--bg-card); border:1px solid var(--border);
@@ -18345,12 +17857,12 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         }
         /* ─── Clock/address items ─── */
         .clock-container { background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:12px; }
-        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F8FAFC; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
-        .clock-header:hover { background:#F1F5F9; }
+        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F7F8FA; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
+        .clock-header:hover { background:#F7F8FA; }
         .clock-title { font-weight:700; color:var(--text-primary); flex:1; font-size:14px; }
         .clock-toggle { font-size:12px; color:var(--text-muted); transition:transform .2s; }
         .clock-toggle.expanded { transform:rotate(180deg); }
-        .house-item { background:#F8FAFC; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
+        .house-item { background:#F7F8FA; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
         .house-number-text { font-weight:500; color:var(--text-primary); font-size:14px; }
         /* ─── Language toggle ─── */
         .lang-toggle-btn {
@@ -18358,13 +17870,13 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             padding:7px 13px; border:1.5px solid var(--border); border-radius:8px;
             font-size:13px; font-weight:600; cursor:pointer; transition:all .15s;
         }
-        .lang-toggle-btn:hover { background:#F1F5F9; }
-        .lang-toggle-btn.es-active { background:#FEF2F2; color:#B91C1C; border-color:#FECACA; }
+        .lang-toggle-btn:hover { background:#F7F8FA; }
+        .lang-toggle-btn.es-active { background:#FEF3F2; color:#B42318; border-color:#FECDCA; }
         .top-right { position:fixed; top:16px; right:20px; z-index:300; }
         /* ─── Error box ─── */
-        .error { background:var(--danger-bg); border:1px solid #FECACA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
+        .error { background:var(--danger-bg); border:1px solid #FECDCA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
         /* ─── Misc ─── */
-        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F8FAFC; border-radius:12px; }
+        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F7F8FA; border-radius:12px; }
         .subtitle { color:var(--text-muted); font-size:14px; margin-bottom:20px; }
         .username { color:var(--accent); font-weight:700; }
         h1 { font-size:24px; font-weight:800; color:var(--text-primary); margin-bottom:8px; }
@@ -18409,18 +17921,17 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <div class="controls">
-        <a href="/community_billing_tech" class="btn btn-secondary" style="padding: 10px 20px; text-decoration: none; border-radius: 6px; color: white; background: #6c757d; border: none; cursor: pointer; font-weight: 600; display: inline-block;" data-i18n="back_home_btn">← Back to Home</a>
-        <button class="btn-secondary" id="saveBtn" type="button" style="padding: 10px 20px; background: #6c757d; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;" data-i18n="save_btn">Save</button>
-        <span id="unsavedDot" style="display:none; color:#e67e22; font-size:13px; font-weight:600; align-self:center;" data-i18n="unsaved_indicator">● Unsaved</span>
-        <button class="btn-success" id="submitBtn" type="button" {% if status == 'submitted' %}disabled{% endif %} style="padding: 10px 20px; background: #28a745; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
+    {% call topbar('Community Maintenance', back='/community_billing_tech', back_label='Entry') %}
+        <button class="btn sx-lang" id="langToggleBtn" onclick="toggleLanguage()">Español</button>
+        <button class="btn" id="saveBtn" type="button" data-i18n="save_btn">Save</button>
+        <span id="unsavedDot" style="display:none; color:#B54708; font-size:13px; font-weight:600; align-self:center;" data-i18n="unsaved_indicator">● Unsaved</span>
+        <button class="btn btn-primary" id="submitBtn" type="button" {% if status == 'submitted' %}disabled{% endif %}>
             {% if status == 'submitted' %}<span data-i18n="btn_finalized">✓ Finalized</span>{% else %}<span data-i18n="btn_submit_finalize">Submit & Finalize</span>{% endif %}
         </button>
         {% if status == 'submitted' %}
-        <button id="reopenBtn" type="button" style="padding: 10px 20px; background: #fd7e14; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;" data-i18n="btn_reopen">↩ Reopen for Editing</button>
+        <button class="btn" id="reopenBtn" type="button" data-i18n="btn_reopen">↩ Reopen for Editing</button>
         {% endif %}
-        <button class="lang-toggle-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
-    </div>
+    {% endcall %}
     <div class="container">
         <div class="header">
             <h1 data-i18n="page_title">Community Maintenance Entry
@@ -18440,7 +17951,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         <!-- Clock-based community: Clock dropdown + zones list -->
         <div id="veronaWalkLayout">
             {% if status == 'submitted' %}
-            <div id="vwReadOnlyBanner" style="background: #fff3cd; border: 1px solid #ffc107; border-radius: 6px; padding: 12px 16px; margin-bottom: 12px; color: #856404; font-size: 14px;">
+            <div id="vwReadOnlyBanner" style="background: #FFFAEB; border: 1px solid #FDB022; border-radius: 6px; padding: 12px 16px; margin-bottom: 12px; color: #B54708; font-size: 14px;">
                 <strong data-i18n="readonly_notice_title">⚠ This submission is finalized.</strong>
                 <span data-i18n="readonly_notice_body"> Fields are read-only. Use the Reopen for Editing button to make changes.</span>
             </div>
@@ -18458,7 +17969,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         {% endif %}
 
         {% if not is_verona_walk and status == 'submitted' %}
-        <div id="readOnlyBanner" style="background: #fff3cd; border: 1px solid #ffc107; border-radius: 6px; padding: 12px 16px; margin-bottom: 12px; color: #856404; font-size: 14px;">
+        <div id="readOnlyBanner" style="background: #FFFAEB; border: 1px solid #FDB022; border-radius: 6px; padding: 12px 16px; margin-bottom: 12px; color: #B54708; font-size: 14px;">
             <strong data-i18n="readonly_notice_title">⚠ This submission is finalized.</strong>
             <span data-i18n="readonly_notice_body"> Fields are read-only. Use the Reopen for Editing button to make changes.</span>
         </div>
@@ -18484,7 +17995,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                 <tbody id="tableBody">
                     {% for item in line_items %}
                     <tr class="item-row" data-item-id="{{ item.id }}">
-                        <td><span class="zone" style="display: block; padding: 8px 0; border-bottom: 1px solid #ddd;">{{ item.zone_and_address or '' }}</span></td>
+                        <td><span class="zone" style="display: block; padding: 8px 0; border-bottom: 1px solid #E4E7EC;">{{ item.zone_and_address or '' }}</span></td>
                         <td><input type="number" class="nozzle" value="{{ item.nozzle if item.nozzle and item.nozzle != 0 else '' }}" min="0"></td>
                         <td><input type="number" class="pop_up_6_inch" value="{{ item.pop_up_6_inch if item.pop_up_6_inch and item.pop_up_6_inch != 0 else '' }}" min="0"></td>
                         <td><input type="number" class="pop_up_12_inch" value="{{ item.pop_up_12_inch if item.pop_up_12_inch and item.pop_up_12_inch != 0 else '' }}" min="0"></td>
@@ -18510,17 +18021,17 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
         </div>
 
         <!-- Cost Breakdown Section (used at submit time) -->
-        <div id="costBreakdown" style="background: #f9f9f9; border: 1px solid #ddd; border-radius: 6px; padding: 15px; margin-top: 20px; display: none;">
-            <h3 style="margin-top: 0; color: #333;" data-i18n="cost_breakdown">💰 Cost Breakdown</h3>
+        <div id="costBreakdown" style="background: #F7F8FA; border: 1px solid #E4E7EC; border-radius: 6px; padding: 15px; margin-top: 20px; display: none;">
+            <h3 style="margin-top: 0; color: #101828;" data-i18n="cost_breakdown">Cost Breakdown</h3>
             <div id="costDetails" style="font-size: 14px; line-height: 1.8;"></div>
-            <div style="border-top: 1px solid #ddd; margin-top: 10px; padding-top: 10px; font-weight: bold; font-size: 15px; color: #28a745;">
+            <div style="border-top: 1px solid #E4E7EC; margin-top: 10px; padding-top: 10px; font-weight: bold; font-size: 15px; color: #067647;">
                 <span data-i18n="total_cost_label">Total Cost: $</span><span id="totalCost">0.00</span>
             </div>
         </div>
 
         <!-- Live running invoice total -->
-        <div id="liveInvoiceBar" style="display:none; background:#e8f5e9; border:1px solid #c3e6cb; border-radius:6px; padding:12px 20px; margin-top:16px; font-size:16px; font-weight:700; color:#2e7d32; text-align:right;">
-            💰 Current Invoice Total: $<span id="liveInvoiceTotal">0.00</span>
+        <div id="liveInvoiceBar" style="display:none; background:#ECFDF3; border:1px solid #ABEFC6; border-radius:6px; padding:12px 20px; margin-top:16px; font-size:16px; font-weight:700; color:#067647; text-align:right;">
+            Current Invoice Total: $<span id="liveInvoiceTotal">0.00</span>
         </div>
 
     </div>
@@ -18558,7 +18069,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                 col_stat_decoder: '1 Stat Decoder',
                 col_notes: 'Notes',
                 notes_placeholder: 'Add notes...',
-                cost_breakdown: '💰 Cost Breakdown',
+                cost_breakdown: 'Cost Breakdown',
                 total_cost_label: 'Total Cost: $',
                 back_home_btn: '← Back to Home',
                 save_btn: 'Save',
@@ -18604,7 +18115,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                 col_stat_decoder: '1 Decoder Stat',
                 col_notes: 'Notas',
                 notes_placeholder: 'Agregar notas...',
-                cost_breakdown: '💰 Desglose de Costos',
+                cost_breakdown: 'Desglose de Costos',
                 total_cost_label: 'Costo Total: $',
                 back_home_btn: '← Volver al Inicio',
                 save_btn: 'Guardar',
@@ -18648,7 +18159,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             });
             const btn = document.getElementById('langToggleBtn');
             if (btn) {
-                btn.textContent = lang === 'es' ? '🇺🇸 English' : '🇪🇸 Español';
+                btn.textContent = lang === 'es' ? 'English' : 'Español';
                 lang === 'es' ? btn.classList.add('es-active') : btn.classList.remove('es-active');
             }
         }
@@ -18774,9 +18285,9 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                 const vwThumbsHtml = vwPhotos.map(fn =>
                     `<div class="photo-thumb-wrap" style="position:relative;display:inline-block;margin:3px;">
                         <a href="/community_billing_photo/${fn}" target="_blank">
-                            <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
+                            <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #D0D5DD;">
                         </a>
-                        ${isDisabled ? '' : `<button type="button" onclick="vwRemovePhoto('${item.itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>`}
+                        ${isDisabled ? '' : `<button type="button" onclick="vwRemovePhoto('${item.itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#B42318;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>`}
                     </div>`
                 ).join('');
                 fieldsHtml += `
@@ -18787,7 +18298,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                                    oninput="vwUpdateField('${item.itemId}', 'notes', this.value)">
                         </div>
                         ${isDisabled ? '' : `<label class="photo-upload-label" title="Attach photo" style="margin-top:6px;">
-                            📷 Add Photo
+                            Add Photo
                             <input type="file" accept="image/*" capture="environment" style="display:none" onchange="vwHandlePhotoUpload(this, '${item.itemId}')">
                         </label>`}
                         <div class="photo-thumbs-row" id="vw-ptrow-${item.itemId}">${vwThumbsHtml}</div>
@@ -18921,9 +18432,9 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                     thumbRow.innerHTML = allPhotos.map(fn =>
                         `<div class="photo-thumb-wrap" style="position:relative;display:inline-block;margin:3px;">
                             <a href="/community_billing_photo/${fn}" target="_blank">
-                                <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
+                                <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #D0D5DD;">
                             </a>
-                            <button type="button" onclick="vwRemovePhoto('${itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
+                            <button type="button" onclick="vwRemovePhoto('${itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#B42318;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
                         </div>`
                     ).join('');
                 }
@@ -18948,9 +18459,9 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                     thumbRow.innerHTML = photos.map(fn =>
                         `<div class="photo-thumb-wrap" style="position:relative;display:inline-block;margin:3px;">
                             <a href="/community_billing_photo/${fn}" target="_blank">
-                                <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
+                                <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #D0D5DD;">
                             </a>
-                            <button type="button" onclick="vwRemovePhoto('${itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
+                            <button type="button" onclick="vwRemovePhoto('${itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#B42318;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
                         </div>`
                     ).join('');
                 }
@@ -19429,7 +18940,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
 
 COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <meta charset="utf-8">
     <title>Community Maintenance - Office View</title>
@@ -19437,36 +18948,36 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --accent:        #1B3A6B;
-            --accent-dark:   #122944;
-            --accent-light:  #EEF2FF;
-            --accent-glow:   rgba(27,58,107,.18);
-            --brand:         #1B3A6B;
-            --brand-dark:    #122944;
-            --brand-light:   #EEF2FF;
-            --brand-glow:    rgba(27,58,107,.18);
-            --se-green:      #1B3A6B;
-            --se-green-dark: #122944;
-            --se-bg:         #F0F2F5;
-            --se-border:     #D1D5DB;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F0F2F5;
+            --accent:        #1F3FBF;
+            --accent-dark:   #18329B;
+            --accent-light:  #EEF2FD;
+            --accent-glow:   rgba(31,63,191,.18);
+            --brand:         #1F3FBF;
+            --brand-dark:    #18329B;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #101828;
+            --se-green-dark: #18329B;
+            --se-bg:         #F7F8FA;
+            --se-border:     #D0D5DD;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #D1D5DB;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #D0D5DD;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        14px;
             --radius-sm:     8px;
             --nav-h:         62px;
-            --success-bg:#D1FAE5; --success-text:#065F46;
-            --warning-bg:#FEF3C7; --warning-text:#92400E;
-            --danger-bg: #FEE2E2; --danger-text: #991B1B;
-            --info-bg:   #DBEAFE; --info-text:   #1E40AF;
+            --success-bg:#ECFDF3; --success-text:#067647;
+            --warning-bg:#FFFAEB; --warning-text:#B54708;
+            --danger-bg: #FEF3F2; --danger-text: #B42318;
+            --info-bg:   #EEF2FD; --info-text:   #1F3FBF;
         }
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -19477,7 +18988,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg-page); color: var(--text-primary); min-height: 100vh; padding: 0; }
         .container { max-width: 1280px; margin: 0 auto; padding: 28px; }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 10px;
         }
         .header {
@@ -19500,7 +19011,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         label {
             display: block;
-            color: #333;
+            color: #101828;
             font-weight: 600;
             margin-bottom: 6px;
             font-size: 13px;
@@ -19508,18 +19019,18 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         select, input[type="date"] {
             width: 100%;
             padding: 10px;
-            border: 1px solid #ddd;
+            border: 1px solid #E4E7EC;
             border-radius: 6px;
             font-size: 14px;
             font-family: inherit;
         }
         select:focus, input[type="date"]:focus {
             outline: none;
-            border-color: #1B3A6B;
+            border-color: #1F3FBF;
         }
         .btn-search {
             padding: 10px 20px;
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 6px;
@@ -19528,11 +19039,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-top: 26px;
         }
         .btn-search:hover {
-            background: #122944;
+            background: #18329B;
         }
         .btn-export {
             padding: 10px 20px;
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 6px;
@@ -19540,11 +19051,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-weight: 600;
         }
         .btn-export:hover {
-            background: #218838;
+            background: #1F3FBF;
         }
         .btn-back {
             padding: 10px 20px;
-            background: #6c757d;
+            background: #475467;
             color: white;
             border: none;
             border-radius: 6px;
@@ -19552,14 +19063,14 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-weight: 600;
         }
         .btn-back:hover {
-            background: #5a6268;
+            background: #475467;
         }
         .results {
             margin-top: 25px;
         }
         .submission-card {
-            background: #f9f9f9;
-            border: 1px solid #ddd;
+            background: #F7F8FA;
+            border: 1px solid #E4E7EC;
             border-radius: 8px;
             padding: 15px;
             margin-bottom: 15px;
@@ -19574,11 +19085,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .tech-name {
             font-weight: 600;
-            color: #333;
+            color: #101828;
             font-size: 16px;
         }
         .submission-date {
-            color: #666;
+            color: #475467;
             font-size: 13px;
         }
         .spreadsheet-table {
@@ -19588,21 +19099,21 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-top: 12px;
         }
         .spreadsheet-table thead {
-            background: #f0f0f0;
-            border-bottom: 2px solid #ddd;
+            background: #F7F8FA;
+            border-bottom: 2px solid #E4E7EC;
         }
         .spreadsheet-table th {
             padding: 8px;
             text-align: left;
             font-weight: 600;
-            color: #333;
+            color: #101828;
         }
         .spreadsheet-table td {
             padding: 8px;
-            border-bottom: 1px solid #eee;
+            border-bottom: 1px solid #E4E7EC;
         }
         .spreadsheet-table tbody tr:hover {
-            background: #f5f5f5;
+            background: #F7F8FA;
         }
         .alert {
             padding: 12px;
@@ -19610,22 +19121,22 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-bottom: 15px;
         }
         .alert-info {
-            background: #d1ecf1;
+            background: #EEF2FD;
             color: #0c5460;
-            border: 1px solid #bee5eb;
+            border: 1px solid #C7D3F7;
         }
         .no-results {
             text-align: center;
-            color: #666;
+            color: #475467;
             padding: 30px;
-            background: #f9f9f9;
+            background: #F7F8FA;
             border-radius: 8px;
         }
         .tabs {
             display: flex;
             gap: 0;
             margin-bottom: 20px;
-            border-bottom: 2px solid #ddd;
+            border-bottom: 2px solid #E4E7EC;
         }
         @keyframes pulse {
             0%, 100% { opacity: 1; }
@@ -19639,15 +19150,15 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             cursor: pointer;
             font-size: 14px;
             font-weight: 600;
-            color: #666;
+            color: #475467;
             transition: all 0.3s;
         }
         .tab-button:hover {
-            color: #333;
+            color: #101828;
         }
         .tab-button.active {
-            color: #1B3A6B;
-            border-bottom-color: #1B3A6B;
+            color: #101828;
+            border-bottom-color: #1F3FBF;
         }
         .tab-content {
             display: none;
@@ -19656,11 +19167,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             display: block;
         }
         .add-community-form {
-            background: #f8f9fa;
+            background: #F7F8FA;
             border-radius: 8px;
             padding: 20px;
             margin-bottom: 20px;
-            border-left: 4px solid var(--se-green, #1B3A6B);
+            border-left: 4px solid var(--se-green, #1F3FBF);
         }
         .form-group-inline {
             display: flex;
@@ -19675,8 +19186,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-bottom: 0;
         }
         .community-card {
-            background: #f8f9fa;
-            border: 1px solid #dee2e6;
+            background: #F7F8FA;
+            border: 1px solid #E4E7EC;
             border-radius: 8px;
             padding: 15px;
             margin-bottom: 10px;
@@ -19689,16 +19200,16 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .community-name {
             font-weight: 600;
-            color: #333;
+            color: #101828;
             font-size: 15px;
         }
         .community-meta {
             font-size: 12px;
-            color: #666;
+            color: #475467;
             margin-top: 4px;
         }
         .btn-delete-community {
-            background: #dc3545;
+            background: #B42318;
             color: white;
             padding: 8px 12px;
             border: none;
@@ -19707,7 +19218,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-size: 13px;
         }
         .btn-delete-community:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .btn-archive-community, .btn-restore-community {
             padding: 8px 12px;
@@ -19716,14 +19227,14 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-size: 13px;
             font-weight: 600;
         }
-        .btn-archive-community { background: #F1F5F9; color: #334155; border: 1.5px solid #CBD5E1; }
-        .btn-archive-community:hover { background: #475569; color: #fff; border-color: #475569; }
-        .btn-restore-community { background: #DCFCE7; color: #166534; border: 1.5px solid #BBF7D0; }
-        .btn-restore-community:hover { background: #16A34A; color: #fff; border-color: #16A34A; }
+        .btn-archive-community { background: #F7F8FA; color: #475467; border: 1.5px solid #D0D5DD; }
+        .btn-archive-community:hover { background: #475467; color: #fff; border-color: #475467; }
+        .btn-restore-community { background: #ECFDF3; color: #067647; border: 1.5px solid #ABEFC6; }
+        .btn-restore-community:hover { background: #1F3FBF; color: #fff; border-color: #067647; }
         input[type="text"] {
             width: 100%;
             padding: 10px;
-            border: 1px solid #ddd;
+            border: 1px solid #E4E7EC;
             border-radius: 6px;
             font-size: 14px;
             font-family: inherit;
@@ -19731,7 +19242,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         .houses-section {
             margin-top: 15px;
             padding-top: 15px;
-            border-top: 1px solid #ddd;
+            border-top: 1px solid #E4E7EC;
         }
         .houses-header {
             display: flex;
@@ -19743,7 +19254,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .houses-header h4 {
             margin: 0;
-            color: #333;
+            color: #101828;
             font-size: 14px;
             font-weight: 600;
         }
@@ -19764,7 +19275,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .house-item {
             background: white;
-            border: 1px solid #e0e0e0;
+            border: 1px solid #E4E7EC;
             padding: 10px 12px;
             margin-bottom: 8px;
             border-radius: 6px;
@@ -19775,10 +19286,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .house-number-text {
             font-weight: 500;
-            color: #333;
+            color: #101828;
         }
         .btn-delete-house {
-            background: #dc3545;
+            background: #B42318;
             color: white;
             padding: 4px 8px;
             border: none;
@@ -19787,7 +19298,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-size: 12px;
         }
         .btn-delete-house:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .add-house-form {
             display: flex;
@@ -19797,13 +19308,13 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         .add-house-form input {
             flex: 1;
             padding: 8px;
-            border: 1px solid #ddd;
+            border: 1px solid #E4E7EC;
             border-radius: 4px;
             font-size: 13px;
         }
         .btn-add-house {
             padding: 8px 12px;
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 4px;
@@ -19812,11 +19323,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-weight: 600;
         }
         .btn-add-house:hover {
-            background: #218838;
+            background: #1F3FBF;
         }
         .clock-container {
             background: white;
-            border: 1px solid #e0e0e0;
+            border: 1px solid #E4E7EC;
             border-radius: 6px;
             padding: 12px;
             margin-bottom: 12px;
@@ -19826,23 +19337,23 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             align-items: center;
             justify-content: space-between;
             padding: 8px;
-            background: #f5f5f5;
+            background: #F7F8FA;
             border-radius: 4px;
             cursor: pointer;
             user-select: none;
             margin-bottom: 10px;
         }
         .clock-header:hover {
-            background: #efefef;
+            background: #F7F8FA;
         }
         .clock-title {
             font-weight: 600;
-            color: #333;
+            color: #101828;
             flex: 1;
         }
         .clock-toggle {
             font-size: 12px;
-            color: #666;
+            color: #475467;
             transition: transform 0.2s;
         }
         .clock-toggle.expanded {
@@ -19864,21 +19375,21 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .clock-subtab {
             padding: 7px 16px;
-            background: #CBD5E1;
-            border: 1.5px solid #94A3B8;
+            background: #D0D5DD;
+            border: 1.5px solid #667085;
             border-bottom: none;
             border-radius: 6px 6px 0 0;
             cursor: pointer;
             font-size: 12px;
             font-weight: 700;
-            color: #334155;
+            color: #475467;
             margin-bottom: -2px;
             transition: all .15s;
             letter-spacing: .02em;
         }
         .clock-subtab:hover {
-            background: #B0BEC5;
-            color: #1E293B;
+            background: #D0D5DD;
+            color: #101828;
         }
         .clock-subtab.active {
             background: #fff;
@@ -19894,8 +19405,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             display: block;
         }
         .address-item {
-            background: #fafafa;
-            border: 1px solid #eee;
+            background: #F7F8FA;
+            border: 1px solid #E4E7EC;
             padding: 8px 10px;
             border-radius: 4px;
             margin-bottom: 6px;
@@ -19905,11 +19416,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-size: 13px;
         }
         .address-text {
-            color: #333;
+            color: #101828;
             flex: 1;
         }
         .btn-edit-address {
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
             padding: 3px 6px;
             border: none;
@@ -19919,10 +19430,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-right: 4px;
         }
         .btn-edit-address:hover {
-            background: #122944;
+            background: #18329B;
         }
         .btn-insert-address {
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
             padding: 3px 6px;
             border: none;
@@ -19932,7 +19443,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-right: 4px;
         }
         .btn-move-address {
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
             padding: 3px 6px;
             border: none;
@@ -19942,21 +19453,21 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             margin-right: 4px;
         }
         .btn-move-address:hover {
-            background: #122944;
+            background: #18329B;
         }
         .btn-mass-move {
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
         }
         .btn-mass-move:hover {
-            background: #122944;
+            background: #18329B;
         }
         .btn-insert-address:hover {
-            background: #122944;
+            background: #18329B;
         }
         .insert-form {
-            background: #e8f4f8;
-            border: 1px dashed #17a2b8;
+            background: #EEF2FD;
+            border: 1px dashed #1F3FBF;
             border-radius: 4px;
             padding: 8px;
             margin: 4px 0;
@@ -19964,7 +19475,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         .insert-form textarea {
             width: 100%;
             padding: 6px 8px;
-            border: 1px solid #bee5eb;
+            border: 1px solid #C7D3F7;
             border-radius: 4px;
             font-size: 12px;
             font-family: inherit;
@@ -19984,8 +19495,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             align-items: center;
             margin-bottom: 8px;
             padding: 6px 8px;
-            background: #fff3f3;
-            border: 1px solid #f5c6cb;
+            background: #FEF3F2;
+            border: 1px solid #FECDCA;
             border-radius: 4px;
             font-size: 12px;
         }
@@ -19998,18 +19509,18 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-weight: 600;
         }
         .btn-mass-delete {
-            background: #dc3545;
+            background: #B42318;
             color: white;
         }
         .btn-mass-delete:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .btn-select-all {
-            background: #6c757d;
+            background: #475467;
             color: white;
         }
         .btn-select-all:hover {
-            background: #5a6268;
+            background: #475467;
         }
         .address-checkbox {
             margin-right: 8px;
@@ -20018,8 +19529,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             height: 16px;
         }
         .smart-paste-form {
-            background: #f0f7ff;
-            border: 1px dashed #007bff;
+            background: #EEF2FD;
+            border: 1px dashed #1F3FBF;
             border-radius: 4px;
             padding: 10px;
             margin-bottom: 10px;
@@ -20027,7 +19538,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         .smart-paste-form textarea {
             width: 100%;
             padding: 6px 8px;
-            border: 1px solid #b8daff;
+            border: 1px solid #C7D3F7;
             border-radius: 4px;
             font-size: 12px;
             font-family: inherit;
@@ -20043,7 +19554,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .btn-smart-paste {
             padding: 6px 12px;
-            background: #1B3A6B;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 4px;
@@ -20052,10 +19563,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-weight: 600;
         }
         .btn-smart-paste:hover {
-            background: #122944;
+            background: #18329B;
         }
         .btn-delete-address {
-            background: #dc3545;
+            background: #B42318;
             color: white;
             padding: 3px 6px;
             border: none;
@@ -20064,7 +19575,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-size: 11px;
         }
         .btn-delete-address:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .add-address-form {
             display: flex;
@@ -20075,7 +19586,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         .add-address-form textarea {
             width: 100%;
             padding: 6px 8px;
-            border: 1px solid #ddd;
+            border: 1px solid #E4E7EC;
             border-radius: 4px;
             font-size: 12px;
             font-family: inherit;
@@ -20090,11 +19601,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .add-address-hint {
             font-size: 10px;
-            color: #999;
+            color: #667085;
         }
         .btn-add-address {
             padding: 6px 10px;
-            background: #28a745;
+            background: #1F3FBF;
             color: white;
             border: none;
             border-radius: 4px;
@@ -20103,36 +19614,20 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             font-weight: 600;
         }
         .btn-add-address:hover {
-            background: #218838;
+            background: #1F3FBF;
         }
         .alert-success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #ECFDF3;
+            color: #067647;
+            border: 1px solid #ABEFC6;
         }
         .alert-error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            background: #FEF3F2;
+            color: #B42318;
+            border: 1px solid #FECDCA;
         }
 
         /* ─── Navigation ─── */
-        .cm-nav {
-            position: sticky; top: 0; z-index: 200; background: #fff;
-            border-bottom: 1px solid var(--border); box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            height: var(--nav-h); display: flex; align-items: center; padding: 0 28px;
-        }
-        .cm-nav-inner { width:100%; display:flex; align-items:center; justify-content:space-between; gap:16px; }
-        .cm-nav-brand { display:flex; align-items:center; gap:12px; }
-        .cm-nav-logo {
-            width:36px; height:36px; border-radius:10px;
-            background: linear-gradient(135deg,#1B3A6B,#122944);
-            display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;
-        }
-        .cm-nav-titles { display:flex; flex-direction:column; line-height:1.2; }
-        .cm-nav-title { font-size:15px; font-weight:700; color:var(--text-primary); }
-        .cm-nav-sub { font-size:11px; color:var(--text-muted); }
-        .cm-nav-right { display:flex; align-items:center; gap:10px; flex-shrink:0; }
         /* ─── Buttons ─── */
         .btn {
             display:inline-flex; align-items:center; gap:6px;
@@ -20143,30 +19638,30 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         .btn-primary  { background:var(--accent); color:#fff; box-shadow:0 2px 8px var(--accent-glow); }
         .btn-primary:hover  { background:var(--accent-dark); transform:translateY(-1px); box-shadow:0 4px 14px var(--accent-glow); }
-        .btn-secondary { background:#E9EDF2; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-secondary:hover { background:#D1D5DB; color:var(--text-primary); }
-        .btn-danger  { background:#FEE2E2; color:#991B1B; border:1.5px solid #FECACA; }
-        .btn-danger:hover  { background:#DC2626; color:#fff; border-color:#DC2626; }
-        .btn-success { background:#D1FAE5; color:#065F46; border:1.5px solid #A7F3D0; }
-        .btn-success:hover { background:#059669; color:#fff; border-color:#059669; }
+        .btn-secondary { background:#E4E7EC; color:var(--text-secondary); border:1.5px solid var(--border); }
+        .btn-secondary:hover { background:#D0D5DD; color:var(--text-primary); }
+        .btn-danger  { background:#FEF3F2; color:#B42318; border:1.5px solid #FECDCA; }
+        .btn-danger:hover  { background:#B42318; color:#fff; border-color:#B42318; }
+        .btn-success { background:#ECFDF3; color:#067647; border:1.5px solid #ABEFC6; }
+        .btn-success:hover { background:#1F3FBF; color:#fff; border-color:#067647; }
         .btn-ghost { background:transparent; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-ghost:hover { background:#E9EDF2; }
+        .btn-ghost:hover { background:#E4E7EC; }
         .btn-sm { padding:7px 13px; font-size:13px; border-radius:8px; }
         .btn-xs { padding:4px 9px; font-size:12px; border-radius:6px; }
         button:disabled { opacity:.5; cursor:not-allowed; }
         /* ─── Unified navy/grey button theme ─── */
         .btn-next  { background:var(--accent)!important; color:#fff!important; box-shadow:0 2px 8px var(--accent-glow)!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; border:none!important; }
         .btn-next:hover { background:var(--accent-dark)!important; transform:translateY(-1px)!important; }
-        .btn-back  { background:#64748B!important; color:#fff!important; border:1.5px solid #4B5563!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; }
-        .btn-back:hover { background:#4B5563!important; color:#fff!important; }
+        .btn-back  { background:#fff!important; color:#344054!important; border:1px solid #D0D5DD!important; }
+        .btn-back:hover { background:#F9FAFB!important; }
         .btn-search  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-search:hover { background:var(--accent-dark)!important; }
         .btn-export  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-export:hover { background:var(--accent-dark)!important; color:#fff!important; }
         .btn-save, .btn-add-house, .btn-add-address { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-save:hover, .btn-add-house:hover, .btn-add-address:hover { background:var(--accent-dark)!important; color:#fff!important; }
-        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEE2E2!important; color:#991B1B!important; border:1.5px solid #FECACA!important; }
-        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#DC2626!important; color:#fff!important; border-color:#DC2626!important; }
+        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEF3F2!important; color:#B42318!important; border:1.5px solid #FECDCA!important; }
+        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#B42318!important; color:#fff!important; border-color:#B42318!important; }
         /* ─── Badges / Status ─── */
         .status, .badge {
             display:inline-flex; align-items:center; padding:3px 10px;
@@ -20192,10 +19687,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         /* ─── Tables ─── */
         table { width:100%; border-collapse:collapse; font-size:13px; }
-        thead { background:#F8FAFC; border-bottom:2px solid var(--border); }
+        thead { background:#F7F8FA; border-bottom:2px solid var(--border); }
         th { padding:11px 14px; text-align:left; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted); white-space:nowrap; }
         td { padding:11px 14px; border-bottom:1px solid var(--border); color:var(--text-secondary); }
-        tbody tr:hover { background:#F8FAFC; }
+        tbody tr:hover { background:#F7F8FA; }
         tbody tr:last-child td { border-bottom:none; }
         /* ─── Cards ─── */
         .container, .card {
@@ -20222,11 +19717,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         .btn-primary-ctrl { background:var(--accent)!important; color:#fff!important; border-color:var(--accent-dark)!important; }
         /* ─── Alerts ─── */
         .alert { padding:12px 16px; border-radius:10px; font-size:14px; margin-bottom:16px; }
-        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #BFDBFE; }
-        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #A7F3D0; }
-        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FDE68A; }
-        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
-        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
+        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #C7D3F7; }
+        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #ABEFC6; }
+        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FEDF89; }
+        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
+        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
         /* ─── Submission / Community cards ─── */
         .submission-card {
             background:var(--bg-card); border:1px solid var(--border);
@@ -20248,12 +19743,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         }
         /* ─── Clock/address items ─── */
         .clock-container { background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:12px; }
-        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F8FAFC; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
-        .clock-header:hover { background:#F1F5F9; }
+        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F7F8FA; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
+        .clock-header:hover { background:#F7F8FA; }
         .clock-title { font-weight:700; color:var(--text-primary); flex:1; font-size:14px; }
         .clock-toggle { font-size:12px; color:var(--text-muted); transition:transform .2s; }
         .clock-toggle.expanded { transform:rotate(180deg); }
-        .house-item { background:#F8FAFC; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
+        .house-item { background:#F7F8FA; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
         .house-number-text { font-weight:500; color:var(--text-primary); font-size:14px; }
         /* ─── Language toggle ─── */
         .lang-toggle-btn {
@@ -20261,13 +19756,13 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             padding:7px 13px; border:1.5px solid var(--border); border-radius:8px;
             font-size:13px; font-weight:600; cursor:pointer; transition:all .15s;
         }
-        .lang-toggle-btn:hover { background:#F1F5F9; }
-        .lang-toggle-btn.es-active { background:#FEF2F2; color:#B91C1C; border-color:#FECACA; }
+        .lang-toggle-btn:hover { background:#F7F8FA; }
+        .lang-toggle-btn.es-active { background:#FEF3F2; color:#B42318; border-color:#FECDCA; }
         .top-right { position:fixed; top:16px; right:20px; z-index:300; }
         /* ─── Error box ─── */
-        .error { background:var(--danger-bg); border:1px solid #FECACA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
+        .error { background:var(--danger-bg); border:1px solid #FECDCA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
         /* ─── Misc ─── */
-        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F8FAFC; border-radius:12px; }
+        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F7F8FA; border-radius:12px; }
         .subtitle { color:var(--text-muted); font-size:14px; margin-bottom:20px; }
         .username { color:var(--accent); font-weight:700; }
         h1 { font-size:24px; font-weight:800; color:var(--text-primary); margin-bottom:8px; }
@@ -20327,44 +19822,29 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <nav class="cm-nav">
-        <div class="cm-nav-inner">
-            <div class="cm-nav-brand">
-                <div class="cm-nav-logo">🌿</div>
-                <div class="cm-nav-titles">
-                    <div class="cm-nav-title">Community Maintenance</div>
-                    <div class="cm-nav-sub">Stahlman-England Irrigation</div>
-                </div>
-            </div>
-            <div class="cm-nav-right">
-                <button class="lang-toggle-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
-                <a href="/dashboard" class="btn btn-secondary btn-sm">← Dashboard</a>
-            </div>
-        </div>
-    </nav>
+    {% call topbar('Community Maintenance') %}<button class="btn sx-lang" id="langToggleBtn" onclick="toggleLanguage()">Español</button>{% endcall %}
     <div class="container" style="max-width:1280px;margin:0 auto;padding:28px;">
         <div class="header">
             <div>
-                <h1>Community Maintenance</h1>
-                <p style="color: #666; font-size: 14px;">Manage communities and review technician submissions</p>
+                <h2 class="sx-h">Communities and submissions</h2>
+                <p style="color: #475467; font-size: 14px;">Manage communities and review technician submissions</p>
             </div>
-            <button class="btn-back" onclick="window.location.href='/dashboard'">← Back</button>
         </div>
 
         <!-- Tabs -->
         <div class="tabs">
-            <button class="tab-button active" onclick="switchTab('manage')">🏘️ Manage Communities</button>
-            <button class="tab-button" onclick="switchTab('submissions')">📋 Review Submissions</button>
-            <button class="tab-button" onclick="switchTab('recent')">🕐 Recent Technician Activity</button>
-            <button class="tab-button" onclick="switchTab('drafts')">📝 Active Drafts</button>
-            <button class="tab-button" onclick="switchTab('trash')">🗑️ Deleted Entries</button>
-            <button class="tab-button" onclick="switchTab('archived')">📦 Archived Communities ({{ archived_communities|length }})</button>
+            <button class="tab-button active" onclick="switchTab('manage')">Manage Communities</button>
+            <button class="tab-button" onclick="switchTab('submissions')">Review Submissions</button>
+            <button class="tab-button" onclick="switchTab('recent')">Recent Technician Activity</button>
+            <button class="tab-button" onclick="switchTab('drafts')">Active Drafts</button>
+            <button class="tab-button" onclick="switchTab('trash')">Deleted Entries</button>
+            <button class="tab-button" onclick="switchTab('archived')">Archived Communities ({{ archived_communities|length }})</button>
         </div>
 
         <!-- Manage Communities Tab -->
         <div id="manage" class="tab-content active">
             <div class="add-community-form">
-                <h3 style="margin-bottom: 15px; color: #333;">Add New Community</h3>
+                <h3 style="margin-bottom: 15px; color: #101828;">Add New Community</h3>
                 <form method="POST" action="{{ url_for('community_billing_office') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -20382,12 +19862,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         </div>
                         <div class="form-group" id="num_clocks_group" style="flex: 0 0 auto; min-width: 130px;">
                             <label for="num_clocks">Clocks</label>
-                            <input type="number" id="num_clocks" name="num_clocks" placeholder="e.g. 4" min="0" style="width: 90px; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px;">
+                            <input type="number" id="num_clocks" name="num_clocks" placeholder="e.g. 4" min="0" style="width: 90px; padding: 10px; border: 1px solid #E4E7EC; border-radius: 6px; font-size: 14px;">
                         </div>
                         <div class="form-group" style="flex: 0 0 auto;">
                             <label style="display:block; margin-bottom: 6px;">Custom Tabs</label>
                             <button type="button" onclick="addCustomTabToForm()"
-                                    style="padding: 10px 14px; background: #1B3A6B; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; white-space: nowrap; font-weight: 600;">+ Add Custom Tab</button>
+                                    style="padding: 10px 14px; background: #1F3FBF; color: white; border: none; border-radius:8px; cursor: pointer; font-size: 14px; white-space: nowrap; font-weight:500;">+ Add Custom Tab</button>
                         </div>
                         <input type="hidden" name="action" value="add">
                         <button type="submit" class="btn-search">Add Community</button>
@@ -20407,55 +19887,55 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             {% endwith %}
 
             <!-- ── Default Pricing Panel ── -->
-            <div id="default-pricing-panel" style="margin-bottom: 24px; background: #EEF2FF; border: 1.5px solid #C7D2FE; border-left: 5px solid #1B3A6B; border-radius: 10px; padding: 20px;">
+            <div id="default-pricing-panel" style="margin-bottom: 24px; background: #EEF2FD; border: 1.5px solid #C7D3F7; border-left: 5px solid #1F3FBF; border-radius: 10px; padding: 20px;">
                 <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                     <div>
-                        <h3 style="margin:0; color:#1B3A6B; font-size:15px;">🏷️ Default Part Pricing</h3>
-                        <p style="margin:4px 0 0; font-size:12px; color:#475569;">Set the default prices here. Click <strong>⬇ Apply Default Pricing</strong> on any community to copy these values to it.</p>
+                        <h3 style="margin:0; color:#101828; font-size:15px;">Default Part Pricing</h3>
+                        <p style="margin:4px 0 0; font-size:12px; color:#475467;">Set the default prices here. Click <strong>Apply Default Pricing</strong> on any community to copy these values to it.</p>
                     </div>
                     <button type="button" id="toggleDefaultPricingBtn" onclick="toggleDefaultPricingForm()"
-                            style="padding:7px 16px; background:#1B3A6B; color:white; border:none; border-radius:7px; cursor:pointer; font-size:13px; font-weight:600;">
-                        ✏️ Edit Default Prices
+                            style="padding:7px 16px; background:#1F3FBF; color:white; border:none; border-radius:8px; cursor:pointer; font-size:13px; font-weight:500;">
+                        Edit Default Prices
                     </button>
                 </div>
                 <div id="default-pricing-form" style="display:none;">
                     <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; font-size: 13px; margin-bottom:14px;">
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">Nozzle:</label> $<input type="number" id="default-price-nozzle" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">6" Pop Up:</label> $<input type="number" id="default-price-pop_up_6_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">12" Pop Up:</label> $<input type="number" id="default-price-pop_up_12_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">6" Rotor:</label> $<input type="number" id="default-price-rotor_6_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">NEW 6" Pop Up:</label> $<input type="number" id="default-price-new_pop_up_6_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">NEW 12" Pop Up:</label> $<input type="number" id="default-price-new_pop_up_12_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">Riser:</label> $<input type="number" id="default-price-riser" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">Solenoid:</label> $<input type="number" id="default-price-solenoid" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
-                        <div><label style="font-size:12px; font-weight:600; color:#1B3A6B;">1 Stat Decoder:</label> $<input type="number" id="default-price-stat_decoder_1" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">Nozzle:</label> $<input type="number" id="default-price-nozzle" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">6" Pop Up:</label> $<input type="number" id="default-price-pop_up_6_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">12" Pop Up:</label> $<input type="number" id="default-price-pop_up_12_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">6" Rotor:</label> $<input type="number" id="default-price-rotor_6_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">NEW 6" Pop Up:</label> $<input type="number" id="default-price-new_pop_up_6_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">NEW 12" Pop Up:</label> $<input type="number" id="default-price-new_pop_up_12_inch" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">Riser:</label> $<input type="number" id="default-price-riser" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">Solenoid:</label> $<input type="number" id="default-price-solenoid" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
+                        <div><label style="font-size:12px; font-weight:600; color:#101828;">1 Stat Decoder:</label> $<input type="number" id="default-price-stat_decoder_1" class="price-input" step="0.01" min="0" value="1.0" style="width: 70px;"></div>
                     </div>
                     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
                         <button type="button" onclick="saveDefaultPricing()"
-                                style="padding:9px 22px; background:#1B3A6B; color:white; border:none; border-radius:7px; cursor:pointer; font-size:13px; font-weight:600;">
-                            💾 Save Default Prices
+                                style="padding:9px 22px; background:#1F3FBF; color:white; border:none; border-radius:8px; cursor:pointer; font-size:13px; font-weight:500;">
+                            Save Default Prices
                         </button>
                         <button type="button" onclick="toggleDefaultPricingForm()"
-                                style="padding:9px 18px; background:#64748B; color:white; border:none; border-radius:7px; cursor:pointer; font-size:13px; font-weight:600;">
+                                style="padding:9px 18px; background:#fff; color:#344054; border:1px solid #D0D5DD; border-radius:8px; cursor:pointer; font-size:13px; font-weight:500;">
                             Cancel
                         </button>
-                        <span id="default-pricing-status" style="font-size:13px; color:#065F46; font-weight:600;"></span>
+                        <span id="default-pricing-status" style="font-size:13px; color:#067647; font-weight:600;"></span>
                     </div>
                 </div>
                 <!-- Summary row (visible when form is collapsed) -->
                 <div id="default-pricing-summary" style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
-                    <span style="color:#64748B;">Loading current defaults…</span>
+                    <span style="color:#475467;">Loading current defaults…</span>
                 </div>
             </div>
 
             {% if all_communities %}
                 <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 15px; flex-wrap: wrap;">
-                    <h3 style="color: #333; white-space: nowrap;">Communities (<span id="community-count">{{ all_communities|length }}</span>)</h3>
+                    <h3 style="color: #101828; white-space: nowrap;">Communities (<span id="community-count">{{ all_communities|length }}</span>)</h3>
                     <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 200px; max-width: 400px;">
                         <input type="text" id="community-search" placeholder="Search communities..." oninput="filterCommunities()"
-                               style="flex: 1; padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px;">
+                               style="flex: 1; padding: 8px 12px; border: 1px solid #E4E7EC; border-radius: 6px; font-size: 14px;">
                         <button type="button" onclick="document.getElementById('community-search').value=''; filterCommunities();"
-                                style="padding: 8px 12px; background: #6c757d; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; white-space: nowrap;">
+                                style="padding: 8px 12px; background: #fff; color:#344054; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer; font-size: 13px; white-space: nowrap;">
                             Clear
                         </button>
                     </div>
@@ -20468,17 +19948,17 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                     <div class="community-name">
                                         {{ community.name }}
                                         {% if not community.has_pricing %}
-                                        <span style="margin-left:8px; display:inline-flex; align-items:center; gap:4px; background:#FEE2E2; color:#991B1B; border:1px solid #FECACA; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; vertical-align:middle;">
-                                            🚩 Missing pricing info
+                                        <span style="margin-left:8px; display:inline-flex; align-items:center; gap:4px; background:#FEF3F2; color:#B42318; border:1px solid #FECDCA; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; vertical-align:middle;">
+                                            Missing pricing info
                                         </span>
                                         {% endif %}
                                     </div>
                                     <div class="community-meta">
                                         Created: {{ community.created_at|truncate(10) }}
                                         {% if community.active %}
-                                            <span style="color: #28a745; font-weight: 600;">● Active</span>
+                                            <span style="color: #067647; font-weight: 600;">● Active</span>
                                         {% else %}
-                                            <span style="color: #dc3545; font-weight: 600;">● Inactive</span>
+                                            <span style="color: #B42318; font-weight: 600;">● Inactive</span>
                                         {% endif %}
                                     </div>
                                 </div>
@@ -20488,43 +19968,43 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="action" value="archive">
                                         <input type="hidden" name="community_id" value="{{ community.id }}">
-                                        <button type="submit" class="btn-archive-community">📦 Archive</button>
+                                        <button type="submit" class="btn-archive-community">Archive</button>
                                     </form>
                                 {% endif %}
                             </div>
 
                             <!-- Clock Addresses + Pricing (Standard Communities) — always visible, no House Numbers section -->
                             {% if community.active and community.name != 'Verona Walk HOA' %}
-                            <div style="margin-top: 14px; border-top: 1px solid #eee; padding-top: 14px;">
+                            <div style="margin-top: 14px; border-top: 1px solid #E4E7EC; padding-top: 14px;">
 
                                 <!-- Header row -->
                                 <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-                                    <h4 style="margin: 0; font-size: 14px; color: #333;">🕐 Clock Addresses</h4>
+                                    <h4 style="margin: 0; font-size: 14px; color: #101828;">Clock Addresses</h4>
                                     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                        <label style="margin: 0; font-size: 12px; color: #666;">Clocks:</label>
+                                        <label style="margin: 0; font-size: 12px; color: #475467;">Clocks:</label>
                                         <input type="number" id="comm-clock-num-{{ community.id }}" min="1" max="999"
                                                value="{{ community.num_clocks }}"
-                                               style="width: 60px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px;"
+                                               style="width: 60px; padding: 4px 6px; border: 1px solid #E4E7EC; border-radius: 4px; font-size: 13px;"
                                                onwheel="this.blur()"
                                                onkeypress="if(event.key==='Enter') updateCommunityClockCount({{ community.id }})">
                                         <button type="button" onclick="updateCommunityClockCount({{ community.id }})"
-                                                style="padding: 4px 12px; background: #1B3A6B; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">Update</button>
+                                                style="padding: 4px 12px; background: #1F3FBF; color: white; border: none; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;">Update</button>
                                         <span id="comm-clock-count-msg-{{ community.id }}" style="font-size: 12px;"></span>
                                         <button type="button" onclick="exportZoneLocate({{ community.id }}, '{{ community.name | e }}')"
-                                                style="padding: 4px 12px; background: #1B3A6B; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">📥 Export Excel Zone Locate</button>
+                                                style="padding: 4px 12px; background: #1F3FBF; color: white; border: none; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;">Export Excel Zone Locate</button>
                                     </div>
                                 </div>
 
                                 <!-- Excel import (no common area checkbox — all addresses go under their clock) -->
                                 <div id="comm-clock-import-section-{{ community.id }}"
-                                     style="margin-bottom: 14px; padding: 12px; background: #f0f7ff; border: 1px solid #b8daff; border-radius: 6px;">
+                                     style="margin-bottom: 14px; padding: 12px; background: #EEF2FD; border: 1px solid #C7D3F7; border-radius: 6px;">
                                     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                                         <strong style="font-size: 13px;">Import from Excel:</strong>
                                         <input type="file" id="comm-clock-import-{{ community.id }}" accept=".xlsx,.xls" style="font-size: 12px;">
                                         <button type="button" onclick="previewCommunityClockImport({{ community.id }})"
-                                                style="padding: 5px 12px; background: #1B3A6B; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">Preview Import</button>
+                                                style="padding: 5px 12px; background: #1F3FBF; color: white; border: none; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;">Preview Import</button>
                                     </div>
-                                    <div style="font-size: 11px; color: #666; margin-top: 6px;">
+                                    <div style="font-size: 11px; color: #475467; margin-top: 6px;">
                                         Sheets named "CLOCK 1", "CLOCK 2", etc. &nbsp;|&nbsp;
                                         Auto-detects Zone and Address columns &nbsp;|&nbsp;
                                         Other columns ignored.
@@ -20535,53 +20015,52 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                 <!-- Clock cards — rendered by loadCommunityClockAddresses() on page load -->
                                 <div id="comm-clocks-{{ community.id }}">
                                     {% if community.num_clocks > 0 %}
-                                    <p style="color: #888; font-size: 13px;">Loading clocks…</p>
+                                    <p style="color: #667085; font-size: 13px;">Loading clocks…</p>
                                     {% else %}
-                                    <p style="color: #999; font-size: 13px;">No clocks configured.</p>
+                                    <p style="color: #667085; font-size: 13px;">No clocks configured.</p>
                                     {% endif %}
                                 </div>
 
                                 <!-- Custom Tabs -->
-                                <div style="margin-top: 16px; border-top: 1px solid #eee; padding-top: 14px;">
+                                <div style="margin-top: 16px; border-top: 1px solid #E4E7EC; padding-top: 14px;">
                                     <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                                        <h4 style="margin: 0; font-size: 14px; color: #333;">📋 Custom Tabs</h4>
+                                        <h4 style="margin: 0; font-size: 14px; color: #101828;">Custom Tabs</h4>
                                         <button type="button" onclick="addCustomTabGroup({{ community.id }})"
-                                                style="padding: 4px 12px; background: #1B3A6B; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">+ Add Custom Tab</button>
+                                                style="padding: 4px 12px; background: #1F3FBF; color: white; border: none; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;">+ Add Custom Tab</button>
                                     </div>
                                     <div id="comm-custom-tabs-list-{{ community.id }}">
-                                        <p style="color: #999; font-size: 13px;">No custom tabs yet.</p>
+                                        <p style="color: #667085; font-size: 13px;">No custom tabs yet.</p>
                                     </div>
                                 </div>
 
                                 <!-- Nozzle Pricing -->
-                                <div class="pricing-section" style="margin-top: 20px; border-top: 1px solid #ddd; padding: 14px; background: #F8FAFC; border-radius: 8px;">
+                                <div class="pricing-section" style="margin-top: 20px; border-top: 1px solid #E4E7EC; padding: 14px; background: #F7F8FA; border-radius: 8px;">
                                     <!-- Header -->
                                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
-                                        <h4 style="margin:0;">💰 Part Pricing</h4>
+                                        <h4 style="margin:0;">Part Pricing</h4>
                                         <span id="default-pricing-badge-{{ community.id }}" style="display:none;"></span>
                                     </div>
 
                                     <!-- Synced view: shown when community uses default pricing -->
                                     <div id="pricing-synced-{{ community.id }}" style="display:none;">
-                                        <div style="display:flex; align-items:flex-start; gap:10px; background:#EEF2FF; border:1.5px solid #C7D2FE; border-radius:8px; padding:10px 14px; margin-bottom:10px;">
-                                            <span style="font-size:18px; flex-shrink:0;">🔗</span>
+                                        <div style="display:flex; align-items:flex-start; gap:10px; background:#EEF2FD; border:1.5px solid #C7D3F7; border-radius:8px; padding:10px 14px; margin-bottom:10px;">
                                             <div>
-                                                <div style="font-weight:700; color:#1B3A6B; font-size:13px;">Using Default Pricing</div>
-                                                <div style="font-size:12px; color:#475569; margin-top:2px;">Prices are managed by the Default Pricing panel and will auto-update when defaults change. No custom prices needed here.</div>
+                                                <div style="font-weight:700; color:#101828; font-size:13px;">Using Default Pricing</div>
+                                                <div style="font-size:12px; color:#475467; margin-top:2px;">Prices are managed by the Default Pricing panel and will auto-update when defaults change. No custom prices needed here.</div>
                                             </div>
                                         </div>
                                         <div id="pricing-synced-chips-{{ community.id }}" style="display:flex; flex-wrap:wrap; gap:6px; font-size:12px; margin-bottom:10px;"></div>
                                         <button type="button" onclick="switchToCustomPricing({{ community.id }})"
-                                                style="padding:6px 14px; background:#64748B; color:white; border:none; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;">
-                                            ✏️ Switch to Custom Pricing
+                                                style="padding:6px 14px; background:#fff; color:#344054; border:1px solid #D0D5DD; border-radius:8px; cursor:pointer; font-size:12px; font-weight:500;">
+                                            Switch to Custom Pricing
                                         </button>
                                     </div>
 
                                     <!-- Edit view: shown when community uses custom pricing -->
                                     <div id="pricing-edit-{{ community.id }}" style="display:none;">
-                                        <div style="display:flex; align-items:center; gap:8px; background:#F1F5F9; border:1.5px solid #D1D5DB; border-radius:8px; padding:8px 12px; margin-bottom:10px;">
+                                        <div style="display:flex; align-items:center; gap:8px; background:#F7F8FA; border:1.5px solid #D0D5DD; border-radius:8px; padding:8px 12px; margin-bottom:10px;">
                                             <span style="font-size:15px;">✏️</span>
-                                            <div style="font-size:12px; color:#475569;"><strong style="color:#374151;">Custom Pricing</strong> — prices set independently for this community.</div>
+                                            <div style="font-size:12px; color:#475467;"><strong style="color:#344054;">Custom Pricing</strong> — prices set independently for this community.</div>
                                         </div>
                                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 13px; margin-bottom:12px;">
                                             <div><label>Nozzle:</label> $<input type="number" id="price-nozzle-{{ community.id }}" class="price-input" step="0.01" min="0" value="1.0" style="width: 60px;"></div>
@@ -20595,16 +20074,16 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                             <div><label>1 Stat Decoder:</label> $<input type="number" id="price-stat_decoder_1-{{ community.id }}" class="price-input" step="0.01" min="0" value="1.0" style="width: 60px;"></div>
                                         </div>
                                         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                                            <button type="button" class="btn-save" onclick="savePricing({{ community.id }})" style="padding: 9px 22px; font-size: 13px; font-weight: 600;">Save Pricing</button>
+                                            <button type="button" class="btn-save" onclick="savePricing({{ community.id }})" style="padding: 9px 22px; font-size: 13px; font-weight:500;">Save Pricing</button>
                                             <button type="button" onclick="applyDefaultPricing({{ community.id }})"
-                                                    style="padding: 7px 14px; background: #64748B; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;">
-                                                🔗 Link to Default Pricing
+                                                    style="padding: 7px 14px; background: #fff; color:#344054; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;">
+                                                Link to Default Pricing
                                             </button>
                                         </div>
                                     </div>
 
                                     <!-- Loading placeholder -->
-                                    <div id="pricing-loading-{{ community.id }}" style="color:#94A3B8; font-size:13px;">Loading pricing…</div>
+                                    <div id="pricing-loading-{{ community.id }}" style="color:#667085; font-size:13px;">Loading pricing…</div>
                                 </div>
                             </div>
                             {% endif %}
@@ -20613,56 +20092,55 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                             {% if community.active and community.name == 'Verona Walk HOA' %}
                             <div class="houses-section">
                                 <div class="houses-header" onclick="toggleClockSection(event, {{ community.id }})">
-                                    <h4>🕐 Clock Addresses</h4>
+                                    <h4>Clock Addresses</h4>
                                     <span class="expand-arrow" id="arrow-{{ community.id }}">▼</span>
                                 </div>
 
                                 <div class="houses-list" id="houses-list-{{ community.id }}">
                                     <!-- Excel Import Section -->
-                                    <div style="margin-bottom: 15px; padding: 12px; background: #f0f7ff; border: 1px solid #b8daff; border-radius: 6px;">
+                                    <div style="margin-bottom: 15px; padding: 12px; background: #EEF2FD; border: 1px solid #C7D3F7; border-radius: 6px;">
                                         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                                             <strong style="font-size: 13px;">Import from Excel:</strong>
                                             <input type="file" id="excel-import-{{ community.id }}" accept=".xlsx,.xls" style="font-size: 12px;">
                                             <button type="button" class="btn-save" onclick="previewExcelImport({{ community.id }})" style="padding: 5px 12px; font-size: 12px;">Preview Import</button>
-                                            <span style="font-size: 11px; color: #666;">Upload .xlsx file with CLOCK sheets (e.g., CLOCK 1, CLOCK 2...)</span>
+                                            <span style="font-size: 11px; color: #475467;">Upload .xlsx file with CLOCK sheets (e.g., CLOCK 1, CLOCK 2...)</span>
                                         </div>
                                         <div id="import-preview-{{ community.id }}" style="display:none; margin-top: 10px;"></div>
                                     </div>
 
                                     <div id="verona-clocks-{{ community.id }}" style="min-height: 30px;">
-                                        <p style="color: #666; font-size: 13px;">Loading...</p>
+                                        <p style="color: #475467; font-size: 13px;">Loading...</p>
                                     </div>
                                 </div>
 
                                 <!-- Pricing Section for Verona Walk HOA -->
-                                <div class="pricing-section" style="margin-top: 20px; border-top: 1px solid #ddd; padding: 14px; background: #F8FAFC; border-radius: 8px;">
+                                <div class="pricing-section" style="margin-top: 20px; border-top: 1px solid #E4E7EC; padding: 14px; background: #F7F8FA; border-radius: 8px;">
                                     <!-- Header -->
                                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
-                                        <h4 style="margin:0;">💰 Part Pricing</h4>
+                                        <h4 style="margin:0;">Part Pricing</h4>
                                         <span id="default-pricing-badge-{{ community.id }}" style="display:none;"></span>
                                     </div>
 
                                     <!-- Synced view: shown when community uses default pricing -->
                                     <div id="pricing-synced-{{ community.id }}" style="display:none;">
-                                        <div style="display:flex; align-items:flex-start; gap:10px; background:#EEF2FF; border:1.5px solid #C7D2FE; border-radius:8px; padding:10px 14px; margin-bottom:10px;">
-                                            <span style="font-size:18px; flex-shrink:0;">🔗</span>
+                                        <div style="display:flex; align-items:flex-start; gap:10px; background:#EEF2FD; border:1.5px solid #C7D3F7; border-radius:8px; padding:10px 14px; margin-bottom:10px;">
                                             <div>
-                                                <div style="font-weight:700; color:#1B3A6B; font-size:13px;">Using Default Pricing</div>
-                                                <div style="font-size:12px; color:#475569; margin-top:2px;">Prices are managed by the Default Pricing panel and will auto-update when defaults change. No custom prices needed here.</div>
+                                                <div style="font-weight:700; color:#101828; font-size:13px;">Using Default Pricing</div>
+                                                <div style="font-size:12px; color:#475467; margin-top:2px;">Prices are managed by the Default Pricing panel and will auto-update when defaults change. No custom prices needed here.</div>
                                             </div>
                                         </div>
                                         <div id="pricing-synced-chips-{{ community.id }}" style="display:flex; flex-wrap:wrap; gap:6px; font-size:12px; margin-bottom:10px;"></div>
                                         <button type="button" onclick="switchToCustomPricing({{ community.id }})"
-                                                style="padding:6px 14px; background:#64748B; color:white; border:none; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;">
-                                            ✏️ Switch to Custom Pricing
+                                                style="padding:6px 14px; background:#fff; color:#344054; border:1px solid #D0D5DD; border-radius:8px; cursor:pointer; font-size:12px; font-weight:500;">
+                                            Switch to Custom Pricing
                                         </button>
                                     </div>
 
                                     <!-- Edit view: shown when community uses custom pricing -->
                                     <div id="pricing-edit-{{ community.id }}" style="display:none;">
-                                        <div style="display:flex; align-items:center; gap:8px; background:#F1F5F9; border:1.5px solid #D1D5DB; border-radius:8px; padding:8px 12px; margin-bottom:10px;">
+                                        <div style="display:flex; align-items:center; gap:8px; background:#F7F8FA; border:1.5px solid #D0D5DD; border-radius:8px; padding:8px 12px; margin-bottom:10px;">
                                             <span style="font-size:15px;">✏️</span>
-                                            <div style="font-size:12px; color:#475569;"><strong style="color:#374151;">Custom Pricing</strong> — prices set independently for this community.</div>
+                                            <div style="font-size:12px; color:#475467;"><strong style="color:#344054;">Custom Pricing</strong> — prices set independently for this community.</div>
                                         </div>
                                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 13px; margin-bottom:12px;">
                                             <div><label>Nozzle:</label> $<input type="number" id="price-nozzle-{{ community.id }}" class="price-input" step="0.01" min="0" value="1.0" style="width: 60px;"></div>
@@ -20676,16 +20154,16 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                             <div><label>1 Stat Decoder:</label> $<input type="number" id="price-stat_decoder_1-{{ community.id }}" class="price-input" step="0.01" min="0" value="1.0" style="width: 60px;"></div>
                                         </div>
                                         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                                            <button type="button" class="btn-save" onclick="savePricing({{ community.id }})" style="padding: 9px 22px; font-size: 13px; font-weight: 600;">Save Pricing</button>
+                                            <button type="button" class="btn-save" onclick="savePricing({{ community.id }})" style="padding: 9px 22px; font-size: 13px; font-weight:500;">Save Pricing</button>
                                             <button type="button" onclick="applyDefaultPricing({{ community.id }})"
-                                                    style="padding: 7px 14px; background: #64748B; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;">
-                                                🔗 Link to Default Pricing
+                                                    style="padding: 7px 14px; background: #fff; color:#344054; border:1px solid #D0D5DD; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;">
+                                                Link to Default Pricing
                                             </button>
                                         </div>
                                     </div>
 
                                     <!-- Loading placeholder -->
-                                    <div id="pricing-loading-{{ community.id }}" style="color:#94A3B8; font-size:13px;">Loading pricing…</div>
+                                    <div id="pricing-loading-{{ community.id }}" style="color:#667085; font-size:13px;">Loading pricing…</div>
                                 </div>
                             </div>
                             {% endif %}
@@ -20710,9 +20188,9 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     {% endfor %}
                 {% endif %}
             {% endwith %}
-            <p style="color:#666;font-size:13px;margin:0 0 15px;">Archived communities are hidden from technicians and from Review Submissions. Their clocks, addresses, pricing and past submissions are kept. Restore a community to make it active again.</p>
+            <p style="color:#475467;font-size:13px;margin:0 0 15px;">Archived communities are hidden from technicians and from Review Submissions. Their clocks, addresses, pricing and past submissions are kept. Restore a community to make it active again.</p>
             {% if archived_communities %}
-                <h3 style="color: #333; margin-bottom: 15px;">Archived Communities ({{ archived_communities|length }})</h3>
+                <h3 style="color: #101828; margin-bottom: 15px;">Archived Communities ({{ archived_communities|length }})</h3>
                 {% for community in archived_communities %}
                     <div class="community-card">
                         <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 10px; flex-wrap: wrap;">
@@ -20720,7 +20198,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                 <div class="community-name">{{ community.name }}</div>
                                 <div class="community-meta">
                                     Created: {{ community.created_at|truncate(10) }}
-                                    <span style="color: #6c757d; font-weight: 600;">● Archived</span>
+                                    <span style="color: #475467; font-weight: 600;">● Archived</span>
                                 </div>
                             </div>
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
@@ -20738,7 +20216,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                     <input type="hidden" name="action" value="delete">
                                     <input type="hidden" name="return_tab" value="archived">
                                     <input type="hidden" name="community_id" value="{{ community.id }}">
-                                    <button type="submit" class="btn-delete-community">🗑 Delete Permanently</button>
+                                    <button type="submit" class="btn-delete-community">Delete Permanently</button>
                                 </form>
                             </div>
                         </div>
@@ -20790,7 +20268,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     </select>
                 </div>
                 <div style="padding-bottom: 2px;">
-                    <button class="btn-export" id="exportExcelBtn" onclick="exportExcel()" style="display: none; white-space: nowrap;">📊 Export to Excel</button>
+                    <button class="btn-export" id="exportExcelBtn" onclick="exportExcel()" style="display: none; white-space: nowrap;">Export to Excel</button>
                 </div>
             </div>
 
@@ -20800,24 +20278,24 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         <!-- Recent Submissions Tab -->
         <div id="recent" class="tab-content">
             <div id="recent-submissions-list" style="margin-top: 10px;">
-                <p style="color: #999; font-size: 14px;">Click this tab to load recent submissions.</p>
+                <p style="color: #667085; font-size: 14px;">Click this tab to load recent submissions.</p>
             </div>
         </div>
 
         <!-- Active Drafts Tab -->
         <div id="drafts" class="tab-content">
             <div id="drafts-list" style="margin-top:10px;">
-                <p style="color:#999;font-size:14px;">Click this tab to load active drafts.</p>
+                <p style="color:#667085;font-size:14px;">Click this tab to load active drafts.</p>
             </div>
         </div>
 
         <!-- Deleted Entries Tab -->
         <div id="trash" class="tab-content">
             <div style="margin-bottom:12px;">
-                <p style="color:#666;font-size:13px;margin:0;">Deleted entries are kept for <strong>60 days</strong> and can be restored to draft at any time.</p>
+                <p style="color:#475467;font-size:13px;margin:0;">Deleted entries are kept for <strong>60 days</strong> and can be restored to draft at any time.</p>
             </div>
             <div id="trash-list" style="margin-top:10px;">
-                <p style="color:#999;font-size:14px;">Click this tab to load deleted entries.</p>
+                <p style="color:#667085;font-size:14px;">Click this tab to load deleted entries.</p>
             </div>
         </div>
     </div>
@@ -20825,9 +20303,9 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
     <!-- Draft Review Modal -->
     <div id="draftReviewModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;padding:30px 16px;">
         <div style="background:white;border-radius:10px;max-width:900px;margin:0 auto;display:flex;flex-direction:column;max-height:calc(100vh - 60px);">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:20px 24px 14px;border-bottom:1px solid #eee;flex-shrink:0;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:20px 24px 14px;border-bottom:1px solid #E4E7EC;flex-shrink:0;">
                 <div id="draftReviewHeader"></div>
-                <button onclick="closeDraftReview()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#666;line-height:1;margin-left:16px;flex-shrink:0;">&times;</button>
+                <button onclick="closeDraftReview()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#475467;line-height:1;margin-left:16px;flex-shrink:0;">&times;</button>
             </div>
             <div id="draftReviewBody" style="overflow-y:auto;padding:20px 24px;"></div>
         </div>
@@ -20871,42 +20349,42 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const container = document.getElementById('drafts-list');
             if (!container) return;
             if (drafts.length === 0) {
-                container.innerHTML = '<p style="color:#999;font-size:14px;">No active drafts.</p>';
+                container.innerHTML = '<p style="color:#667085;font-size:14px;">No active drafts.</p>';
                 return;
             }
             let html = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">';
             html += '<thead><tr>';
             ['Status','Community','Technician','Clocks with Data','Work Date','Last Modified',''].forEach(h => {
-                html += `<th style="text-align:left;padding:9px 12px;border-bottom:2px solid #dee2e6;font-size:12px;color:#555;white-space:nowrap;background:#f8f9fa;">${h}</th>`;
+                html += `<th style="text-align:left;padding:9px 12px;border-bottom:2px solid #E4E7EC;font-size:12px;color:#475467;white-space:nowrap;background:#F7F8FA;">${h}</th>`;
             });
             html += '</tr></thead><tbody>';
             drafts.forEach((d, i) => {
-                const bg = d.is_active ? '#f0fff4' : (i % 2 === 0 ? '#fff' : '#f8f9fa');
+                const bg = d.is_active ? '#ECFDF3' : (i % 2 === 0 ? '#fff' : '#F7F8FA');
                 const statusBadge = d.is_active
-                    ? `<span style="display:inline-flex;align-items:center;gap:5px;background:#28a745;color:white;font-size:11px;font-weight:700;padding:3px 9px;border-radius:12px;">
+                    ? `<span style="display:inline-flex;align-items:center;gap:5px;background:#067647;color:white;font-size:11px;font-weight:700;padding:3px 9px;border-radius:12px;">
                            <span style="width:7px;height:7px;background:white;border-radius:50%;display:inline-block;animation:pulse 1.2s infinite;"></span> Active
                        </span>`
-                    : `<span style="color:#999;font-size:12px;">${formatTimeAgo(d.minutes_ago)}</span>`;
+                    : `<span style="color:#667085;font-size:12px;">${formatTimeAgo(d.minutes_ago)}</span>`;
                 const clocksCell = d.clocks_label
-                    ? `<span style="font-size:12px;color:#007bff;font-weight:600;">${d.clocks_label}</span>`
-                    : `<span style="color:#ccc;font-size:12px;">—</span>`;
+                    ? `<span style="font-size:12px;color:#1F3FBF;font-weight:600;">${d.clocks_label}</span>`
+                    : `<span style="color:#D0D5DD;font-size:12px;">—</span>`;
                 html += `<tr style="background:${bg};">
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${statusBadge}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;">${d.community_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${d.tech_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${clocksCell}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${d.work_date || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${d.last_modified || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;">${statusBadge}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;font-weight:600;">${d.community_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;">${d.tech_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;">${clocksCell}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#475467;">${d.work_date || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#475467;">${d.last_modified || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;">
                         <button onclick="reviewDraft(${d.id}, '${d.community_name.replace(/'/g,"\\'")}', '${d.tech_name.replace(/'/g,"\\'")}', '${d.work_date}')"
-                                style="padding:5px 14px;background:#1B3A6B;color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">
-                            👁 Review
+                                style="padding:5px 14px;background:#1F3FBF;color:white;border:none;border-radius:8px;cursor:pointer;font-size:12px;font-weight:500;">
+                            Review
                         </button>
                     </td>
                 </tr>`;
             });
             html += '</tbody></table></div>';
-            html += `<p style="font-size:12px;color:#999;margin-top:8px;">${drafts.length} active draft(s) — auto-refreshes every 30s</p>`;
+            html += `<p style="font-size:12px;color:#667085;margin-top:8px;">${drafts.length} active draft(s) — auto-refreshes every 30s</p>`;
             container.innerHTML = html;
         }
 
@@ -20918,21 +20396,21 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const modal  = document.getElementById('draftReviewModal');
             const header = document.getElementById('draftReviewHeader');
             const body   = document.getElementById('draftReviewBody');
-            header.innerHTML = `<h3 style="margin:0 0 4px 0;color:#333;">${community}</h3>
-                <div style="font-size:13px;color:#666;">Tech: <strong>${techName}</strong> &nbsp;|&nbsp; Work Date: <strong>${workDate}</strong></div>`;
-            body.innerHTML = '<p style="color:#666;font-size:14px;">Loading…</p>';
+            header.innerHTML = `<h3 style="margin:0 0 4px 0;color:#101828;">${community}</h3>
+                <div style="font-size:13px;color:#475467;">Tech: <strong>${techName}</strong> &nbsp;|&nbsp; Work Date: <strong>${workDate}</strong></div>`;
+            body.innerHTML = '<p style="color:#475467;font-size:14px;">Loading…</p>';
             modal.style.display = 'block';
 
             fetch(`/community_draft_review?submission_id=${submissionId}`)
                 .then(r => r.json())
                 .then(data => {
-                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; body.innerHTML='<p style="color:#dc3545;">'; body.appendChild(_e); if('</p>') { body.innerHTML += '</p>'; } } return; }
+                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; body.innerHTML='<p style="color:#B42318;">'; body.appendChild(_e); if('</p>') { body.innerHTML += '</p>'; } } return; }
                     const items = data.items.filter(i =>
                         i.nozzle || i.pop_up_6_inch || i.pop_up_12_inch || i.rotor_6_inch ||
                         i.new_pop_up_6_inch || i.new_pop_up_12_inch || i.riser || i.solenoid ||
                         i.stat_decoder_1 || i.notes);
                     const all  = data.items;
-                    if (all.length === 0) { body.innerHTML = '<p style="color:#999;">No line items found.</p>'; return; }
+                    if (all.length === 0) { body.innerHTML = '<p style="color:#667085;">No line items found.</p>'; return; }
 
                     const PARTS = [
                         {key:'nozzle',           label:'Nozzle'},
@@ -20946,38 +20424,38 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         {key:'stat_decoder_1',   label:'1 Stat Decoder'},
                     ];
 
-                    let html = `<p style="font-size:12px;color:#888;margin-bottom:12px;">${items.length} zone(s) with data out of ${all.length} total</p>`;
+                    let html = `<p style="font-size:12px;color:#667085;margin-bottom:12px;">${items.length} zone(s) with data out of ${all.length} total</p>`;
                     html += '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">';
-                    html += '<thead><tr><th style="text-align:left;padding:7px 10px;background:#f8f9fa;border-bottom:2px solid #dee2e6;">Zone & Address</th>';
-                    PARTS.forEach(p => { html += `<th style="text-align:center;padding:7px 8px;background:#f8f9fa;border-bottom:2px solid #dee2e6;white-space:nowrap;">${p.label}</th>`; });
-                    html += '<th style="text-align:left;padding:7px 10px;background:#f8f9fa;border-bottom:2px solid #dee2e6;">Notes</th></tr></thead><tbody>';
+                    html += '<thead><tr><th style="text-align:left;padding:7px 10px;background:#F7F8FA;border-bottom:2px solid #E4E7EC;">Zone & Address</th>';
+                    PARTS.forEach(p => { html += `<th style="text-align:center;padding:7px 8px;background:#F7F8FA;border-bottom:2px solid #E4E7EC;white-space:nowrap;">${p.label}</th>`; });
+                    html += '<th style="text-align:left;padding:7px 10px;background:#F7F8FA;border-bottom:2px solid #E4E7EC;">Notes</th></tr></thead><tbody>';
 
                     all.forEach((item, i) => {
                         const hasData = PARTS.some(p => item[p.key]) || item.notes;
-                        const bg = hasData ? (i % 2 === 0 ? '#fff' : '#f8f9fa') : '#fafafa';
-                        const textColor = hasData ? '#333' : '#bbb';
+                        const bg = hasData ? (i % 2 === 0 ? '#fff' : '#F7F8FA') : '#F7F8FA';
+                        const textColor = hasData ? '#101828' : '#D0D5DD';
                         html += `<tr style="background:${bg};color:${textColor};">
-                            <td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:11px;">${item.zone_and_address || ''}</td>`;
+                            <td style="padding:6px 10px;border-bottom:1px solid #E4E7EC;font-size:11px;">${item.zone_and_address || ''}</td>`;
                         PARTS.forEach(p => {
                             const v = item[p.key];
-                            html += `<td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;font-weight:${v ? '700' : '400'};color:${v ? '#007bff' : '#ccc'};">${v || '—'}</td>`;
+                            html += `<td style="padding:6px 8px;border-bottom:1px solid #E4E7EC;text-align:center;font-weight:${v ? '700' : '400'};color:${v ? '#1F3FBF' : '#D0D5DD'};">${v || '—'}</td>`;
                         });
-                        html += `<td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:11px;color:#666;">${item.notes || ''}</td></tr>`;
+                        html += `<td style="padding:6px 10px;border-bottom:1px solid #E4E7EC;font-size:11px;color:#475467;">${item.notes || ''}</td></tr>`;
                     });
                     html += '</tbody></table></div>';
                     body.innerHTML = html;
                 })
-                .catch(() => { body.innerHTML = '<p style="color:#dc3545;">Error loading entry.</p>'; });
+                .catch(() => { body.innerHTML = '<p style="color:#B42318;">Error loading entry.</p>'; });
         }
 
         function loadActiveDrafts() {
             const container = document.getElementById('drafts-list');
             if (!container) return;
-            container.innerHTML = '<p style="color:#666;font-size:14px;">Loading...</p>';
+            container.innerHTML = '<p style="color:#475467;font-size:14px;">Loading...</p>';
             fetch('/community_active_drafts')
                 .then(r => r.json())
                 .then(data => {
-                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#dc3545;">'; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } } return; }
+                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#B42318;">'; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } } return; }
                     renderDraftsTable(data.drafts);
                     // Auto-refresh while tab is visible
                     clearTimeout(_draftsRefreshTimer);
@@ -20985,56 +20463,56 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         if (document.getElementById('drafts').classList.contains('active')) loadActiveDrafts();
                     }, 30000);
                 })
-                .catch(() => { container.innerHTML = '<p style="color:#dc3545;">Error loading drafts.</p>'; });
+                .catch(() => { container.innerHTML = '<p style="color:#B42318;">Error loading drafts.</p>'; });
         }
 
         // ── Deleted Entries (Trash) ───────────────────────────────────────
         function loadTrashSubmissions() {
             const container = document.getElementById('trash-list');
             if (!container) return;
-            container.innerHTML = '<p style="color:#666;font-size:14px;">Loading...</p>';
+            container.innerHTML = '<p style="color:#475467;font-size:14px;">Loading...</p>';
             fetch('/community_deleted_submissions')
                 .then(r => r.json())
                 .then(data => {
-                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#dc3545;">'; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } } return; }
+                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#B42318;">'; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } } return; }
                     renderTrashTable(data.submissions);
                 })
-                .catch(() => { container.innerHTML = '<p style="color:#dc3545;">Error loading deleted entries.</p>'; });
+                .catch(() => { container.innerHTML = '<p style="color:#B42318;">Error loading deleted entries.</p>'; });
         }
 
         function renderTrashTable(submissions) {
             const container = document.getElementById('trash-list');
             if (!container) return;
             if (submissions.length === 0) {
-                container.innerHTML = '<p style="color:#999;font-size:14px;">No deleted entries found.</p>';
+                container.innerHTML = '<p style="color:#667085;font-size:14px;">No deleted entries found.</p>';
                 return;
             }
             let html = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">';
             html += '<thead><tr>';
             ['Community','Technician','Work Date','Deleted At','Days Left',''].forEach(h => {
-                html += `<th style="text-align:left;padding:9px 12px;border-bottom:2px solid #dee2e6;font-size:12px;color:#555;white-space:nowrap;background:#f8f9fa;">${h}</th>`;
+                html += `<th style="text-align:left;padding:9px 12px;border-bottom:2px solid #E4E7EC;font-size:12px;color:#475467;white-space:nowrap;background:#F7F8FA;">${h}</th>`;
             });
             html += '</tr></thead><tbody>';
             submissions.forEach((s, i) => {
-                const bg = i % 2 === 0 ? '#fff' : '#fff5f5';
+                const bg = i % 2 === 0 ? '#fff' : '#FEF3F2';
                 const daysLeft = s.days_left;
-                const daysColor = daysLeft <= 7 ? '#dc3545' : daysLeft <= 14 ? '#fd7e14' : '#666';
+                const daysColor = daysLeft <= 7 ? '#B42318' : daysLeft <= 14 ? '#B54708' : '#475467';
                 html += `<tr style="background:${bg};">
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;">${s.community_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${s.tech_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.work_date || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#dc3545;">${s.deleted_at || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;color:${daysColor};">${daysLeft}d remaining</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;font-weight:600;">${s.community_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;">${s.tech_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#475467;">${s.work_date || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#B42318;">${s.deleted_at || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;font-weight:600;color:${daysColor};">${daysLeft}d remaining</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;">
                         <button onclick="restoreSubmission(${s.id}, this)"
-                                style="padding:5px 14px;background:#1B3A6B;color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">
+                                style="padding:5px 14px;background:#1F3FBF;color:white;border:none;border-radius:8px;cursor:pointer;font-size:12px;font-weight:500;">
                             ↩ Restore
                         </button>
                     </td>
                 </tr>`;
             });
             html += '</tbody></table></div>';
-            html += `<p style="font-size:12px;color:#999;margin-top:8px;">${submissions.length} deleted submission(s)</p>`;
+            html += `<p style="font-size:12px;color:#667085;margin-top:8px;">${submissions.length} deleted submission(s)</p>`;
             container.innerHTML = html;
         }
 
@@ -21110,7 +20588,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (m) openClocksBefore.add(parseInt(m[1]));
             });
 
-            container.innerHTML = '<p style="color:#666;font-size:13px;">Loading...</p>';
+            container.innerHTML = '<p style="color:#475467;font-size:13px;">Loading...</p>';
 
             fetch(`/community_clocks?community_id=${communityId}`)
                 .then(r => r.json())
@@ -21118,11 +20596,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     if (data.success) {
                         displayCommunityClocks(communityId, data.clocks, openClocksBefore);
                     } else {
-                        { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#dc3545;font-size:13px;">Error: '; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } }
+                        { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#B42318;font-size:13px;">Error: '; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } }
                     }
                 })
                 .catch(() => {
-                    container.innerHTML = '<p style="color:#dc3545;font-size:13px;">Error loading clocks.</p>';
+                    container.innerHTML = '<p style="color:#B42318;font-size:13px;">Error loading clocks.</p>';
                 });
         }
 
@@ -21131,7 +20609,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             if (!container) return;
 
             if (clocks.length === 0) {
-                container.innerHTML = '<p style="color:#999;font-size:13px;">No clocks configured yet. Set the clock count above and click <strong>Update</strong>.</p>';
+                container.innerHTML = '<p style="color:#667085;font-size:13px;">No clocks configured yet. Set the clock count above and click <strong>Update</strong>.</p>';
                 return;
             }
 
@@ -21187,7 +20665,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 });
 
                 if (totalCount === 0) {
-                    html += `<p style="color:#999;font-size:12px;margin:4px 0 8px;">No addresses yet.</p>`;
+                    html += `<p style="color:#667085;font-size:12px;margin:4px 0 8px;">No addresses yet.</p>`;
                 }
 
                 // Add address textarea
@@ -21223,7 +20701,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const msgEl = document.getElementById(`comm-clock-count-msg-${communityId}`);
 
             if (isNaN(numClocks) || numClocks < 1) {
-                if (msgEl) { msgEl.textContent = 'Enter a number 1–999'; msgEl.style.color = '#dc3545'; setTimeout(() => { msgEl.textContent = ''; }, 3000); }
+                if (msgEl) { msgEl.textContent = 'Enter a number 1–999'; msgEl.style.color = '#B42318'; setTimeout(() => { msgEl.textContent = ''; }, 3000); }
                 return;
             }
 
@@ -21240,12 +20718,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (data.success) {
                     // Always reload — displayCommunityClocks handles the 0-clock case
                     loadCommunityClockAddresses(communityId);
-                    if (msgEl) { msgEl.textContent = 'Saved!'; msgEl.style.color = '#28a745'; setTimeout(() => { msgEl.textContent = ''; }, 2000); }
+                    if (msgEl) { msgEl.textContent = 'Saved!'; msgEl.style.color = '#067647'; setTimeout(() => { msgEl.textContent = ''; }, 2000); }
                 } else {
-                    if (msgEl) { msgEl.textContent = 'Error: ' + data.error; msgEl.style.color = '#dc3545'; }
+                    if (msgEl) { msgEl.textContent = 'Error: ' + data.error; msgEl.style.color = '#B42318'; }
                 }
             })
-            .catch(() => { if (msgEl) { msgEl.textContent = 'Network error'; msgEl.style.color = '#dc3545'; } });
+            .catch(() => { if (msgEl) { msgEl.textContent = 'Network error'; msgEl.style.color = '#B42318'; } });
         }
 
         function exportZoneLocate(communityId, communityName) {
@@ -21282,8 +20760,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             list.style.display = 'flex';
             const chip = document.createElement('span');
             chip.id = uid;
-            chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:#e9d8fd;color:#6f42c1;border-radius:12px;font-size:12px;font-weight:600;';
-            chip.innerHTML = `${name} &times;${count} <button type="button" style="background:none;border:none;cursor:pointer;color:#6f42c1;font-size:15px;padding:0 0 1px;line-height:1;" onclick="document.getElementById('${uid}').remove();document.getElementById('${uid}-input').remove();">&#xD7;</button>`;
+            chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:#e9d8fd;color:#1F3FBF;border-radius:12px;font-size:12px;font-weight:600;';
+            chip.innerHTML = `${name} &times;${count} <button type="button" style="background:none;border:none;cursor:pointer;color:#1F3FBF;font-size:15px;padding:0 0 1px;line-height:1;" onclick="document.getElementById('${uid}').remove();document.getElementById('${uid}-input').remove();">&#xD7;</button>`;
             list.appendChild(chip);
         }
 
@@ -21317,21 +20795,21 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const m = el.id.match(/^cust-addresses-(\d+)$/);
                 if (m) openTabsBefore.add(parseInt(m[1]));
             });
-            container.innerHTML = '<p style="color:#666;font-size:13px;">Loading...</p>';
+            container.innerHTML = '<p style="color:#475467;font-size:13px;">Loading...</p>';
             fetch(`/community_custom_tabs_data?community_id=${communityId}`)
                 .then(r => r.json())
                 .then(data => {
                     if (data.success) displayCommunityCustomTabs(communityId, data.tabs, openTabsBefore);
-                    else { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#dc3545;font-size:13px;">Error: '; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } }
+                    else { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#B42318;font-size:13px;">Error: '; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } }
                 })
-                .catch(() => { container.innerHTML = '<p style="color:#dc3545;font-size:13px;">Error loading custom tabs.</p>'; });
+                .catch(() => { container.innerHTML = '<p style="color:#B42318;font-size:13px;">Error loading custom tabs.</p>'; });
         }
 
         function displayCommunityCustomTabs(communityId, tabs, openTabsOverride) {
             const container = document.getElementById(`comm-custom-tabs-list-${communityId}`);
             if (!container) return;
             if (!tabs || tabs.length === 0) {
-                container.innerHTML = '<p style="color:#999;font-size:13px;">No custom tabs yet. Click &quot;+ Add Custom Tab&quot; to create one.</p>';
+                container.innerHTML = '<p style="color:#667085;font-size:13px;">No custom tabs yet. Click &quot;+ Add Custom Tab&quot; to create one.</p>';
                 return;
             }
             const openTabs = openTabsOverride instanceof Set ? openTabsOverride : new Set();
@@ -21352,7 +20830,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                             <span class="clock-title">${tab.tab_label}</span>
                             <div style="display:flex;align-items:center;gap:6px;">
                                 <button type="button" onclick="event.stopPropagation();deleteCustomTab(${communityId},${tab.id})"
-                                        style="padding:2px 8px;background:#dc3545;color:white;border:none;border-radius:3px;cursor:pointer;font-size:11px;">Delete Tab</button>
+                                        style="padding:2px 8px;background:#B42318;color:white;border:none;border-radius:8px;cursor:pointer;font-size:11px;">Delete Tab</button>
                                 <span class="clock-toggle${isOpen ? ' expanded' : ''}" id="cust-toggle-${tab.id}">▼</span>
                             </div>
                         </div>
@@ -21374,7 +20852,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                              </div>
                              <div id="cust-insert-form-${addr.id}" style="display:none;"></div>`;
                 });
-                if (addresses.length === 0) html += `<p style="color:#999;font-size:12px;margin:4px 0 8px;">No addresses yet.</p>`;
+                if (addresses.length === 0) html += `<p style="color:#667085;font-size:12px;margin:4px 0 8px;">No addresses yet.</p>`;
                 html += `<div class="add-address-form">
                             <textarea id="cust-addr-input-${tab.id}" placeholder="Enter address(es) — one per line" rows="1"></textarea>
                             <div class="form-row">
@@ -21459,10 +20937,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const currentText = textSpan.textContent;
             item.innerHTML = `
                 <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="cust-edit-input-${addressId}"
-                       style="flex:1;padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;margin-right:6px;">
+                       style="flex:1;padding:4px 8px;border:1px solid #E4E7EC;border-radius:4px;font-size:12px;margin-right:6px;">
                 <div style="display:flex;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn-add-address" onclick="saveCustomTabAddressEdit(${communityId},${addressId})" style="font-size:11px;padding:4px 10px;">Save</button>
-                    <button type="button" class="btn-delete-address" onclick="loadCommunityCustomTabs(${communityId})" style="background:#6c757d;font-size:11px;padding:4px 10px;">Cancel</button>
+                    <button type="button" class="btn-delete-address" onclick="loadCommunityCustomTabs(${communityId})" style="background:#475467;font-size:11px;padding:4px 10px;">Cancel</button>
                 </div>`;
             document.getElementById(`cust-edit-input-${addressId}`).focus();
         }
@@ -21494,7 +20972,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     <textarea id="cust-insert-input-${afterId}" placeholder="Enter address(es) to insert below (paste multiple lines)" rows="1"></textarea>
                     <div class="form-row">
                         <button type="button" class="btn-add-address" onclick="insertCustomTabAddresses(${communityId},${tabId},${afterId})" style="font-size:11px;padding:4px 10px;">Insert Below</button>
-                        <button type="button" class="btn-delete-address" onclick="document.getElementById('cust-insert-form-${afterId}').style.display='none'" style="background:#6c757d;font-size:11px;padding:4px 10px;">Cancel</button>
+                        <button type="button" class="btn-delete-address" onclick="document.getElementById('cust-insert-form-${afterId}').style.display='none'" style="background:#475467;font-size:11px;padding:4px 10px;">Cancel</button>
                         <span class="add-address-hint">Each line becomes a separate address</span>
                     </div>
                 </div>`;
@@ -21558,14 +21036,14 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             formData.append('use_common_area', useCommonArea ? '1' : '0');
 
             previewDiv.style.display = 'block';
-            previewDiv.innerHTML = '<p style="color:#666;">Parsing Excel file...</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Parsing Excel file...</p>';
 
             fetch('/community_clock_import_excel', {method: 'POST', body: formData})
                 .then(handleFetchAuth)
                 .then(data => {
                     if (!data) return;
                     if (!data.success) {
-                        { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Error: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                        { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Error: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                         return;
                     }
                     let entryId = 0;
@@ -21582,7 +21060,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     _importPreviewData['comm-' + communityId] = entries;
                     renderCommunityClockImportPreview(communityId);
                 })
-                .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`; });
+                .catch(err => { previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`; });
         }
 
         function renderCommunityClockImportPreview(communityId) {
@@ -21599,23 +21077,23 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             });
             const totalIncluded = totalAddr + totalCA;
 
-            let html = `<div style="background:#fff;border:1px solid #ddd;border-radius:6px;padding:12px;">`;
-            html += `<p style="font-weight:600;margin:0 0 6px 0;">Will import <span style="color:#28a745;">${totalAddr} address${totalAddr !== 1 ? 'es' : ''}</span>`;
-            if (totalCA > 0) html += ` + <span style="color:#007bff;">${totalCA} common area</span>`;
+            let html = `<div style="background:#fff;border:1px solid #E4E7EC;border-radius:6px;padding:12px;">`;
+            html += `<p style="font-weight:600;margin:0 0 6px 0;">Will import <span style="color:#067647;">${totalAddr} address${totalAddr !== 1 ? 'es' : ''}</span>`;
+            if (totalCA > 0) html += ` + <span style="color:#1F3FBF;">${totalCA} common area</span>`;
             html += ` = ${totalIncluded} entries`;
-            if (totalExcluded > 0) html += ` <span style="color:#999;">(${totalExcluded} excluded)</span>`;
+            if (totalExcluded > 0) html += ` <span style="color:#667085;">(${totalExcluded} excluded)</span>`;
             html += `</p>`;
-            html += `<p style="font-size:11px;color:#666;margin:0 0 10px 0;">Click a clock header to expand. Use <strong>Exclude</strong> to skip entries. Use <strong>Switch</strong> to toggle Address / Common Area.</p>`;
+            html += `<p style="font-size:11px;color:#475467;margin:0 0 10px 0;">Click a clock header to expand. Use <strong>Exclude</strong> to skip entries. Use <strong>Switch</strong> to toggle Address / Common Area.</p>`;
 
             Object.keys(byClock).sort((a,b) => parseInt(a)-parseInt(b)).forEach(clockNum => {
                 const clockEntries = byClock[clockNum];
                 const cAddr  = clockEntries.filter(e => e.type === 'address'     && e.included).length;
                 const cCA    = clockEntries.filter(e => e.type === 'common_area' && e.included).length;
                 const cExcl  = clockEntries.filter(e => !e.included).length;
-                html += `<div style="border:1px solid #e9ecef;border-radius:4px;margin-bottom:6px;">
-                            <div onclick="toggleImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#f8f9fa;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">
+                html += `<div style="border:1px solid #E4E7EC;border-radius:4px;margin-bottom:6px;">
+                            <div onclick="toggleImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#F7F8FA;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">
                                 <strong style="font-size:13px;">Clock ${clockNum}</strong>
-                                <span style="font-size:11px;color:#666;">${cAddr} addr${cCA > 0 ? ', '+cCA+' common' : ''}${cExcl > 0 ? ', '+cExcl+' excluded' : ''} ▼</span>
+                                <span style="font-size:11px;color:#475467;">${cAddr} addr${cCA > 0 ? ', '+cCA+' common' : ''}${cExcl > 0 ? ', '+cExcl+' excluded' : ''} ▼</span>
                             </div>
                             <div style="display:none;padding:6px 10px;max-height:300px;overflow-y:auto;">`;
 
@@ -21623,15 +21101,15 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     const isCA = entry.type === 'common_area';
                     const excl = !entry.included;
                     const badge = isCA
-                        ? `<span style="background:#007bff;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Common Area</span>`
-                        : `<span style="background:#28a745;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
-                    html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #f0f0f0;font-size:12px;${excl ? 'opacity:0.5;' : ''}">
+                        ? `<span style="background:#1F3FBF;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Common Area</span>`
+                        : `<span style="background:#067647;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
+                    html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #F7F8FA;font-size:12px;${excl ? 'opacity:0.5;' : ''}">
                                 ${badge}
-                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#999;' : ''}">${entry.text}</span>
+                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#667085;' : ''}">${entry.text}</span>
                                 <button type="button" onclick="toggleCommImportEntryType('comm-${communityId}',${entry.id})"
-                                        style="font-size:10px;padding:2px 6px;background:#ffc107;color:#333;border:1px solid #dda600;border-radius:3px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">Switch</button>
+                                        style="font-size:10px;padding:2px 6px;background:#1F3FBF;color:#101828;border:1px solid #B54708;border-radius:8px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">Switch</button>
                                 <button type="button" onclick="toggleCommImportEntryInclude('comm-${communityId}',${entry.id})"
-                                        style="font-size:10px;padding:2px 6px;background:${excl ? '#28a745' : '#dc3545'};color:#fff;border:none;border-radius:3px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">${excl ? 'Include' : 'Exclude'}</button>
+                                        style="font-size:10px;padding:2px 6px;background:${excl ? '#067647' : '#B42318'};color:#fff;border:none;border-radius:8px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">${excl ? 'Include' : 'Exclude'}</button>
                              </div>`;
                 });
 
@@ -21641,9 +21119,9 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             html += `</div>
                      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
                         <button type="button" onclick="confirmCommunityClockImport(${communityId})"
-                                style="padding:8px 20px;font-size:13px;background:#1B3A6B;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Confirm Import (${totalIncluded} entries)</button>
+                                style="padding:8px 20px;font-size:13px;background:#1F3FBF;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:500;">Confirm Import (${totalIncluded} entries)</button>
                         <button type="button" onclick="document.getElementById('comm-clock-preview-${communityId}').style.display='none';delete _importPreviewData['comm-${communityId}'];"
-                                style="padding:8px 20px;font-size:13px;background:#6c757d;color:#fff;border:none;border-radius:4px;cursor:pointer;">Cancel</button>
+                                style="padding:8px 20px;font-size:13px;background:#fff;color:#344054;border:1px solid #D0D5DD;border-radius:8px;cursor:pointer;">Cancel</button>
                      </div>`;
 
             previewDiv.innerHTML = html;
@@ -21683,7 +21161,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 else clocks[e.clock].common_area.push(e.text);
             });
 
-            previewDiv.innerHTML = '<p style="color:#666;">Importing... please wait.</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Importing... please wait.</p>';
 
             fetch('/community_clock_import_confirmed', {
                 method: 'POST',
@@ -21695,24 +21173,24 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (!data) return;
                 if (data.success) {
                     previewDiv.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                        <p style="color:#28a745;font-weight:600;margin:0;">${data.message}</p>
+                        <p style="color:#067647;font-weight:600;margin:0;">${data.message}</p>
                         <button type="button" onclick="undoCommImport(${communityId},${JSON.stringify(data.inserted_ids)})"
-                                style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>
+                                style="padding:5px 14px;font-size:12px;background:#B42318;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:500;">Undo Import</button>
                     </div>`;
                     document.getElementById(`comm-clock-import-${communityId}`).value = '';
                     delete _importPreviewData['comm-' + communityId];
                     loadCommunityClockAddresses(communityId);
                 } else {
-                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                 }
             })
-            .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`; });
+            .catch(err => { previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`; });
         }
 
         function undoCommImport(communityId, insertedIds) {
             if (!confirm(`Undo this import? This will remove ${insertedIds.length} entries.`)) return;
             const previewDiv = document.getElementById(`comm-clock-preview-${communityId}`);
-            previewDiv.innerHTML = '<p style="color:#666;">Undoing...</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Undoing...</p>';
 
             fetch('/undo_import', {
                 method: 'POST',
@@ -21723,14 +21201,14 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             .then(data => {
                 if (!data) return;
                 if (data.success) {
-                    previewDiv.innerHTML = `<p style="color:#28a745;font-weight:600;">${data.message}</p>`;
+                    previewDiv.innerHTML = `<p style="color:#067647;font-weight:600;">${data.message}</p>`;
                     loadCommunityClockAddresses(communityId);
                     setTimeout(() => { previewDiv.style.display = 'none'; }, 3000);
                 } else {
-                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Undo failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Undo failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                 }
             })
-            .catch(() => { previewDiv.innerHTML = '<p style="color:#dc3545;">Network error.</p>'; });
+            .catch(() => { previewDiv.innerHTML = '<p style="color:#B42318;">Network error.</p>'; });
         }
 
         function bulkAddCommunityClockAddresses(communityId, clockNumber) {
@@ -21848,7 +21326,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     <textarea id="comm-insert-input-${afterId}" placeholder="Enter address(es) to insert below (paste multiple lines)" rows="1"></textarea>
                     <div class="form-row">
                         <button type="button" class="btn-add-address" onclick="insertCommunityClockAddresses(${communityId}, ${afterId})" style="font-size:11px;padding:4px 10px;">Insert Below</button>
-                        <button type="button" class="btn-delete-address" onclick="document.getElementById('insert-form-${afterId}').style.display='none'" style="background:#6c757d;font-size:11px;padding:4px 10px;">Cancel</button>
+                        <button type="button" class="btn-delete-address" onclick="document.getElementById('insert-form-${afterId}').style.display='none'" style="background:#475467;font-size:11px;padding:4px 10px;">Cancel</button>
                         <span class="add-address-hint">Each line becomes a separate address</span>
                     </div>
                 </div>
@@ -21910,10 +21388,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const item = document.getElementById(`address-item-${addressId}`);
 
             item.innerHTML = `
-                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="comm-edit-input-${addressId}" style="flex:1;padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;margin-right:6px;">
+                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="comm-edit-input-${addressId}" style="flex:1;padding:4px 8px;border:1px solid #E4E7EC;border-radius:4px;font-size:12px;margin-right:6px;">
                 <div style="display:flex;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn-add-address" onclick="saveCommunityClockAddress(${communityId}, ${addressId})" style="padding:3px 8px;font-size:11px;">Save</button>
-                    <button type="button" class="btn-delete-address" onclick="loadCommunityClockAddresses(${communityId})" style="background:#6c757d;">Cancel</button>
+                    <button type="button" class="btn-delete-address" onclick="loadCommunityClockAddresses(${communityId})" style="background:#475467;">Cancel</button>
                 </div>
             `;
             document.getElementById(`comm-edit-input-${addressId}`).focus();
@@ -22002,11 +21480,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                             showSaveFlash(container);
                         }
                     } else {
-                        container.innerHTML = '<p style="color: #dc3545;">Error loading clocks</p>';
+                        container.innerHTML = '<p style="color: #B42318;">Error loading clocks</p>';
                     }
                 })
                 .catch(error => {
-                    container.innerHTML = '<p style="color: #dc3545;">Error loading clocks</p>';
+                    container.innerHTML = '<p style="color: #B42318;">Error loading clocks</p>';
                 });
         }
 
@@ -22030,7 +21508,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             });
 
             if (clocks.length === 0) {
-                container.innerHTML = '<p style="color: #999; font-size: 13px;">No addresses configured yet.</p>';
+                container.innerHTML = '<p style="color: #667085; font-size: 13px;">No addresses configured yet.</p>';
             } else {
                 let html = '';
                 clocks.forEach(clock => {
@@ -22151,7 +21629,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         function showSaveFlash(targetEl) {
             const flash = document.createElement('span');
             flash.textContent = ' ✓ Saved!';
-            flash.style.cssText = 'color:#28a745;font-weight:600;font-size:12px;margin-left:8px;transition:opacity 0.5s;';
+            flash.style.cssText = 'color:#067647;font-weight:600;font-size:12px;margin-left:8px;transition:opacity 0.5s;';
             targetEl.appendChild(flash);
             setTimeout(() => { flash.style.opacity = '0'; }, 1500);
             setTimeout(() => { flash.remove(); }, 2000);
@@ -22432,7 +21910,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     <textarea id="insert-input-${afterId}" placeholder="Enter address(es) to insert below (paste multiple lines)" rows="1"></textarea>
                     <div class="form-row">
                         <button type="button" class="btn-add-address" onclick="insertClockAddresses(${communityId}, ${afterId})" style="font-size:11px;padding:4px 10px;">Insert Below</button>
-                        <button type="button" class="btn-delete-address" onclick="document.getElementById('insert-form-${afterId}').style.display='none'" style="background:#6c757d;font-size:11px;padding:4px 10px;">Cancel</button>
+                        <button type="button" class="btn-delete-address" onclick="document.getElementById('insert-form-${afterId}').style.display='none'" style="background:#475467;font-size:11px;padding:4px 10px;">Cancel</button>
                         <span class="add-address-hint">Each line becomes a separate address</span>
                     </div>
                 </div>
@@ -22518,10 +21996,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             // Replace the address item content with an edit form
             const originalHTML = item.innerHTML;
             item.innerHTML = `
-                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="edit-input-${addressId}" style="flex:1; padding:4px 8px; border:1px solid #ddd; border-radius:4px; font-size:12px; margin-right:6px;">
+                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="edit-input-${addressId}" style="flex:1; padding:4px 8px; border:1px solid #E4E7EC; border-radius:4px; font-size:12px; margin-right:6px;">
                 <div>
                     <button type="button" class="btn-add-address" onclick="saveClockAddress(${communityId}, ${addressId})" style="padding:3px 8px; font-size:11px;">Save</button>
-                    <button type="button" class="btn-delete-address" onclick="loadClockAddresses(${communityId})" style="background:#6c757d;">Cancel</button>
+                    <button type="button" class="btn-delete-address" onclick="loadClockAddresses(${communityId})" style="background:#475467;">Cancel</button>
                 </div>
             `;
             document.getElementById(`edit-input-${addressId}`).focus();
@@ -22577,7 +22055,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             formData.append('preview', '1');
 
             previewDiv.style.display = 'block';
-            previewDiv.innerHTML = '<p style="color:#666;">Parsing Excel file...</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Parsing Excel file...</p>';
 
             fetch('/verona_walk_import_excel', {
                 method: 'POST',
@@ -22587,7 +22065,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             .then(data => {
                 if (!data) return;
                 if (!data.success) {
-                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Error: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Error: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                     return;
                 }
 
@@ -22609,7 +22087,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 renderImportPreview(communityId);
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`;
             });
         }
 
@@ -22629,15 +22107,15 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             });
             const totalIncluded = totalAddr + totalCA;
 
-            let html = `<div style="background:#fff;border:1px solid #ddd;border-radius:6px;padding:12px;">`;
+            let html = `<div style="background:#fff;border:1px solid #E4E7EC;border-radius:6px;padding:12px;">`;
             html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">`;
             html += `<p style="font-weight:600;margin:0;" id="import-summary-${communityId}">`;
-            html += `Will import <span style="color:#28a745;">${totalAddr} addresses</span> + <span style="color:#007bff;">${totalCA} common area</span> = ${totalIncluded} entries`;
-            if (totalExcluded > 0) html += ` <span style="color:#999;">(${totalExcluded} excluded)</span>`;
+            html += `Will import <span style="color:#067647;">${totalAddr} addresses</span> + <span style="color:#1F3FBF;">${totalCA} common area</span> = ${totalIncluded} entries`;
+            if (totalExcluded > 0) html += ` <span style="color:#667085;">(${totalExcluded} excluded)</span>`;
             html += `</p>`;
             html += `</div>`;
 
-            html += `<p style="font-size:11px;color:#666;margin:0 0 10px 0;">Review each entry below. Use <strong>Switch</strong> to move between Address / Common Area. Use <strong>Exclude</strong> to skip entries. Click a clock header to expand/collapse.</p>`;
+            html += `<p style="font-size:11px;color:#475467;margin:0 0 10px 0;">Review each entry below. Use <strong>Switch</strong> to move between Address / Common Area. Use <strong>Exclude</strong> to skip entries. Click a clock header to expand/collapse.</p>`;
 
             const clockNums = Object.keys(byClock).sort((a,b) => parseInt(a) - parseInt(b));
             clockNums.forEach(clockNum => {
@@ -22646,10 +22124,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const cCA = clockEntries.filter(e => e.type === 'common_area' && e.included).length;
                 const cExcl = clockEntries.filter(e => !e.included).length;
 
-                html += `<div style="border:1px solid #e9ecef;border-radius:4px;margin-bottom:6px;">`;
-                html += `<div onclick="toggleImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#f8f9fa;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">`;
+                html += `<div style="border:1px solid #E4E7EC;border-radius:4px;margin-bottom:6px;">`;
+                html += `<div onclick="toggleImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#F7F8FA;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">`;
                 html += `<strong style="font-size:13px;">Clock ${clockNum}</strong>`;
-                html += `<span style="font-size:11px;color:#666;">${cAddr} addr, ${cCA} common${cExcl > 0 ? ', ' + cExcl + ' excluded' : ''} ▼</span>`;
+                html += `<span style="font-size:11px;color:#475467;">${cAddr} addr, ${cCA} common${cExcl > 0 ? ', ' + cExcl + ' excluded' : ''} ▼</span>`;
                 html += `</div>`;
                 html += `<div style="display:none;padding:6px 10px;max-height:300px;overflow-y:auto;">`;
 
@@ -22663,18 +22141,18 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     const isCA = entry.type === 'common_area';
                     const excluded = !entry.included;
                     const typeBadge = isCA
-                        ? `<span style="background:#007bff;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Common Area</span>`
-                        : `<span style="background:#28a745;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
-                    const textStyle = excluded ? 'text-decoration:line-through;color:#999;' : 'color:#333;';
+                        ? `<span style="background:#1F3FBF;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Common Area</span>`
+                        : `<span style="background:#067647;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
+                    const textStyle = excluded ? 'text-decoration:line-through;color:#667085;' : 'color:#101828;';
 
-                    html += `<div id="import-entry-${entry.id}" style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #f0f0f0;font-size:12px;${excluded ? 'opacity:0.5;' : ''}">`;
+                    html += `<div id="import-entry-${entry.id}" style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #F7F8FA;font-size:12px;${excluded ? 'opacity:0.5;' : ''}">`;
                     html += `<span style="flex:0 0 auto;">${typeBadge}</span>`;
                     html += `<span style="flex:1;${textStyle}" title="${entry.text}">${entry.text}</span>`;
-                    html += `<button type="button" onclick="toggleImportEntryType(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#ffc107;color:#333;border:1px solid #dda600;border-radius:3px;cursor:pointer;white-space:nowrap;" title="Switch between Address and Common Area">Switch</button>`;
+                    html += `<button type="button" onclick="toggleImportEntryType(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#1F3FBF;color:#101828;border:1px solid #B54708;border-radius:8px;cursor:pointer;white-space:nowrap;" title="Switch between Address and Common Area">Switch</button>`;
                     if (!excluded) {
-                        html += `<button type="button" onclick="toggleImportEntryInclude(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#dc3545;color:#fff;border:none;border-radius:3px;cursor:pointer;white-space:nowrap;">Exclude</button>`;
+                        html += `<button type="button" onclick="toggleImportEntryInclude(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#B42318;color:#fff;border:none;border-radius:8px;cursor:pointer;white-space:nowrap;">Exclude</button>`;
                     } else {
-                        html += `<button type="button" onclick="toggleImportEntryInclude(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#28a745;color:#fff;border:none;border-radius:3px;cursor:pointer;white-space:nowrap;">Include</button>`;
+                        html += `<button type="button" onclick="toggleImportEntryInclude(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#1F3FBF;color:#fff;border:none;border-radius:8px;cursor:pointer;white-space:nowrap;">Include</button>`;
                     }
                     html += `</div>`;
                 });
@@ -22686,8 +22164,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 
             // Action buttons
             html += `<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">`;
-            html += `<button type="button" onclick="confirmExcelImport(${communityId})" style="padding:8px 20px;font-size:13px;background:#1B3A6B;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Confirm Import (${totalIncluded} entries)</button>`;
-            html += `<button type="button" onclick="document.getElementById('import-preview-${communityId}').style.display='none'; delete _importPreviewData[${communityId}];" style="padding:8px 20px;font-size:13px;background:#6c757d;color:#fff;border:none;border-radius:4px;cursor:pointer;">Cancel</button>`;
+            html += `<button type="button" onclick="confirmExcelImport(${communityId})" style="padding:8px 20px;font-size:13px;background:#1F3FBF;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:500;">Confirm Import (${totalIncluded} entries)</button>`;
+            html += `<button type="button" onclick="document.getElementById('import-preview-${communityId}').style.display='none'; delete _importPreviewData[${communityId}];" style="padding:8px 20px;font-size:13px;background:#fff;color:#344054;border:1px solid #D0D5DD;border-radius:8px;cursor:pointer;">Cancel</button>`;
             html += `</div>`;
 
             previewDiv.innerHTML = html;
@@ -22749,7 +22227,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 else clocks[e.clock].common_area.push(e.text);
             });
 
-            previewDiv.innerHTML = '<p style="color:#666;">Importing... please wait.</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Importing... please wait.</p>';
 
             fetch('/verona_walk_import_confirmed', {
                 method: 'POST',
@@ -22764,19 +22242,19 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (!data) return;
                 if (data.success) {
                     let undoHtml = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">`;
-                    undoHtml += `<p style="color:#28a745;font-weight:600;margin:0;">${data.message}</p>`;
-                    undoHtml += `<button type="button" onclick="undoImport(${communityId}, '${data.import_type}', ${JSON.stringify(data.inserted_ids)}, 'clock')" style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>`;
+                    undoHtml += `<p style="color:#067647;font-weight:600;margin:0;">${data.message}</p>`;
+                    undoHtml += `<button type="button" onclick="undoImport(${communityId}, '${data.import_type}', ${JSON.stringify(data.inserted_ids)}, 'clock')" style="padding:5px 14px;font-size:12px;background:#B42318;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:500;">Undo Import</button>`;
                     undoHtml += `</div>`;
                     previewDiv.innerHTML = undoHtml;
                     document.getElementById(`excel-import-${communityId}`).value = '';
                     delete _importPreviewData[communityId];
                     loadClockAddresses(communityId, true);
                 } else {
-                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                 }
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`;
             });
         }
 
@@ -22790,7 +22268,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 ? document.getElementById(`import-preview-houses-${communityId}`)
                 : document.getElementById(`import-preview-${communityId}`);
 
-            previewDiv.innerHTML = '<p style="color:#666;">Undoing import...</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Undoing import...</p>';
 
             fetch('/undo_import', {
                 method: 'POST',
@@ -22804,7 +22282,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             .then(data => {
                 if (!data) return;
                 if (data.success) {
-                    previewDiv.innerHTML = `<p style="color:#28a745;font-weight:600;">${data.message}</p>`;
+                    previewDiv.innerHTML = `<p style="color:#067647;font-weight:600;">${data.message}</p>`;
                     if (refreshType === 'house') {
                         loadHouseNumbers(communityId);
                     } else {
@@ -22812,11 +22290,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     }
                     setTimeout(() => { previewDiv.style.display = 'none'; }, 3000);
                 } else {
-                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Undo failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Undo failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                 }
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`;
             });
         }
 
@@ -22839,14 +22317,14 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             formData.append('use_common_area', useCommonArea ? '1' : '0');
 
             previewDiv.style.display = 'block';
-            previewDiv.innerHTML = '<p style="color:#666;">Parsing Excel file...</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Parsing Excel file...</p>';
 
             fetch('/community_import_house_numbers_excel', {method: 'POST', body: formData})
                 .then(handleFetchAuth)
                 .then(data => {
                     if (!data) return;
                     if (!data.success) {
-                        { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Error: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                        { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Error: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                         return;
                     }
                     let entryId = 0;
@@ -22863,7 +22341,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     _houseImportData[communityId] = entries;
                     renderHouseImportPreview(communityId);
                 })
-                .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`; });
+                .catch(err => { previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`; });
         }
 
         function renderHouseImportPreview(communityId) {
@@ -22880,13 +22358,13 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             });
             const totalIncluded = totalAddr + totalCA;
 
-            let html = `<div style="background:#fff;border:1px solid #ddd;border-radius:6px;padding:12px;">`;
-            html += `<p style="font-weight:600;margin:0 0 6px 0;">Will import <span style="color:#28a745;">${totalAddr} address${totalAddr !== 1 ? 'es' : ''}</span>`;
-            if (totalCA > 0) html += ` + <span style="color:#007bff;">${totalCA} common area</span>`;
+            let html = `<div style="background:#fff;border:1px solid #E4E7EC;border-radius:6px;padding:12px;">`;
+            html += `<p style="font-weight:600;margin:0 0 6px 0;">Will import <span style="color:#067647;">${totalAddr} address${totalAddr !== 1 ? 'es' : ''}</span>`;
+            if (totalCA > 0) html += ` + <span style="color:#1F3FBF;">${totalCA} common area</span>`;
             html += ` = ${totalIncluded} entries`;
-            if (totalExcluded > 0) html += ` <span style="color:#999;">(${totalExcluded} excluded)</span>`;
+            if (totalExcluded > 0) html += ` <span style="color:#667085;">(${totalExcluded} excluded)</span>`;
             html += `</p>`;
-            html += `<p style="font-size:11px;color:#666;margin:0 0 10px 0;">Click a clock header to expand. Use <strong>Exclude</strong> to skip entries. Use <strong>Switch</strong> to toggle Address / Common Area.</p>`;
+            html += `<p style="font-size:11px;color:#475467;margin:0 0 10px 0;">Click a clock header to expand. Use <strong>Exclude</strong> to skip entries. Use <strong>Switch</strong> to toggle Address / Common Area.</p>`;
 
             Object.keys(byClock).sort((a,b) => parseInt(a)-parseInt(b)).forEach(clockNum => {
                 const clockEntries = byClock[clockNum];
@@ -22894,10 +22372,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const cCA    = clockEntries.filter(e => e.type === 'common_area' && e.included).length;
                 const cExcl  = clockEntries.filter(e => !e.included).length;
                 const label = parseInt(clockNum) === 0 ? 'Other Entries' : `Clock ${clockNum}`;
-                html += `<div style="border:1px solid #e9ecef;border-radius:4px;margin-bottom:6px;">
-                            <div onclick="toggleHouseImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#f8f9fa;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">
+                html += `<div style="border:1px solid #E4E7EC;border-radius:4px;margin-bottom:6px;">
+                            <div onclick="toggleHouseImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#F7F8FA;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">
                                 <strong style="font-size:13px;">${label}</strong>
-                                <span style="font-size:11px;color:#666;">${cAddr} addr${cCA > 0 ? ', '+cCA+' common' : ''}${cExcl > 0 ? ', '+cExcl+' excluded' : ''} ▼</span>
+                                <span style="font-size:11px;color:#475467;">${cAddr} addr${cCA > 0 ? ', '+cCA+' common' : ''}${cExcl > 0 ? ', '+cExcl+' excluded' : ''} ▼</span>
                             </div>
                             <div style="display:none;padding:6px 10px;max-height:300px;overflow-y:auto;">`;
 
@@ -22905,15 +22383,15 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     const isCA = entry.type === 'common_area';
                     const excl = !entry.included;
                     const badge = isCA
-                        ? `<span style="background:#007bff;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Common Area</span>`
-                        : `<span style="background:#28a745;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
-                    html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #f0f0f0;font-size:12px;${excl ? 'opacity:0.5;' : ''}">
+                        ? `<span style="background:#1F3FBF;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Common Area</span>`
+                        : `<span style="background:#067647;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
+                    html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #F7F8FA;font-size:12px;${excl ? 'opacity:0.5;' : ''}">
                                 ${badge}
-                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#999;' : ''}">${entry.text}</span>
+                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#667085;' : ''}">${entry.text}</span>
                                 <button type="button" onclick="toggleHouseImportEntryType(${communityId},${entry.id})"
-                                        style="font-size:10px;padding:2px 6px;background:#ffc107;color:#333;border:1px solid #dda600;border-radius:3px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">Switch</button>
+                                        style="font-size:10px;padding:2px 6px;background:#1F3FBF;color:#101828;border:1px solid #B54708;border-radius:8px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">Switch</button>
                                 <button type="button" onclick="toggleHouseImportEntry(${communityId},${entry.id})"
-                                        style="font-size:10px;padding:2px 6px;background:${excl ? '#28a745' : '#dc3545'};color:#fff;border:none;border-radius:3px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">${excl ? 'Include' : 'Exclude'}</button>
+                                        style="font-size:10px;padding:2px 6px;background:${excl ? '#067647' : '#B42318'};color:#fff;border:none;border-radius:8px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">${excl ? 'Include' : 'Exclude'}</button>
                              </div>`;
                 });
 
@@ -22923,9 +22401,9 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             html += `</div>
                      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
                         <button type="button" onclick="confirmHouseImport(${communityId})"
-                                style="padding:8px 20px;font-size:13px;background:#1B3A6B;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Confirm Import (${totalIncluded} entries)</button>
+                                style="padding:8px 20px;font-size:13px;background:#1F3FBF;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:500;">Confirm Import (${totalIncluded} entries)</button>
                         <button type="button" onclick="document.getElementById('import-preview-houses-${communityId}').style.display='none';delete _houseImportData[${communityId}];"
-                                style="padding:8px 20px;font-size:13px;background:#6c757d;color:#fff;border:none;border-radius:4px;cursor:pointer;">Cancel</button>
+                                style="padding:8px 20px;font-size:13px;background:#fff;color:#344054;border:1px solid #D0D5DD;border-radius:8px;cursor:pointer;">Cancel</button>
                      </div>`;
 
             previewDiv.innerHTML = html;
@@ -22976,7 +22454,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 return;
             }
 
-            previewDiv.innerHTML = '<p style="color:#666;">Importing... please wait.</p>';
+            previewDiv.innerHTML = '<p style="color:#475467;">Importing... please wait.</p>';
 
             fetch('/community_import_house_numbers_confirmed', {
                 method: 'POST',
@@ -22991,9 +22469,9 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (!data) return;
                 if (data.success) {
                     let undoHtml = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">`;
-                    undoHtml += `<p style="color:#28a745;font-weight:600;margin:0;">${data.message}</p>`;
+                    undoHtml += `<p style="color:#067647;font-weight:600;margin:0;">${data.message}</p>`;
                     if (data.inserted_ids && data.inserted_ids.length > 0) {
-                        undoHtml += `<button type="button" onclick="undoImport(${communityId}, '${data.import_type}', ${JSON.stringify(data.inserted_ids)}, 'house')" style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>`;
+                        undoHtml += `<button type="button" onclick="undoImport(${communityId}, '${data.import_type}', ${JSON.stringify(data.inserted_ids)}, 'house')" style="padding:5px 14px;font-size:12px;background:#B42318;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:500;">Undo Import</button>`;
                     }
                     undoHtml += `</div>`;
                     previewDiv.innerHTML = undoHtml;
@@ -23001,11 +22479,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     delete _houseImportData[communityId];
                     loadHouseNumbers(communityId);
                 } else {
-                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
+                    { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#B42318;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                 }
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#B42318;">Network error: ${err}</p>`;
             });
         }
 
@@ -23034,11 +22512,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     if (data.success) {
                         displayHouseNumbers(communityId, data.house_numbers);
                     } else {
-                        document.getElementById(`houses-${communityId}`).innerHTML = '<p style="color: #dc3545;">Error loading house numbers</p>';
+                        document.getElementById(`houses-${communityId}`).innerHTML = '<p style="color: #B42318;">Error loading house numbers</p>';
                     }
                 })
                 .catch(error => {
-                    { var _ce=document.getElementById(`houses-${communityId}`); var _e=document.createElement('p'); _e.style.color='#dc3545'; _e.textContent='Error: '+error; _ce.textContent=''; _ce.appendChild(_e); }
+                    { var _ce=document.getElementById(`houses-${communityId}`); var _e=document.createElement('p'); _e.style.color='#B42318'; _e.textContent='Error: '+error; _ce.textContent=''; _ce.appendChild(_e); }
                 });
         }
 
@@ -23046,7 +22524,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const container = document.getElementById(`houses-${communityId}`);
 
             if (houses.length === 0) {
-                container.innerHTML = '<p style="color: #999; font-size: 13px;">No house numbers yet. Add one below!</p>';
+                container.innerHTML = '<p style="color: #667085; font-size: 13px;">No house numbers yet. Add one below!</p>';
                 return;
             }
 
@@ -23156,7 +22634,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     const summary = document.getElementById('default-pricing-summary');
                     if (summary) {
                         summary.innerHTML = PRICE_KEYS.map(k =>
-                            `<span style="background:#fff;border:1px solid #C7D2FE;border-radius:5px;padding:3px 8px;color:#1B3A6B;font-weight:600;">${PRICE_LABELS[k]}: $${parseFloat(p[k]||1).toFixed(2)}</span>`
+                            `<span style="background:#fff;border:1px solid #C7D3F7;border-radius:5px;padding:3px 8px;color:#101828;font-weight:600;">${PRICE_LABELS[k]}: $${parseFloat(p[k]||1).toFixed(2)}</span>`
                         ).join('');
                     }
                 })
@@ -23176,14 +22654,14 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (editView)    editView.style.display    = 'none';
                 if (badge) {
                     badge.textContent = 'Synced to Default';
-                    badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:#EEF2FF;color:#1B3A6B;border:1.5px solid #C7D2FE;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;';
+                    badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:#EEF2FD;color:#101828;border:1.5px solid #C7D3F7;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;';
                 }
                 // Populate the chips
                 if (pricing) {
                     const chips = document.getElementById(`pricing-synced-chips-${communityId}`);
                     if (chips) {
                         chips.innerHTML = PRICE_KEYS.map(k =>
-                            `<span style="background:#fff;border:1px solid #C7D2FE;border-radius:5px;padding:3px 8px;color:#1B3A6B;font-size:11px;font-weight:600;">${PRICE_LABELS[k]}: $${parseFloat(pricing[k]||1).toFixed(2)}</span>`
+                            `<span style="background:#fff;border:1px solid #C7D3F7;border-radius:5px;padding:3px 8px;color:#101828;font-size:11px;font-weight:600;">${PRICE_LABELS[k]}: $${parseFloat(pricing[k]||1).toFixed(2)}</span>`
                         ).join('');
                     }
                 }
@@ -23192,7 +22670,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (editView)    editView.style.display    = 'block';
                 if (badge) {
                     badge.textContent = 'Custom';
-                    badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:#F1F5F9;color:#64748B;border:1.5px solid #D1D5DB;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600;';
+                    badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:#F7F8FA;color:#475467;border:1.5px solid #D0D5DD;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600;';
                 }
             }
         }
@@ -23211,7 +22689,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             if (editView)   editView.style.display   = 'block';
             if (badge) {
                 badge.textContent = 'Custom';
-                badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:#F1F5F9;color:#64748B;border:1.5px solid #D1D5DB;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600;';
+                badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:#F7F8FA;color:#475467;border:1.5px solid #D0D5DD;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600;';
             }
         }
 
@@ -23222,7 +22700,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 payload[k] = el ? parseFloat(el.value) || 1.0 : 1.0;
             });
             const statusEl = document.getElementById('default-pricing-status');
-            statusEl.style.color = '#065F46';
+            statusEl.style.color = '#067647';
             statusEl.textContent = 'Saving...';
 
             fetch('/community_save_default_pricing', {
@@ -23248,7 +22726,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     });
                     setTimeout(() => { statusEl.textContent = ''; }, 4000);
                 } else {
-                    statusEl.style.color = '#991B1B';
+                    statusEl.style.color = '#B42318';
                     statusEl.textContent = 'Error: ' + data.error;
                 }
             })
@@ -23273,7 +22751,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     setPricingView(communityId, true, p);
                     const banner = document.createElement('div');
                     banner.textContent = 'Community linked to Default Pricing - will auto-update when defaults change.';
-                    banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#1B3A6B;color:white;padding:12px 28px;border-radius:8px;font-weight:600;font-size:14px;z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,.3);max-width:90vw;text-align:center;';
+                    banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#1F3FBF;color:white;padding:12px 28px;border-radius:8px;font-weight:600;font-size:14px;z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,.3);max-width:90vw;text-align:center;';
                     document.body.appendChild(banner);
                     setTimeout(() => banner.remove(), 3500);
                 } else {
@@ -23330,7 +22808,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         setDefaultPricingBadge(communityId, false);
                         if (saveBtn) {
                             saveBtn.textContent = 'Saved!';
-                            saveBtn.style.background = '#122944';
+                            saveBtn.style.background = '#18329B';
                             saveBtn.style.color = 'white';
                             setTimeout(() => {
                                 saveBtn.textContent = 'Save Pricing';
@@ -23342,7 +22820,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         // Show confirmation banner
                         const banner = document.createElement('div');
                         banner.textContent = 'Custom pricing saved - community unlinked from defaults.';
-                        banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#1B3A6B;color:white;padding:12px 24px;border-radius:8px;font-weight:600;font-size:14px;z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,0.3);';
+                        banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#1F3FBF;color:white;padding:12px 24px;border-radius:8px;font-weight:600;font-size:14px;z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,0.3);';
                         document.body.appendChild(banner);
                         setTimeout(() => banner.remove(), 3000);
                     } else {
@@ -23398,7 +22876,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             }
 
             const resultsDiv = document.getElementById('results');
-            resultsDiv.innerHTML = '<div style="text-align:center;padding:20px;color:#666;">Loading...</div>';
+            resultsDiv.innerHTML = '<div style="text-align:center;padding:20px;color:#475467;">Loading...</div>';
 
             const workMonthStr = workYear + '-' + workMonth;
 
@@ -23454,12 +22932,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 inner += '<div style="display:flex;flex-wrap:wrap;gap:4px;">';
                 photos.forEach(fn => {
                     inner += '<a href="/community_billing_photo/' + fn + '" target="_blank">'
-                           + '<img src="/community_billing_photo/' + fn + '" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">'
+                           + '<img src="/community_billing_photo/' + fn + '" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #D0D5DD;">'
                            + '</a>';
                 });
                 inner += '</div>';
             }
-            return '<td style="background:#fff3cd;border-left:3px solid #ffc107;font-weight:600;color:#4a3800;padding:6px 8px;vertical-align:top;">' + inner + '</td>';
+            return '<td style="background:#FFFAEB;border-left:3px solid #FDB022;font-weight:600;color:#4a3800;padding:6px 8px;vertical-align:top;">' + inner + '</td>';
         }
 
         function displayResults(data) {
@@ -23479,22 +22957,22 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 
             // Add total cost summary at the top
             if (data.has_pricing) {
-                html += '<div style="background: #e8f5e9; border: 2px solid #4caf50; border-radius: 6px; padding: 16px; margin-bottom: 20px;">';
+                html += '<div style="background: #ECFDF3; border: 2px solid #067647; border-radius: 6px; padding: 16px; margin-bottom: 20px;">';
                 html += '<div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 12px;">';
                 html += '<div style="background: white; border-radius: 6px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">';
-                html += '<div style="font-size: 12px; color: #666; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Residential / Addresses</div>';
-                html += '<div style="font-size: 24px; font-weight: bold; color: #2e7d32;">$' + (data.residential_cost || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</div>';
+                html += '<div style="font-size: 12px; color: #475467; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Residential / Addresses</div>';
+                html += '<div style="font-size: 24px; font-weight: bold; color: #067647;">$' + (data.residential_cost || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</div>';
                 html += '</div>';
                 html += '<div style="background: white; border-radius: 6px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">';
-                html += '<div style="font-size: 12px; color: #666; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Common Area</div>';
-                html += '<div style="font-size: 24px; font-weight: bold; color: #2e7d32;">$' + (data.common_area_cost || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</div>';
+                html += '<div style="font-size: 12px; color: #475467; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Common Area</div>';
+                html += '<div style="font-size: 24px; font-weight: bold; color: #067647;">$' + (data.common_area_cost || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</div>';
                 html += '</div>';
-                html += '<div style="background: #1565c0; border-radius: 6px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">';
+                html += '<div style="background: #1F3FBF; border-radius: 6px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">';
                 html += '<div style="font-size: 12px; color: rgba(255,255,255,0.8); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Total Cost</div>';
                 html += '<div style="font-size: 24px; font-weight: bold; color: white;">$' + data.total_cost.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</div>';
                 html += '</div>';
                 html += '</div>';
-                html += '<div style="font-size: 12px; color: #666;">' + data.submissions.length + ' submission(s) found</div>';
+                html += '<div style="font-size: 12px; color: #475467;">' + data.submissions.length + ' submission(s) found</div>';
                 html += '</div>';
             } else {
                 html += '<div class="alert alert-info">' + data.submissions.length + ' submission(s) found - Pricing not configured</div>';
@@ -23505,17 +22983,17 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 
                 // Show submissions list with delete buttons
                 html += '<div style="margin-bottom: 16px;">';
-                html += '<div style="font-size: 13px; font-weight: 600; color: #333; margin-bottom: 8px;">Submissions:</div>';
+                html += '<div style="font-size: 13px; font-weight: 600; color: #101828; margin-bottom: 8px;">Submissions:</div>';
                 data.submissions.forEach(submission => {
-                    html += '<div style="display: flex; justify-content: space-between; align-items: center; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 6px; padding: 10px 12px; margin-bottom: 6px;">';
+                    html += '<div style="display: flex; justify-content: space-between; align-items: center; background: #F7F8FA; border: 1px solid #E4E7EC; border-radius: 6px; padding: 10px 12px; margin-bottom: 6px;">';
                     html += '<div>';
-                    html += '<div style="font-weight: 700; color: #333; font-size: 14px;">' + submission.tech_username + '</div>';
+                    html += '<div style="font-weight: 700; color: #101828; font-size: 14px;">' + submission.tech_username + '</div>';
                     if (submission.clocks_label) {
-                        html += '<div style="font-size: 17px; font-weight: 800; color: #1a237e; line-height: 1.2; margin: 2px 0;">' + submission.clocks_label + '</div>';
+                        html += '<div style="font-size: 17px; font-weight: 800; color: #18329B; line-height: 1.2; margin: 2px 0;">' + submission.clocks_label + '</div>';
                     }
-                    html += '<div style="color: #666; font-size: 11px; margin-top: 2px;">Submitted: ' + submission.submitted_at + '</div>';
+                    html += '<div style="color: #475467; font-size: 11px; margin-top: 2px;">Submitted: ' + submission.submitted_at + '</div>';
                     html += '</div>';
-                    html += '<button type="button" style="padding: 4px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;" onclick="deleteSubmission(' + submission.id + ', ' + JSON.stringify(submission.tech_username) + ')">Delete</button>';
+                    html += '<button type="button" style="padding: 4px 10px; background: #B42318; color: white; border: none; border-radius:8px; cursor: pointer; font-size: 12px; font-weight:500;" onclick="deleteSubmission(' + submission.id + ', ' + JSON.stringify(submission.tech_username) + ')">Delete</button>';
                     html += '</div>';
                 });
                 html += '</div>';
@@ -23560,8 +23038,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     const groupHasNotes = group.items.some(item => (item.notes && item.notes.trim()) || (Array.isArray(item.photos) && item.photos.length > 0));
                     html += '<div class="clock-container">';
                     html += '<div class="clock-header" data-gid="' + gid + '" onclick="toggleResultGroup(this.dataset.gid)">';
-                    html += '<span class="clock-title">' + group.label + ' <span style="font-size: 12px; font-weight: normal; color: #888;">(' + group.items.length + ' item' + (group.items.length !== 1 ? 's' : '') + ')</span>'
-                        + (groupHasNotes ? ' <span title="This clock has notes or photos" style="display:inline-flex;align-items:center;gap:3px;background:#fff3cd;border:1px solid #ffc107;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;color:#856404;vertical-align:middle;">&#9888; Notes</span>' : '')
+                    html += '<span class="clock-title">' + group.label + ' <span style="font-size: 12px; font-weight: normal; color: #667085;">(' + group.items.length + ' item' + (group.items.length !== 1 ? 's' : '') + ')</span>'
+                        + (groupHasNotes ? ' <span title="This clock has notes or photos" style="display:inline-flex;align-items:center;gap:3px;background:#FFFAEB;border:1px solid #FDB022;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;color:#B54708;vertical-align:middle;">&#9888; Notes</span>' : '')
                         + '</span>';
                     html += '<span class="clock-toggle" id="toggle-' + gid + '">&#9660;</span>';
                     html += '</div>';
@@ -23572,7 +23050,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     group.items.forEach(item => {
                         html += '<tr>';
                         html += '<td>' + (item.zone_and_address || '') + '</td>';
-                        html += '<td style="white-space:nowrap;font-size:12px;color:#555;">' + item.tech_username + '</td>';
+                        html += '<td style="white-space:nowrap;font-size:12px;color:#475467;">' + item.tech_username + '</td>';
                         html += '<td>' + item.nozzle + '</td>';
                         html += '<td>' + item.pop_up_6_inch + '</td>';
                         html += '<td>' + item.pop_up_12_inch + '</td>';
@@ -23599,17 +23077,17 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     html += '<div class="clock-container">';
                     html += '<div class="clock-header" data-gid="' + gid + '" onclick="toggleResultGroup(this.dataset.gid)">';
                     const clocksHtml = submission.clocks_label
-                        ? '<span style="font-size:16px;font-weight:800;color:#1a237e;margin-left:8px;">' + submission.clocks_label + '</span>'
+                        ? '<span style="font-size:16px;font-weight:800;color:#18329B;margin-left:8px;">' + submission.clocks_label + '</span>'
                         : '';
                     const notesIndicatorHtml = submissionHasNotes
-                        ? ' <span title="This submission has notes or photos" style="display:inline-flex;align-items:center;gap:3px;background:#fff3cd;border:1px solid #ffc107;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;color:#856404;vertical-align:middle;margin-left:6px;">&#9888; Notes</span>'
+                        ? ' <span title="This submission has notes or photos" style="display:inline-flex;align-items:center;gap:3px;background:#FFFAEB;border:1px solid #FDB022;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;color:#B54708;vertical-align:middle;margin-left:6px;">&#9888; Notes</span>'
                         : '';
                     html += '<span class="clock-title" style="display:flex;flex-direction:column;gap:1px;">'
-                        + '<span style="font-weight:700;font-size:14px;color:#333;">' + submission.tech_username + clocksHtml + notesIndicatorHtml + '</span>'
-                        + '<span style="font-size:11px;font-weight:normal;color:#888;">Submitted: ' + submission.submitted_at + '</span>'
+                        + '<span style="font-weight:700;font-size:14px;color:#101828;">' + submission.tech_username + clocksHtml + notesIndicatorHtml + '</span>'
+                        + '<span style="font-size:11px;font-weight:normal;color:#667085;">Submitted: ' + submission.submitted_at + '</span>'
                         + '</span>';
                     html += '<div style="display:flex;align-items:center;gap:10px;">';
-                    html += '<button type="button" style="padding:4px 10px;background:#dc3545;color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;" onclick="event.stopPropagation();deleteSubmission(' + submission.id + ',' + JSON.stringify(submission.tech_username) + ')">Delete</button>';
+                    html += '<button type="button" style="padding:4px 10px;background:#B42318;color:white;border:none;border-radius:8px;cursor:pointer;font-size:12px;font-weight:500;" onclick="event.stopPropagation();deleteSubmission(' + submission.id + ',' + JSON.stringify(submission.tech_username) + ')">Delete</button>';
                     html += '<span class="clock-toggle" id="toggle-' + gid + '">&#9660;</span>';
                     html += '</div>';
                     html += '</div>';
@@ -23635,7 +23113,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         });
                         html += '</tbody></table>';
                     } else {
-                        html += '<p style="color:#666;font-size:13px;margin-top:10px;">No items entered</p>';
+                        html += '<p style="color:#475467;font-size:13px;margin-top:10px;">No items entered</p>';
                     }
                     html += '</div>';
                     html += '</div>';
@@ -23661,15 +23139,15 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         function loadRecentSubmissions() {
             const container = document.getElementById('recent-submissions-list');
             if (!container) return;
-            container.innerHTML = '<p style="color:#666;font-size:14px;">Loading...</p>';
+            container.innerHTML = '<p style="color:#475467;font-size:14px;">Loading...</p>';
             fetch('/community_recent_submissions')
                 .then(r => r.json())
                 .then(data => {
-                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#dc3545;">'; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } } return; }
+                    if (!data.success) { { var _e=document.createElement('span'); _e.textContent=data.error; container.innerHTML='<p style="color:#B42318;">'; container.appendChild(_e); if('</p>') { container.innerHTML += '</p>'; } } return; }
                     _recentData = data.submissions;
                     renderRecentTable();
                 })
-                .catch(() => { container.innerHTML = '<p style="color:#dc3545;">Error loading submissions.</p>'; });
+                .catch(() => { container.innerHTML = '<p style="color:#B42318;">Error loading submissions.</p>'; });
         }
 
         function sortRecentBy(col) {
@@ -23685,7 +23163,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
         function renderRecentTable() {
             const container = document.getElementById('recent-submissions-list');
             if (!container || !_recentData) return;
-            if (_recentData.length === 0) { container.innerHTML = '<p style="color:#999;">No submissions found.</p>'; return; }
+            if (_recentData.length === 0) { container.innerHTML = '<p style="color:#667085;">No submissions found.</p>'; return; }
 
             const sorted = [..._recentData].sort((a, b) => {
                 const av = (a[_recentSortCol] || '').toString();
@@ -23699,32 +23177,32 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             _recentCols.forEach(col => {
                 const isActive = _recentSortCol === col.key;
                 const arrow = isActive ? ((_recentSortDir === 'asc') ? ' ▲' : ' ▼') : ' ⇅';
-                const arrowColor = isActive ? '#007bff' : '#ccc';
+                const arrowColor = isActive ? '#1F3FBF' : '#D0D5DD';
                 html += `<th onclick="sortRecentBy('${col.key}')"
-                             style="text-align:left;padding:9px 12px;border-bottom:2px solid #dee2e6;font-size:12px;
-                                    color:#555;white-space:nowrap;background:#f8f9fa;cursor:pointer;user-select:none;">
+                             style="text-align:left;padding:9px 12px;border-bottom:2px solid #E4E7EC;font-size:12px;
+                                    color:#475467;white-space:nowrap;background:#F7F8FA;cursor:pointer;user-select:none;">
                              ${col.label}<span style="color:${arrowColor};font-size:10px;">${arrow}</span>
                          </th>`;
             });
             html += '</tr></thead><tbody>';
             sorted.forEach((s, i) => {
                 const isDeleted = s.status === 'deleted';
-                const bg = isDeleted ? '#fff5f5' : (i % 2 === 0 ? '#fff' : '#f8f9fa');
+                const bg = isDeleted ? '#FEF3F2' : (i % 2 === 0 ? '#fff' : '#F7F8FA');
                 const rowStyle = isDeleted ? 'opacity:0.75;' : '';
-                const textDecor = isDeleted ? 'text-decoration:line-through;color:#999;' : '';
-                const statusColor = isDeleted ? '#dc3545' : (s.status === 'submitted' ? '#28a745' : '#6c757d');
-                const statusLabel = isDeleted ? '🗑 Deleted' : s.status;
+                const textDecor = isDeleted ? 'text-decoration:line-through;color:#667085;' : '';
+                const statusColor = isDeleted ? '#B42318' : (s.status === 'submitted' ? '#067647' : '#475467');
+                const statusLabel = isDeleted ? 'Deleted' : s.status;
                 html += `<tr style="background:${bg};${rowStyle}">
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;${textDecor}">${s.community_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;${textDecor}">${s.tech_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.last_modified || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:${statusColor};font-weight:600;">${statusLabel}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.created_at || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.submitted_at || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;font-weight:600;${textDecor}">${s.community_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;${textDecor}">${s.tech_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#475467;">${s.last_modified || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:${statusColor};font-weight:600;">${statusLabel}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#475467;">${s.created_at || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #E4E7EC;color:#475467;">${s.submitted_at || ''}</td>
                 </tr>`;
             });
             html += '</tbody></table></div>';
-            html += `<p style="font-size:12px;color:#999;margin-top:8px;">Showing ${sorted.length} submission(s)</p>`;
+            html += `<p style="font-size:12px;color:#667085;margin-top:8px;">Showing ${sorted.length} submission(s)</p>`;
             container.innerHTML = html;
         }
 
@@ -23802,43 +23280,43 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 
 MANAGE_COMMUNITIES_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Manage Communities</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --accent:        #1B3A6B;
-            --accent-dark:   #122944;
-            --accent-light:  #EEF2FF;
-            --accent-glow:   rgba(27,58,107,.18);
-            --brand:         #1B3A6B;
-            --brand-dark:    #122944;
-            --brand-light:   #EEF2FF;
-            --brand-glow:    rgba(27,58,107,.18);
-            --se-green:      #1B3A6B;
-            --se-green-dark: #122944;
-            --se-bg:         #F0F2F5;
-            --se-border:     #D1D5DB;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F0F2F5;
+            --accent:        #1F3FBF;
+            --accent-dark:   #18329B;
+            --accent-light:  #EEF2FD;
+            --accent-glow:   rgba(31,63,191,.18);
+            --brand:         #1F3FBF;
+            --brand-dark:    #18329B;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #101828;
+            --se-green-dark: #18329B;
+            --se-bg:         #F7F8FA;
+            --se-border:     #D0D5DD;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #D1D5DB;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #D0D5DD;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        14px;
             --radius-sm:     8px;
             --nav-h:         62px;
-            --success-bg:#D1FAE5; --success-text:#065F46;
-            --warning-bg:#FEF3C7; --warning-text:#92400E;
-            --danger-bg: #FEE2E2; --danger-text: #991B1B;
-            --info-bg:   #DBEAFE; --info-text:   #1E40AF;
+            --success-bg:#ECFDF3; --success-text:#067647;
+            --warning-bg:#FFFAEB; --warning-text:#B54708;
+            --danger-bg: #FEF3F2; --danger-text: #B42318;
+            --info-bg:   #EEF2FD; --info-text:   #1F3FBF;
         }
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -23849,21 +23327,21 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg-page); color: var(--text-primary); min-height: 100vh; }
         .container { max-width: 860px; margin: 0 auto; padding: 36px; background: var(--bg-card); border-radius: var(--radius); box-shadow: var(--shadow-md); border: 1px solid var(--border); }
         h1 {
-            color: #333;
+            color: #101828;
             margin-bottom: 5px;
             font-size: 28px;
         }
         .subtitle {
-            color: #666;
+            color: #475467;
             margin-bottom: 30px;
             font-size: 14px;
         }
         .add-form {
-            background: #f8f9fa;
+            background: #F7F8FA;
             border-radius: 8px;
             padding: 20px;
             margin-bottom: 30px;
-            border-left: 4px solid var(--se-green, #14B8A6);
+            border-left: 4px solid var(--se-green, #1F3FBF);
         }
         .form-group {
             margin-bottom: 15px;
@@ -23871,21 +23349,21 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         label {
             display: block;
             margin-bottom: 5px;
-            color: #333;
+            color: #101828;
             font-weight: 500;
             font-size: 14px;
         }
         input[type="text"] {
             width: 100%;
             padding: 10px 12px;
-            border: 1px solid #ddd;
+            border: 1px solid #E4E7EC;
             border-radius: 6px;
             font-size: 14px;
             font-family: inherit;
         }
         input[type="text"]:focus {
             outline: none;
-            border-color: #14B8A6;
+            border-color: #1F3FBF;
             box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
         }
         button {
@@ -23898,16 +23376,16 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
             transition: all 0.3s;
         }
         .btn-primary {
-            background: #14B8A6;
+            background: #1F3FBF;
             color: white;
         }
         .btn-primary:hover {
-            background: #0D9488;
+            background: #18329B;
             transform: translateY(-2px);
             box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
         }
         .btn-back {
-            background: #6c757d;
+            background: #475467;
             color: white;
             text-decoration: none;
             display: inline-block;
@@ -23915,14 +23393,14 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
             margin-bottom: 20px;
         }
         .btn-back:hover {
-            background: #5a6268;
+            background: #475467;
         }
         .communities-list {
             margin-top: 30px;
         }
         .community-card {
-            background: #f8f9fa;
-            border: 1px solid #dee2e6;
+            background: #F7F8FA;
+            border: 1px solid #E4E7EC;
             border-radius: 8px;
             padding: 15px;
             margin-bottom: 10px;
@@ -23935,12 +23413,12 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         }
         .community-name {
             font-weight: 600;
-            color: #333;
+            color: #101828;
             font-size: 16px;
         }
         .community-meta {
             font-size: 12px;
-            color: #666;
+            color: #475467;
             margin-top: 5px;
         }
         .badge {
@@ -23952,21 +23430,21 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
             margin-left: 8px;
         }
         .badge-active {
-            background: #d4edda;
-            color: #155724;
+            background: #ECFDF3;
+            color: #067647;
         }
         .badge-inactive {
-            background: #f8d7da;
-            color: #721c24;
+            background: #FEF3F2;
+            color: #B42318;
         }
         .btn-delete {
-            background: #dc3545;
+            background: #B42318;
             color: white;
             padding: 8px 12px;
             font-size: 13px;
         }
         .btn-delete:hover {
-            background: #c82333;
+            background: #B42318;
         }
         .alert {
             padding: 12px 16px;
@@ -23975,38 +23453,22 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
             font-size: 14px;
         }
         .alert-success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #ECFDF3;
+            color: #067647;
+            border: 1px solid #ABEFC6;
         }
         .alert-error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            background: #FEF3F2;
+            color: #B42318;
+            border: 1px solid #FECDCA;
         }
         .empty-state {
             text-align: center;
             padding: 40px 20px;
-            color: #666;
+            color: #475467;
         }
 
         /* ─── Navigation ─── */
-        .cm-nav {
-            position: sticky; top: 0; z-index: 200; background: #fff;
-            border-bottom: 1px solid var(--border); box-shadow: 0 1px 8px rgba(0,0,0,.05);
-            height: var(--nav-h); display: flex; align-items: center; padding: 0 28px;
-        }
-        .cm-nav-inner { width:100%; display:flex; align-items:center; justify-content:space-between; gap:16px; }
-        .cm-nav-brand { display:flex; align-items:center; gap:12px; }
-        .cm-nav-logo {
-            width:36px; height:36px; border-radius:10px;
-            background: linear-gradient(135deg,#1B3A6B,#122944);
-            display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;
-        }
-        .cm-nav-titles { display:flex; flex-direction:column; line-height:1.2; }
-        .cm-nav-title { font-size:15px; font-weight:700; color:var(--text-primary); }
-        .cm-nav-sub { font-size:11px; color:var(--text-muted); }
-        .cm-nav-right { display:flex; align-items:center; gap:10px; flex-shrink:0; }
         /* ─── Buttons ─── */
         .btn {
             display:inline-flex; align-items:center; gap:6px;
@@ -24017,30 +23479,30 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         }
         .btn-primary  { background:var(--accent); color:#fff; box-shadow:0 2px 8px var(--accent-glow); }
         .btn-primary:hover  { background:var(--accent-dark); transform:translateY(-1px); box-shadow:0 4px 14px var(--accent-glow); }
-        .btn-secondary { background:#E9EDF2; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-secondary:hover { background:#D1D5DB; color:var(--text-primary); }
-        .btn-danger  { background:#FEE2E2; color:#991B1B; border:1.5px solid #FECACA; }
-        .btn-danger:hover  { background:#DC2626; color:#fff; border-color:#DC2626; }
-        .btn-success { background:#D1FAE5; color:#065F46; border:1.5px solid #A7F3D0; }
-        .btn-success:hover { background:#059669; color:#fff; border-color:#059669; }
+        .btn-secondary { background:#E4E7EC; color:var(--text-secondary); border:1.5px solid var(--border); }
+        .btn-secondary:hover { background:#D0D5DD; color:var(--text-primary); }
+        .btn-danger  { background:#FEF3F2; color:#B42318; border:1.5px solid #FECDCA; }
+        .btn-danger:hover  { background:#B42318; color:#fff; border-color:#B42318; }
+        .btn-success { background:#ECFDF3; color:#067647; border:1.5px solid #ABEFC6; }
+        .btn-success:hover { background:#1F3FBF; color:#fff; border-color:#067647; }
         .btn-ghost { background:transparent; color:var(--text-secondary); border:1.5px solid var(--border); }
-        .btn-ghost:hover { background:#E9EDF2; }
+        .btn-ghost:hover { background:#E4E7EC; }
         .btn-sm { padding:7px 13px; font-size:13px; border-radius:8px; }
         .btn-xs { padding:4px 9px; font-size:12px; border-radius:6px; }
         button:disabled { opacity:.5; cursor:not-allowed; }
         /* ─── Unified navy/grey button theme ─── */
         .btn-next  { background:var(--accent)!important; color:#fff!important; box-shadow:0 2px 8px var(--accent-glow)!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; border:none!important; }
         .btn-next:hover { background:var(--accent-dark)!important; transform:translateY(-1px)!important; }
-        .btn-back  { background:#64748B!important; color:#fff!important; border:1.5px solid #4B5563!important; padding:12px 24px!important; border-radius:10px!important; font-size:15px!important; }
-        .btn-back:hover { background:#4B5563!important; color:#fff!important; }
+        .btn-back  { background:#fff!important; color:#344054!important; border:1px solid #D0D5DD!important; }
+        .btn-back:hover { background:#F9FAFB!important; }
         .btn-search  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-search:hover { background:var(--accent-dark)!important; }
         .btn-export  { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-export:hover { background:var(--accent-dark)!important; color:#fff!important; }
         .btn-save, .btn-add-house, .btn-add-address { background:var(--accent)!important; color:#fff!important; border:none!important; }
         .btn-save:hover, .btn-add-house:hover, .btn-add-address:hover { background:var(--accent-dark)!important; color:#fff!important; }
-        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEE2E2!important; color:#991B1B!important; border:1.5px solid #FECACA!important; }
-        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#DC2626!important; color:#fff!important; border-color:#DC2626!important; }
+        .btn-delete, .btn-delete-community, .btn-delete-house { background:#FEF3F2!important; color:#B42318!important; border:1.5px solid #FECDCA!important; }
+        .btn-delete:hover, .btn-delete-community:hover, .btn-delete-house:hover { background:#B42318!important; color:#fff!important; border-color:#B42318!important; }
         /* ─── Badges / Status ─── */
         .status, .badge {
             display:inline-flex; align-items:center; padding:3px 10px;
@@ -24066,10 +23528,10 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         }
         /* ─── Tables ─── */
         table { width:100%; border-collapse:collapse; font-size:13px; }
-        thead { background:#F8FAFC; border-bottom:2px solid var(--border); }
+        thead { background:#F7F8FA; border-bottom:2px solid var(--border); }
         th { padding:11px 14px; text-align:left; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted); white-space:nowrap; }
         td { padding:11px 14px; border-bottom:1px solid var(--border); color:var(--text-secondary); }
-        tbody tr:hover { background:#F8FAFC; }
+        tbody tr:hover { background:#F7F8FA; }
         tbody tr:last-child td { border-bottom:none; }
         /* ─── Cards ─── */
         .container, .card {
@@ -24096,11 +23558,11 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         .btn-primary-ctrl { background:var(--accent)!important; color:#fff!important; border-color:var(--accent-dark)!important; }
         /* ─── Alerts ─── */
         .alert { padding:12px 16px; border-radius:10px; font-size:14px; margin-bottom:16px; }
-        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #BFDBFE; }
-        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #A7F3D0; }
-        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FDE68A; }
-        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
-        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECACA; }
+        .alert-info    { background:var(--info-bg);    color:var(--info-text);    border:1px solid #C7D3F7; }
+        .alert-success { background:var(--success-bg); color:var(--success-text); border:1px solid #ABEFC6; }
+        .alert-warning { background:var(--warning-bg); color:var(--warning-text); border:1px solid #FEDF89; }
+        .alert-danger  { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
+        .alert-error   { background:var(--danger-bg);  color:var(--danger-text);  border:1px solid #FECDCA; }
         /* ─── Submission / Community cards ─── */
         .submission-card {
             background:var(--bg-card); border:1px solid var(--border);
@@ -24122,12 +23584,12 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         }
         /* ─── Clock/address items ─── */
         .clock-container { background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:12px; }
-        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F8FAFC; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
-        .clock-header:hover { background:#F1F5F9; }
+        .clock-header { display:flex; align-items:center; justify-content:space-between; padding:8px 10px; background:#F7F8FA; border-radius:8px; cursor:pointer; user-select:none; margin-bottom:10px; }
+        .clock-header:hover { background:#F7F8FA; }
         .clock-title { font-weight:700; color:var(--text-primary); flex:1; font-size:14px; }
         .clock-toggle { font-size:12px; color:var(--text-muted); transition:transform .2s; }
         .clock-toggle.expanded { transform:rotate(180deg); }
-        .house-item { background:#F8FAFC; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
+        .house-item { background:#F7F8FA; border:1px solid var(--border); padding:9px 12px; margin-bottom:7px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; }
         .house-number-text { font-weight:500; color:var(--text-primary); font-size:14px; }
         /* ─── Language toggle ─── */
         .lang-toggle-btn {
@@ -24135,13 +23597,13 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
             padding:7px 13px; border:1.5px solid var(--border); border-radius:8px;
             font-size:13px; font-weight:600; cursor:pointer; transition:all .15s;
         }
-        .lang-toggle-btn:hover { background:#F1F5F9; }
-        .lang-toggle-btn.es-active { background:#FEF2F2; color:#B91C1C; border-color:#FECACA; }
+        .lang-toggle-btn:hover { background:#F7F8FA; }
+        .lang-toggle-btn.es-active { background:#FEF3F2; color:#B42318; border-color:#FECDCA; }
         .top-right { position:fixed; top:16px; right:20px; z-index:300; }
         /* ─── Error box ─── */
-        .error { background:var(--danger-bg); border:1px solid #FECACA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
+        .error { background:var(--danger-bg); border:1px solid #FECDCA; color:var(--danger-text); padding:12px 16px; border-radius:10px; margin-bottom:20px; display:none; font-size:14px; }
         /* ─── Misc ─── */
-        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F8FAFC; border-radius:12px; }
+        .no-results { text-align:center; color:var(--text-muted); padding:40px; background:#F7F8FA; border-radius:12px; }
         .subtitle { color:var(--text-muted); font-size:14px; margin-bottom:20px; }
         .username { color:var(--accent); font-weight:700; }
         h1 { font-size:24px; font-weight:800; color:var(--text-primary); margin-bottom:8px; }
@@ -24186,21 +23648,7 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
     </script>
 </head>
 <body>
-    <nav class="cm-nav">
-        <div class="cm-nav-inner">
-            <div class="cm-nav-brand">
-                <div class="cm-nav-logo">🌿</div>
-                <div class="cm-nav-titles">
-                    <div class="cm-nav-title">Community Maintenance</div>
-                    <div class="cm-nav-sub">Stahlman-England Irrigation</div>
-                </div>
-            </div>
-            <div class="cm-nav-right">
-                <button class="lang-toggle-btn" id="langToggleBtn" onclick="toggleLanguage()">🇪🇸 Español</button>
-                <a href="/dashboard" class="btn btn-secondary btn-sm">← Dashboard</a>
-            </div>
-        </div>
-    </nav>
+    {% call topbar('Community Maintenance') %}<button class="btn sx-lang" id="langToggleBtn" onclick="toggleLanguage()">Español</button>{% endcall %}
     <div style="padding:32px 24px;">
     <div class="container">
 
@@ -24218,7 +23666,7 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
         {% endwith %}
 
         <div class="add-form">
-            <h3 style="margin-bottom: 15px; color: #333;">Add New Community</h3>
+            <h3 style="margin-bottom: 15px; color: #101828;">Add New Community</h3>
             <form method="POST" action="{{ url_for('manage_communities') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -24233,7 +23681,7 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
 
         {% if communities %}
             <div class="communities-list">
-                <h3 style="margin-bottom: 15px; color: #333;">Existing Communities ({{ communities|length }})</h3>
+                <h3 style="margin-bottom: 15px; color: #101828;">Existing Communities ({{ communities|length }})</h3>
                 {% for community in communities %}
                     <div class="community-card" style="flex-direction:column; align-items:stretch;">
                         <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -24241,8 +23689,8 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
                                 <div class="community-name" id="name-display-{{ community.id }}">
                             {{ community.name }}
                             {% if not community.has_pricing %}
-                            <span style="margin-left:8px; display:inline-flex; align-items:center; gap:4px; background:#FEE2E2; color:#991B1B; border:1px solid #FECACA; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; vertical-align:middle;">
-                                🚩 Missing pricing info
+                            <span style="margin-left:8px; display:inline-flex; align-items:center; gap:4px; background:#FEF3F2; color:#B42318; border:1px solid #FECDCA; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; vertical-align:middle;">
+                                Missing pricing info
                             </span>
                             {% endif %}
                         </div>
@@ -24256,10 +23704,10 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
                             <div style="display:flex; gap:8px; flex-shrink:0;">
                                 <button type="button"
                                         onclick="toggleEditForm({{ community.id }}, '{{ community.name|replace("'", "\\'") }}')"
-                                        style="background:#DBEAFE; color:#1E40AF; border:1.5px solid #BFDBFE; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .15s;"
-                                        onmouseover="this.style.background='#2563EB'; this.style.color='#fff'; this.style.borderColor='#2563EB';"
-                                        onmouseout="this.style.background='#DBEAFE'; this.style.color='#1E40AF'; this.style.borderColor='#BFDBFE';">
-                                    ✏️ Rename
+                                        style="background:#EEF2FD; color:#1F3FBF; border:1.5px solid #C7D3F7; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .15s;"
+                                        onmouseover="this.style.background='#1F3FBF'; this.style.color='#fff'; this.style.borderColor='#1F3FBF';"
+                                        onmouseout="this.style.background='#EEF2FD'; this.style.color='#1F3FBF'; this.style.borderColor='#C7D3F7';">
+                                    Rename
                                 </button>
                                 <form method="POST" action="{{ url_for('manage_communities') }}" style="display: inline;"
                                       onsubmit="return confirm('Delete this community and all its data?\n\nThis action CANNOT be undone.') && confirm('Are you absolutely sure? This will permanently delete all submissions and addresses for this community.');">
@@ -24267,7 +23715,7 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="action" value="delete">
                                     <input type="hidden" name="community_id" value="{{ community.id }}">
-                                    <button type="submit" class="btn-delete">🗑️ Delete</button>
+                                    <button type="submit" class="btn-delete">Delete</button>
                                 </form>
                             </div>
                         </div>
@@ -24280,18 +23728,18 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
                                 <input type="hidden" name="action" value="rename">
                                 <input type="hidden" name="community_id" value="{{ community.id }}">
                                 <input type="text" id="rename-input-{{ community.id }}" name="new_name"
-                                       style="flex:1; min-width:180px; padding:8px 12px; font-size:14px; border:1.5px solid #14B8A6; border-radius:8px; font-family:inherit;"
+                                       style="flex:1; min-width:180px; padding:8px 12px; font-size:14px; border:1.5px solid #1F3FBF; border-radius:8px; font-family:inherit;"
                                        placeholder="New community name" required>
                                 <button type="submit"
-                                        style="background:#D1FAE5; color:#065F46; border:1.5px solid #A7F3D0; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .15s;"
-                                        onmouseover="this.style.background='#059669'; this.style.color='#fff'; this.style.borderColor='#059669';"
-                                        onmouseout="this.style.background='#D1FAE5'; this.style.color='#065F46'; this.style.borderColor='#A7F3D0';">
+                                        style="background:#ECFDF3; color:#067647; border:1.5px solid #ABEFC6; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .15s;"
+                                        onmouseover="this.style.background='#067647'; this.style.color='#fff'; this.style.borderColor='#067647';"
+                                        onmouseout="this.style.background='#ECFDF3'; this.style.color='#067647'; this.style.borderColor='#ABEFC6';">
                                     ✓ Save
                                 </button>
                                 <button type="button" onclick="toggleEditForm({{ community.id }})"
-                                        style="background:#F1F5F9; color:#475569; border:1.5px solid #E2E8F0; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .15s;"
-                                        onmouseover="this.style.background='#E2E8F0';"
-                                        onmouseout="this.style.background='#F1F5F9';">
+                                        style="background:#F7F8FA; color:#475467; border:1.5px solid #E4E7EC; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .15s;"
+                                        onmouseover="this.style.background='#E4E7EC';"
+                                        onmouseout="this.style.background='#F7F8FA';">
                                     Cancel
                                 </button>
                             </form>
@@ -28667,40 +28115,38 @@ ADMIN_CREATE_USER_TEMPLATE = ADMIN_CREATE_USER_TEMPLATE if 'ADMIN_CREATE_USER_TE
 
 JOB_COSTING_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Job Costing - Install</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; background: #f0f2f5; }
+        body { font-family: 'Inter', Arial, sans-serif; background: #F7F8FA; }
         .header {
-            background: linear-gradient(135deg, #1a5276 0%, #2980b9 100%);
+            background: linear-gradient(135deg, #1F3FBF 0%, #1F3FBF 100%);
             color: white; padding: 16px 24px;
             display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
@@ -28719,20 +28165,20 @@ JOB_COSTING_TEMPLATE = '''
             margin-bottom: 24px; overflow: hidden;
         }
         .section-header {
-            background: #eaf4fb; padding: 14px 20px;
-            border-bottom: 1px solid #d0e9f7;
+            background: #EEF2FD; padding: 14px 20px;
+            border-bottom: 1px solid #EEF2FD;
             display: flex; justify-content: space-between; align-items: center;
         }
-        .section-header h2 { font-size: 17px; color: #1a5276; }
+        .section-header h2 { font-size: 17px; color: #1F3FBF; }
         .section-body { padding: 20px; }
         .jobs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(580px, 1fr)); gap: 20px; }
         .job-card {
-            background: white; border-radius: 10px; border: 1px solid #dde;
+            background: white; border-radius: 10px; border: 1px solid #E4E7EC;
             box-shadow: 0 2px 6px rgba(0,0,0,0.06); overflow: hidden;
         }
         .job-card.inactive { opacity: 0.65; }
         .job-card-header {
-            background: linear-gradient(90deg, #1a5276, #2980b9);
+            background: linear-gradient(90deg, #1F3FBF, #1F3FBF);
             color: white; padding: 12px 16px;
             display: flex; justify-content: space-between; align-items: center;
         }
@@ -28746,39 +28192,39 @@ JOB_COSTING_TEMPLATE = '''
             display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px;
         }
         .cost-cell { text-align: center; }
-        .cost-cell .label { font-size: 11px; color: #888; text-transform: uppercase; }
-        .cost-cell .value { font-size: 16px; font-weight: bold; color: #1a5276; margin-top: 2px; }
-        .cost-cell .value.over { color: #c0392b; }
-        .cost-cell .value.good { color: #1e8449; }
-        .progress-bar-wrap { background: #eee; border-radius: 4px; height: 8px; margin: 6px 0 2px; overflow: hidden; }
-        .progress-bar-fill { height: 100%; border-radius: 4px; background: #2980b9; transition: width 0.3s; }
-        .progress-bar-fill.warn { background: #e67e22; }
-        .progress-bar-fill.over { background: #c0392b; }
+        .cost-cell .label { font-size: 11px; color: #667085; text-transform: uppercase; }
+        .cost-cell .value { font-size: 16px; font-weight: bold; color: #1F3FBF; margin-top: 2px; }
+        .cost-cell .value.over { color: #B42318; }
+        .cost-cell .value.good { color: #067647; }
+        .progress-bar-wrap { background: #E4E7EC; border-radius: 4px; height: 8px; margin: 6px 0 2px; overflow: hidden; }
+        .progress-bar-fill { height: 100%; border-radius: 4px; background: #1F3FBF; transition: width 0.3s; }
+        .progress-bar-fill.warn { background: #B54708; }
+        .progress-bar-fill.over { background: #B42318; }
         .breakdown-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
-        .breakdown-table th { background: #f7f9fb; text-align: left; padding: 7px 10px; border-bottom: 2px solid #dde; color: #555; }
-        .breakdown-table td { padding: 6px 10px; border-bottom: 1px solid #f0f0f0; }
-        .breakdown-table tr:hover td { background: #fafbfc; }
-        .breakdown-table .total-row td { font-weight: bold; background: #eaf4fb; }
+        .breakdown-table th { background: #F7F8FA; text-align: left; padding: 7px 10px; border-bottom: 2px solid #E4E7EC; color: #475467; }
+        .breakdown-table td { padding: 6px 10px; border-bottom: 1px solid #F7F8FA; }
+        .breakdown-table tr:hover td { background: #F7F8FA; }
+        .breakdown-table .total-row td { font-weight: bold; background: #EEF2FD; }
         .btn { padding: 7px 14px; border-radius: 5px; border: none; cursor: pointer; font-size: 13px; font-weight: bold; }
-        .btn-blue { background: #2980b9; color: white; }
-        .btn-green { background: #1e8449; color: white; }
-        .btn-gray { background: #6c757d; color: white; }
-        .btn-red { background: #c0392b; color: white; }
+        .btn-blue { background: #1F3FBF; color: white; }
+        .btn-green { background: #1F3FBF; color: white; }
+        .btn-gray { background: #475467; color: white; }
+        .btn-red { background: #B42318; color: white; }
         .btn:hover { opacity: 0.88; }
         .actions-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
         .po-list { margin-top: 12px; }
-        .po-item { background: #f8f9fa; border-radius: 5px; padding: 8px 12px; margin-bottom: 6px; font-size: 13px; }
+        .po-item { background: #F7F8FA; border-radius: 5px; padding: 8px 12px; margin-bottom: 6px; font-size: 13px; }
         .po-item .po-top { display: flex; justify-content: space-between; align-items: center; }
         .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: bold; }
-        .tag-matched { background: #d5f5e3; color: #1e8449; }
-        .tag-awaiting { background: #fef9e7; color: #d68910; }
+        .tag-matched { background: #ECFDF3; color: #067647; }
+        .tag-awaiting { background: #FFFAEB; color: #B54708; }
         .stats-bar {
-            display: flex; gap: 16px; background: #eaf4fb;
-            padding: 12px 20px; border-bottom: 1px solid #d0e9f7; flex-wrap: wrap;
+            display: flex; gap: 16px; background: #EEF2FD;
+            padding: 12px 20px; border-bottom: 1px solid #EEF2FD; flex-wrap: wrap;
         }
         .stat-item { text-align: center; }
-        .stat-item .n { font-size: 22px; font-weight: bold; color: #1a5276; }
-        .stat-item .l { font-size: 11px; color: #888; text-transform: uppercase; }
+        .stat-item .n { font-size: 22px; font-weight: bold; color: #1F3FBF; }
+        .stat-item .l { font-size: 11px; color: #667085; text-transform: uppercase; }
         .modal-overlay {
             display: none; position: fixed; inset: 0;
             background: rgba(0,0,0,0.5); z-index: 1000;
@@ -28789,25 +28235,25 @@ JOB_COSTING_TEMPLATE = '''
             background: white; border-radius: 10px; padding: 24px;
             width: 90%; max-width: 560px; max-height: 90vh; overflow-y: auto;
         }
-        .modal-box h2 { margin-bottom: 16px; color: #1a5276; }
+        .modal-box h2 { margin-bottom: 16px; color: #1F3FBF; }
         .form-group { margin-bottom: 12px; }
-        .form-group label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+        .form-group label { display: block; font-size: 13px; color: #475467; margin-bottom: 4px; }
         .form-group input, .form-group select, .form-group textarea {
-            width: 100%; padding: 8px 10px; border: 1px solid #ccc;
+            width: 100%; padding: 8px 10px; border: 1px solid #D0D5DD;
             border-radius: 5px; font-size: 14px;
         }
         .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .unmatched-badge {
-            background: #e74c3c; color: white;
+            background: #B42318; color: white;
             padding: 3px 8px; border-radius: 10px; font-size: 12px; font-weight: bold;
         }
-        .days-info { display: flex; gap: 16px; font-size: 13px; color: #555; margin-top: 6px; }
-        .days-info span { background: #eaf4fb; padding: 3px 10px; border-radius: 10px; }
+        .days-info { display: flex; gap: 16px; font-size: 13px; color: #475467; margin-top: 6px; }
+        .days-info span { background: #EEF2FD; padding: 3px 10px; border-radius: 10px; }
         .upload-area {
             border: 2px dashed #aac; border-radius: 8px; padding: 28px;
-            text-align: center; cursor: pointer; color: #666; transition: background 0.2s;
+            text-align: center; cursor: pointer; color: #475467; transition: background 0.2s;
         }
-        .upload-area:hover { background: #f0f6ff; }
+        .upload-area:hover { background: #EEF2FD; }
         @media (max-width: 700px) {
             .jobs-grid { grid-template-columns: 1fr; }
             .cost-grid { grid-template-columns: repeat(2, 1fr); }
@@ -28850,15 +28296,7 @@ JOB_COSTING_TEMPLATE = '''
     </script>
 </head>
 <body>
-<div class="header">
-    <h1>💰 Job Costing — Install</h1>
-    <div class="header-nav">
-        <button onclick="document.getElementById('add-job-modal').classList.add('open')">➕ New Job</button>
-        <a href="{{ url_for('install_scheduling') }}">📅 Scheduling</a>
-        <a href="{{ url_for('office_dashboard') }}?tab=service">📋 Service POs</a>
-        <a href="{{ url_for('dashboard') }}">← Dashboard</a>
-    </div>
-</div>
+{% call topbar('Job Costing') %}<a class="btn" href="{{ url_for('install_scheduling') }}">Scheduling</a><a class="btn" href="{{ url_for('office_dashboard') }}?tab=service">Service POs</a><button class="btn btn-primary" onclick="document.getElementById('add-job-modal').classList.add('open')">New Job</button>{% endcall %}
 
 <!-- Stats bar -->
 <div class="stats-bar">
@@ -28882,7 +28320,7 @@ JOB_COSTING_TEMPLATE = '''
 <!-- Year filter -->
 <div style="margin-bottom:16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
     <label style="font-weight:bold;">Filter Year:</label>
-    <select id="year-filter" onchange="renderJobs()" style="padding:7px 12px; border-radius:5px; border:1px solid #ccc;">
+    <select id="year-filter" onchange="renderJobs()" style="padding:7px 12px; border-radius:5px; border:1px solid #D0D5DD;">
         <option value="">All Years</option>
     </select>
     <label style="margin-left:10px;">
@@ -28891,13 +28329,13 @@ JOB_COSTING_TEMPLATE = '''
 </div>
 
 <div class="jobs-grid" id="jobs-grid"></div>
-<p id="no-jobs-msg" style="display:none;text-align:center;color:#999;padding:40px;">No install jobs found.</p>
+<p id="no-jobs-msg" style="display:none;text-align:center;color:#667085;padding:40px;">No install jobs found.</p>
 </div>
 
 <!-- ADD JOB MODAL -->
 <div class="modal-overlay" id="add-job-modal" onclick="if(event.target===this)this.classList.remove('open')">
 <div class="modal-box">
-    <h2>➕ Add New Install Job</h2>
+    <h2>Add New Install Job</h2>
     <div class="form-row">
         <div class="form-group">
             <label>Job Name *</label>
@@ -28919,7 +28357,7 @@ JOB_COSTING_TEMPLATE = '''
         </div>
     </div>
     <div style="display:flex;gap:10px;margin-top:8px;">
-        <button class="btn btn-blue" onclick="submitNewJob()">✓ Create Job</button>
+        <button class="btn btn-blue" onclick="submitNewJob()">Create Job</button>
         <button class="btn btn-gray" onclick="document.getElementById('add-job-modal').classList.remove('open')">Cancel</button>
     </div>
 </div>
@@ -28928,24 +28366,24 @@ JOB_COSTING_TEMPLATE = '''
 <!-- IMPORT PROPOSAL MODAL -->
 <div class="modal-overlay" id="proposal-modal" onclick="if(event.target===this)this.classList.remove('open')">
 <div class="modal-box">
-    <h2>📄 Import Proposal PDF</h2>
-    <p style="font-size:13px;color:#666;margin-bottom:14px;">Upload an Estimate Worksheet PDF to extract bid amounts, material budget, labor, days allotted, etc.</p>
+    <h2>Import Proposal PDF</h2>
+    <p style="font-size:13px;color:#475467;margin-bottom:14px;">Upload an Estimate Worksheet PDF to extract bid amounts, material budget, labor, days allotted, etc.</p>
     <div class="form-group">
         <label>Job</label>
         <select id="proposal-job-select" style="width:100%"></select>
     </div>
     <div class="upload-area" id="proposal-drop" onclick="document.getElementById('proposal-file-input').click()">
-        <div style="font-size:36px;margin-bottom:8px;">📁</div>
+        
         <p><strong>Click to select file</strong></p>
-        <p style="color:#999;font-size:12px;margin-top:4px;">PDF, PNG, JPG, JPEG screenshot — any format works</p>
-        <p id="proposal-file-name" style="color:#888;font-size:13px;margin-top:6px;">No file selected</p>
+        <p style="color:#667085;font-size:12px;margin-top:4px;">PDF, PNG, JPG, JPEG screenshot — any format works</p>
+        <p id="proposal-file-name" style="color:#667085;font-size:13px;margin-top:6px;">No file selected</p>
     </div>
     <input type="file" id="proposal-file-input" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tiff"
            style="display:none"
            onchange="document.getElementById('proposal-file-name').textContent=this.files[0]?this.files[0].name:'No file selected'">
     <div id="proposal-result" style="margin-top:12px;display:none;"></div>
     <div style="display:flex;gap:10px;margin-top:14px;">
-        <button class="btn btn-blue" onclick="uploadProposal()">📤 Import</button>
+        <button class="btn btn-blue" onclick="uploadProposal()">Import</button>
         <button class="btn btn-gray" onclick="document.getElementById('proposal-modal').classList.remove('open')">Cancel</button>
     </div>
 </div>
@@ -28954,7 +28392,7 @@ JOB_COSTING_TEMPLATE = '''
 <!-- MANUAL BUDGET MODAL -->
 <div class="modal-overlay" id="budget-modal" onclick="if(event.target===this)this.classList.remove('open')">
 <div class="modal-box">
-    <h2>✏️ Edit Job Budget</h2>
+    <h2>Edit Job Budget</h2>
     <input type="hidden" id="budget-job-id">
     <div class="form-row">
         <div class="form-group"><label>Proposal / Estimate #</label><input type="text" id="bgt-proposal-num"></div>
@@ -28981,7 +28419,7 @@ JOB_COSTING_TEMPLATE = '''
         <div class="form-group"><label>Asbuilt ($)</label><input type="number" id="bgt-asbuilt" step="0.01"></div>
     </div>
     <div style="display:flex;gap:10px;margin-top:8px;">
-        <button class="btn btn-green" onclick="saveBudget()">💾 Save</button>
+        <button class="btn btn-green" onclick="saveBudget()">Save</button>
         <button class="btn btn-gray" onclick="document.getElementById('budget-modal').classList.remove('open')">Cancel</button>
     </div>
 </div>
@@ -29140,8 +28578,8 @@ function renderJobCard(job) {
             <div class="progress-bar-wrap">
                 <div class="progress-bar-fill ${fillClass}" style="width:${pct}%"></div>
             </div>
-            <small style="color:#888">${pct.toFixed(1)}% of bid used (${invoiceCount} invoice${invoiceCount!==1?'s':''})</small>
-            ` : `<small style="color:#aaa;">No proposal imported yet — <a href="#" onclick="openProposalModal(${jobId});return false;">Import PDF</a> or <a href="#" onclick="openBudgetModal(${jobId});return false;">enter manually</a></small>`}
+            <small style="color:#667085">${pct.toFixed(1)}% of bid used (${invoiceCount} invoice${invoiceCount!==1?'s':''})</small>
+            ` : `<small style="color:#667085;">No proposal imported yet — <a href="#" onclick="openProposalModal(${jobId});return false;">Import PDF</a> or <a href="#" onclick="openBudgetModal(${jobId});return false;">enter manually</a></small>`}
 
             ${(matBudget+laborBudget+travelBudget+hotelBudget+subsBudget+rentalBudget+permitBudget) > 0 ? `
             <table class="breakdown-table" style="margin-top:12px;">
@@ -29159,10 +28597,10 @@ function renderJobCard(job) {
             ` : ''}
 
             <div class="actions-row">
-                <button class="btn btn-blue" onclick="showJobDetail(${jobId})">📋 View POs (${poList.length})</button>
-                <button class="btn btn-green" onclick="openProposalModal(${jobId})">📄 Import Proposal</button>
-                <button class="btn btn-gray" onclick="openBudgetModal(${jobId})">✏️ Edit Budget</button>
-                <a href="{{ url_for('install_scheduling') }}?job=${jobId}" class="btn btn-gray" style="text-decoration:none;">📅 Days (${daysUsed})</a>
+                <button class="btn btn-blue" onclick="showJobDetail(${jobId})">View POs (${poList.length})</button>
+                <button class="btn btn-green" onclick="openProposalModal(${jobId})">Import Proposal</button>
+                <button class="btn btn-gray" onclick="openBudgetModal(${jobId})">Edit Budget</button>
+                <a href="{{ url_for('install_scheduling') }}?job=${jobId}" class="btn btn-gray" style="text-decoration:none;">Days (${daysUsed})</a>
             </div>
         </div>
     </div>`;
@@ -29172,11 +28610,11 @@ function showJobDetail(jobId) {
     const job = installJobs.find(j => j[0] === jobId);
     if (!job) return;
     const modal = document.getElementById('detail-modal');
-    document.getElementById('detail-modal-title').textContent = '📋 ' + job[1];
+    document.getElementById('detail-modal-title').textContent = job[1];
     const poList = jobPOs[jobId] || [];
     let html = '';
     if (poList.length === 0) {
-        html = '<p style="color:#999;text-align:center;padding:20px;">No POs for this job yet.</p>';
+        html = '<p style="color:#667085;text-align:center;padding:20px;">No POs for this job yet.</p>';
     } else {
         html = '<div class="po-list">';
         poList.forEach(po => {
@@ -29194,12 +28632,12 @@ function showJobDetail(jobId) {
                     <strong>PO #${esc(poDisplay)}</strong>
                     <span class="tag ${tagClass}">${status}</span>
                 </div>
-                <div style="font-size:12px;color:#666;margin-top:4px;">Est: ${fmt(est)} | Invoiced: ${fmt(inv)} | Date: ${esc(date)}</div>`;
+                <div style="font-size:12px;color:#475467;margin-top:4px;">Est: ${fmt(est)} | Invoiced: ${fmt(inv)} | Date: ${esc(date)}</div>`;
             if (invoices.length > 0) {
                 html += '<div style="margin-top:6px;">';
                 invoices.forEach(inv => {
-                    html += `<div style="font-size:12px;background:#f0f8f0;border-radius:4px;padding:4px 8px;margin-top:3px;">
-                        📄 Invoice #${esc(inv[2]||'N/A')} — ${fmt(inv[3])} — ${inv[5]?inv[5].substring(0,10):'N/A'}
+                    html += `<div style="font-size:12px;background:#ECFDF3;border-radius:4px;padding:4px 8px;margin-top:3px;">
+                        Invoice #${esc(inv[2]||'N/A')} — ${fmt(inv[3])} — ${inv[5]?inv[5].substring(0,10):'N/A'}
                     </div>`;
                 });
                 html += '</div>';
@@ -29232,7 +28670,7 @@ function uploadProposal() {
     form.append('proposal_file', fileInput.files[0]);
 
     const resDiv = document.getElementById('proposal-result');
-    resDiv.innerHTML = '<p style="color:#2980b9;">⏳ Importing...</p>';
+    resDiv.innerHTML = '<p style="color:#1F3FBF;">Importing...</p>';
     resDiv.style.display = 'block';
 
     fetch('/job_costing/import_proposal', { method: 'POST', body: form })
@@ -29240,23 +28678,23 @@ function uploadProposal() {
     .then(data => {
         if (data.success) {
             const d = data.data;
-            resDiv.innerHTML = `<div style="background:#d5f5e3;border-radius:6px;padding:12px;font-size:13px;">
+            resDiv.innerHTML = `<div style="background:#ECFDF3;border-radius:6px;padding:12px;font-size:13px;">
                 <strong>✅ Imported!</strong><br>
                 Bid Amount: ${fmt(d.bid_amount)}<br>
                 Materials: ${fmt(d.materials_budget)} | Labor: ${fmt(d.labor_budget)}<br>
                 Travel: ${fmt(d.travel_budget)} | Hotel/Cash: ${fmt(d.hotel_cash_budget)}<br>
                 Permit: ${fmt(d.permit_budget)} | Days Allotted: ${d.days_allotted}<br>
                 ${d.proposal_number ? 'Proposal #: '+esc(d.proposal_number)+'<br>' : ''}
-                <button class="btn btn-blue" style="margin-top:8px;" onclick="location.reload()">🔄 Refresh</button>
+                <button class="btn btn-blue" style="margin-top:8px;" onclick="location.reload()">Refresh</button>
             </div>`;
         } else {
-            resDiv.innerHTML = `<div style="background:#fde;border-radius:6px;padding:12px;font-size:13px;color:#c0392b;">
+            resDiv.innerHTML = `<div style="background:#fde;border-radius:6px;padding:12px;font-size:13px;color:#B42318;">
                 ❌ ${esc(data.error)}
             </div>`;
         }
     })
     .catch(e => {
-        resDiv.innerHTML = `<div style="background:#fde;border-radius:6px;padding:12px;color:#c0392b;">Error: ${esc(e.message)}</div>`;
+        resDiv.innerHTML = `<div style="background:#fde;border-radius:6px;padding:12px;color:#B42318;">Error: ${esc(e.message)}</div>`;
     });
 }
 
@@ -29335,40 +28773,38 @@ renderJobs();
 
 INSTALL_SCHEDULING_TEMPLATE = '''
 <!DOCTYPE html>
-<html>
+<html lang="en" class="sx">
 <head>
     <title>Install Scheduling</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
-            --brand:         #2563EB;
-            --brand-dark:    #1D4ED8;
-            --brand-light:   #EFF6FF;
-            --brand-glow:    rgba(37,99,235,.3);
-            --se-green:      #2563EB;
-            --se-green-dark: #1D4ED8;
-            --se-bg:         #F8FAFC;
-            --se-border:     #E2E8F0;
-            --se-text:       #0F172A;
-            --se-muted:      #64748B;
-            --bg-page:       #F8FAFC;
+            --brand:         #1F3FBF;
+            --brand-dark:    #1F3FBF;
+            --brand-light:   #EEF2FD;
+            --brand-glow:    rgba(31,63,191,.18);
+            --se-green:      #1F3FBF;
+            --se-green-dark: #1F3FBF;
+            --se-bg:         #F7F8FA;
+            --se-border:     #E4E7EC;
+            --se-text:       #101828;
+            --se-muted:      #475467;
+            --bg-page:       #F7F8FA;
             --bg-card:       #FFFFFF;
-            --border:        #E2E8F0;
-            --text-primary:  #0F172A;
-            --text-secondary:#475569;
-            --text-muted:    #94A3B8;
+            --border:        #E4E7EC;
+            --text-primary:  #101828;
+            --text-secondary:#475467;
+            --text-muted:    #667085;
             --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
             --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
             --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
             --radius:        12px;
             --radius-sm:     8px;
         }
-        body { font-family: 'Inter', Arial, sans-serif; background: #f0f2f5; }
+        body { font-family: 'Inter', Arial, sans-serif; background: #F7F8FA; }
         .header {
-            background: linear-gradient(135deg, #145a32 0%, #1e8449 100%);
+            background: linear-gradient(135deg, #067647 0%, #067647 100%);
             color: white; padding: 16px 24px;
             display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         }
@@ -29386,42 +28822,42 @@ INSTALL_SCHEDULING_TEMPLATE = '''
             box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 24px;
         }
         .panel-header {
-            background: #eafaf1; padding: 14px 20px;
-            border-bottom: 1px solid #d0f0de;
+            background: #ECFDF3; padding: 14px 20px;
+            border-bottom: 1px solid #ECFDF3;
             display: flex; justify-content: space-between; align-items: center;
         }
-        .panel-header h2 { font-size: 17px; color: #145a32; }
+        .panel-header h2 { font-size: 17px; color: #067647; }
         .panel-body { padding: 20px; }
         .btn { padding: 8px 16px; border-radius: 5px; border: none; cursor: pointer; font-size: 13px; font-weight: bold; }
-        .btn-green { background: #1e8449; color: white; }
-        .btn-blue { background: #2980b9; color: white; }
-        .btn-gray { background: #6c757d; color: white; }
-        .btn-red { background: #c0392b; color: white; }
+        .btn-green { background: #1F3FBF; color: white; }
+        .btn-blue { background: #1F3FBF; color: white; }
+        .btn-gray { background: #475467; color: white; }
+        .btn-red { background: #B42318; color: white; }
         .btn:hover { opacity: 0.88; }
         .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
         .form-group { margin-bottom: 12px; }
-        .form-group label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+        .form-group label { display: block; font-size: 13px; color: #475467; margin-bottom: 4px; }
         .form-group input, .form-group select, .form-group textarea {
-            width: 100%; padding: 8px 10px; border: 1px solid #ccc;
+            width: 100%; padding: 8px 10px; border: 1px solid #D0D5DD;
             border-radius: 5px; font-size: 14px;
         }
         .schedule-table { width: 100%; border-collapse: collapse; font-size: 13px; }
         .schedule-table th {
-            background: #eafaf1; text-align: left; padding: 9px 12px;
-            border-bottom: 2px solid #c8e6c9; color: #145a32;
+            background: #ECFDF3; text-align: left; padding: 9px 12px;
+            border-bottom: 2px solid #ABEFC6; color: #067647;
         }
-        .schedule-table td { padding: 8px 12px; border-bottom: 1px solid #f0f0f0; vertical-align: middle; }
-        .schedule-table tr:hover td { background: #f9fdf9; }
+        .schedule-table td { padding: 8px 12px; border-bottom: 1px solid #F7F8FA; vertical-align: middle; }
+        .schedule-table tr:hover td { background: #ECFDF3; }
         .job-summary-grid {
             display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px;
         }
         .job-summary-card {
-            background: #f9fdf9; border-radius: 8px; border: 1px solid #d0f0de;
+            background: #ECFDF3; border-radius: 8px; border: 1px solid #ECFDF3;
             padding: 14px 16px;
         }
-        .job-summary-card h3 { font-size: 14px; color: #145a32; margin-bottom: 8px; }
+        .job-summary-card h3 { font-size: 14px; color: #067647; margin-bottom: 8px; }
         .days-badge {
-            display: inline-block; background: #1e8449; color: white;
+            display: inline-block; background: #067647; color: white;
             padding: 4px 12px; border-radius: 14px; font-size: 13px; font-weight: bold;
         }
         .modal-overlay {
@@ -29434,10 +28870,10 @@ INSTALL_SCHEDULING_TEMPLATE = '''
             background: white; border-radius: 10px; padding: 24px;
             width: 90%; max-width: 500px; max-height: 90vh; overflow-y: auto;
         }
-        .modal-box h2 { margin-bottom: 16px; color: #145a32; }
+        .modal-box h2 { margin-bottom: 16px; color: #067647; }
         .filter-bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
         .filter-bar select, .filter-bar input {
-            padding: 7px 12px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px;
+            padding: 7px 12px; border: 1px solid #D0D5DD; border-radius: 5px; font-size: 14px;
         }
         @media (max-width: 600px) {
             .form-row { grid-template-columns: 1fr; }
@@ -29480,36 +28916,29 @@ INSTALL_SCHEDULING_TEMPLATE = '''
     </script>
 </head>
 <body>
-<div class="header">
-    <h1>📅 Install Scheduling</h1>
-    <div class="header-nav">
-        <button onclick="document.getElementById('add-entry-modal').classList.add('open')">➕ Log Day</button>
-        <a href="{{ url_for('job_costing') }}">💰 Job Costing</a>
-        <a href="{{ url_for('dashboard') }}">← Dashboard</a>
-    </div>
-</div>
+{% call topbar('Install Scheduling') %}<a class="btn" href="{{ url_for('job_costing') }}">Job Costing</a><button class="btn btn-primary" onclick="document.getElementById('add-entry-modal').classList.add('open')">Log Day</button>{% endcall %}
 
 <div class="page-body">
 
 <!-- Job Days Summary -->
 <div class="panel">
     <div class="panel-header">
-        <h2>📊 Days Per Job Summary</h2>
+        <h2>Days Per Job Summary</h2>
     </div>
     <div class="panel-body">
         <div class="job-summary-grid" id="job-summary-grid">
             {% for job in install_jobs %}
             {% set jdays = days_summary.get(job[0], {'days': 0, 'hours': 0}) %}
             <div class="job-summary-card">
-                <h3>{{ job[1] }}{% if job[4] %} <span style="color:#1e8449;font-size:11px;">● Active</span>{% endif %}</h3>
+                <h3>{{ job[1] }}{% if job[4] %} <span style="color:#067647;font-size:11px;">● Active</span>{% endif %}</h3>
                 {% if job[4] %}
-                <div style="font-size:12px;color:#888;margin-bottom:8px;">Code: {{ job[4] or '—' }} | {{ job[2] }}</div>
+                <div style="font-size:12px;color:#667085;margin-bottom:8px;">Code: {{ job[4] or '—' }} | {{ job[2] }}</div>
                 {% else %}
-                <div style="font-size:12px;color:#888;margin-bottom:8px;">{{ job[2] }}</div>
+                <div style="font-size:12px;color:#667085;margin-bottom:8px;">{{ job[2] }}</div>
                 {% endif %}
                 <span class="days-badge">{{ jdays.days }} day{% if jdays.days != 1 %}s{% endif %}</span>
-                <span style="font-size:12px;color:#1a5276;margin-left:8px;font-weight:600">${{ "{:,.0f}".format(jdays.days * 1850) }}</span>
-                <span style="font-size:11px;color:#888;"> @ $1,850/day</span>
+                <span style="font-size:12px;color:#1F3FBF;margin-left:8px;font-weight:600">${{ "{:,.0f}".format(jdays.days * 1850) }}</span>
+                <span style="font-size:11px;color:#667085;"> @ $1,850/day</span>
                 <div style="margin-top:10px;">
                     <button class="btn btn-green" style="font-size:12px;padding:5px 10px;"
                             onclick="openAddModal({{ job[0] }}, '{{ job[1]|replace("'", "\\'") }}')">+ Log Day</button>
@@ -29518,7 +28947,7 @@ INSTALL_SCHEDULING_TEMPLATE = '''
                 </div>
             </div>
             {% else %}
-            <p style="color:#999;grid-column:1/-1;text-align:center;padding:30px;">No install jobs found. <a href="{{ url_for('job_costing') }}">Add jobs in Job Costing</a>.</p>
+            <p style="color:#667085;grid-column:1/-1;text-align:center;padding:30px;">No install jobs found. <a href="{{ url_for('job_costing') }}">Add jobs in Job Costing</a>.</p>
             {% endfor %}
         </div>
     </div>
@@ -29527,8 +28956,8 @@ INSTALL_SCHEDULING_TEMPLATE = '''
 <!-- Schedule Entries Log -->
 <div class="panel">
     <div class="panel-header">
-        <h2>📋 Schedule Log</h2>
-        <button class="btn btn-green" onclick="document.getElementById('add-entry-modal').classList.add('open')">➕ Log Day</button>
+        <h2>Schedule Log</h2>
+        <button class="btn btn-green" onclick="document.getElementById('add-entry-modal').classList.add('open')">Log Day</button>
     </div>
     <div class="panel-body">
         <div class="filter-bar">
@@ -29558,18 +28987,18 @@ INSTALL_SCHEDULING_TEMPLATE = '''
                 {% for entry in schedules %}
                 <tr data-job="{{ entry[1] }}" data-month="{{ entry[2][:7] if entry[2] else '' }}">
                     <td>{{ entry[2] or '—' }}</td>
-                    <td>{{ entry[7] }}{% if entry[8] %} <small style="color:#888;">[{{ entry[8] }}]</small>{% endif %}</td>
+                    <td>{{ entry[7] }}{% if entry[8] %} <small style="color:#667085;">[{{ entry[8] }}]</small>{% endif %}</td>
                     <td>{{ entry[3] or '—' }}</td>
-                    <td style="font-weight:500;color:#1a5276">$1,850</td>
+                    <td style="font-weight:500;color:#1F3FBF">$1,850</td>
                     <td>{{ entry[4] or '—' }}</td>
                     <td>{{ entry[6] or '—' }}</td>
                     <td>
                         <button class="btn btn-red" style="font-size:11px;padding:3px 8px;"
-                                onclick="deleteEntry({{ entry[0] }}, this)">🗑️ Delete</button>
+                                onclick="deleteEntry({{ entry[0] }}, this)">Delete</button>
                     </td>
                 </tr>
                 {% else %}
-                <tr id="no-entries-row"><td colspan="7" style="text-align:center;color:#999;padding:30px;">No schedule entries yet. Click "Log Day" to add one.</td></tr>
+                <tr id="no-entries-row"><td colspan="7" style="text-align:center;color:#667085;padding:30px;">No schedule entries yet. Click "Log Day" to add one.</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
@@ -29582,7 +29011,7 @@ INSTALL_SCHEDULING_TEMPLATE = '''
 <!-- ADD ENTRY MODAL -->
 <div class="modal-overlay" id="add-entry-modal" onclick="if(event.target===this)this.classList.remove('open')">
 <div class="modal-box">
-    <h2>➕ Log Day on Job</h2>
+    <h2>Log Day on Job</h2>
     <div class="form-group">
         <label>Job *</label>
         <select id="entry-job-id" style="width:100%">
@@ -29592,7 +29021,7 @@ INSTALL_SCHEDULING_TEMPLATE = '''
             {% endfor %}
         </select>
     </div>
-    <p style="font-size:13px;color:#555;margin-bottom:14px;">Each day logged = 1 full day @ <strong>$1,850</strong>.</p>
+    <p style="font-size:13px;color:#475467;margin-bottom:14px;">Each day logged = 1 full day @ <strong>$1,850</strong>.</p>
     <div class="form-row">
         <div class="form-group">
             <label>Date *</label>
@@ -29608,7 +29037,7 @@ INSTALL_SCHEDULING_TEMPLATE = '''
         <textarea id="entry-notes" rows="3" placeholder="What was accomplished today?"></textarea>
     </div>
     <div style="display:flex;gap:10px;margin-top:8px;">
-        <button class="btn btn-green" onclick="saveEntry()">💾 Save Day ($1,850)</button>
+        <button class="btn btn-green" onclick="saveEntry()">Save Day ($1,850)</button>
         <button class="btn btn-gray" onclick="document.getElementById('add-entry-modal').classList.remove('open')">Cancel</button>
     </div>
 </div>
@@ -29707,96 +29136,90 @@ if (jobParam) {
 _INST_CSS = """
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f0f2f5;color:#111827}
-.top-bar{background:#1a3c5e;color:white;padding:12px 24px;display:flex;align-items:center;justify-content:flex-start;position:sticky;top:0;z-index:200;gap:12px;flex-wrap:wrap}
-.top-bar h1{font-size:18px;font-weight:700;white-space:nowrap}
-.top-bar nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
-.top-bar nav a{color:rgba(255,255,255,.85);text-decoration:none;padding:6px 12px;border-radius:5px;font-size:13px;transition:background .2s}
-.top-bar nav a:hover{background:rgba(255,255,255,.15);color:white}
-.top-bar nav a.active{background:rgba(255,255,255,.2);color:white;font-weight:600}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F7F8FA;color:#101828}
 .page{max-width:1380px;margin:0 auto;padding:20px}
 .stats-row{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
 .stat-card{background:white;border-radius:10px;padding:18px 20px;box-shadow:0 1px 6px rgba(0,0,0,.07)}
-.stat-label{font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px}
-.stat-value{font-size:28px;font-weight:700;color:#1a3c5e;line-height:1}
-.stat-sub{font-size:12px;color:#9ca3af;margin-top:4px}
+.stat-label{font-size:11px;color:#475467;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px}
+.stat-value{font-size:28px;font-weight:700;color:#101828;line-height:1}
+.stat-sub{font-size:12px;color:#667085;margin-top:4px}
 .card{background:white;border-radius:10px;padding:20px;box-shadow:0 1px 6px rgba(0,0,0,.07);margin-bottom:16px}
-.card-title{font-size:15px;font-weight:700;color:#1a3c5e;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.card-title{font-size:15px;font-weight:700;color:#101828;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .section-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px}
-.section-hdr h2{font-size:17px;font-weight:700;color:#1a3c5e}
+.section-hdr h2{font-size:17px;font-weight:700;color:#101828}
 .btn{display:inline-flex;align-items:center;gap:5px;padding:7px 15px;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;border:none;text-decoration:none;transition:all .15s;white-space:nowrap}
-.btn-primary{background:#1a3c5e;color:white}.btn-primary:hover{background:#0f2a45}
-.btn-secondary{background:#e5e7eb;color:#374151}.btn-secondary:hover{background:#d1d5db}
-.btn-success{background:#059669;color:white}.btn-success:hover{background:#047857}
-.btn-danger{background:#dc2626;color:white}.btn-danger:hover{background:#b91c1c}
-.btn-voice{background:#7c3aed;color:white}.btn-voice:hover{background:#6d28d9}
-.btn-print{background:#0891b2;color:white}.btn-print:hover{background:#0e7490}
+.btn-primary{background:#1F3FBF;color:white}.btn-primary:hover{background:#18329B}
+.btn-secondary{background:#E4E7EC;color:#344054}.btn-secondary:hover{background:#D0D5DD}
+.btn-success{background:#1F3FBF;color:white}.btn-success:hover{background:#1F3FBF}
+.btn-danger{background:#B42318;color:white}.btn-danger:hover{background:#B42318}
+.btn-voice{background:#1F3FBF;color:white}.btn-voice:hover{background:#18329B}
+.btn-print{background:#1F3FBF;color:white}.btn-print:hover{background:#18329B}
 .btn-sm{padding:5px 10px;font-size:12px}
 .badge{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
-.badge-planning{background:#dbeafe;color:#1d4ed8}.badge-active{background:#d1fae5;color:#065f46}
-.badge-on_hold{background:#fef3c7;color:#92400e}.badge-complete{background:#f3f4f6;color:#374151}
-.badge-cancelled{background:#fee2e2;color:#b91c1c}.badge-draft{background:#e5e7eb;color:#374151}
-.badge-pending_approval{background:#fef3c7;color:#92400e}.badge-approved{background:#d1fae5;color:#065f46}
-.badge-rejected{background:#fee2e2;color:#b91c1c}.badge-no_approval_needed{background:#ede9fe;color:#5b21b6}
-.badge-open{background:#dbeafe;color:#1d4ed8}.badge-answered{background:#d1fae5;color:#065f46}
-.badge-closed{background:#f3f4f6;color:#374151}
-input,select,textarea{padding:8px 11px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;color:#111827;width:100%;font-family:inherit}
-input:focus,select:focus,textarea:focus{outline:none;border-color:#1a3c5e;box-shadow:0 0 0 3px rgba(26,60,94,.1)}
+.badge-planning{background:#EEF2FD;color:#1F3FBF}.badge-active{background:#ECFDF3;color:#067647}
+.badge-on_hold{background:#FFFAEB;color:#B54708}.badge-complete{background:#F7F8FA;color:#344054}
+.badge-cancelled{background:#FEF3F2;color:#B42318}.badge-draft{background:#E4E7EC;color:#344054}
+.badge-pending_approval{background:#FFFAEB;color:#B54708}.badge-approved{background:#ECFDF3;color:#067647}
+.badge-rejected{background:#FEF3F2;color:#B42318}.badge-no_approval_needed{background:#EEF2FD;color:#18329B}
+.badge-open{background:#EEF2FD;color:#1F3FBF}.badge-answered{background:#ECFDF3;color:#067647}
+.badge-closed{background:#F7F8FA;color:#344054}
+input,select,textarea{padding:8px 11px;border:1px solid #D0D5DD;border-radius:6px;font-size:14px;color:#101828;width:100%;font-family:inherit}
+input:focus,select:focus,textarea:focus{outline:none;border-color:#1F3FBF;box-shadow:0 0 0 3px rgba(26,60,94,.1)}
 textarea{resize:vertical;min-height:80px}
-label{font-size:13px;font-weight:500;color:#374151;display:block;margin-bottom:3px}
+label{font-size:13px;font-weight:500;color:#344054;display:block;margin-bottom:3px}
 .form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:11px;margin-bottom:11px}
 .form-group{display:flex;flex-direction:column;gap:3px}
 table{width:100%;border-collapse:collapse}
-th{text-align:left;padding:9px 12px;background:#f9fafb;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid #e5e7eb}
-td{padding:9px 12px;border-bottom:1px solid #f3f4f6;font-size:13px;vertical-align:middle}
+th{text-align:left;padding:9px 12px;background:#F7F8FA;font-size:11px;font-weight:700;color:#475467;text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid #E4E7EC}
+td{padding:9px 12px;border-bottom:1px solid #F7F8FA;font-size:13px;vertical-align:middle}
 tr:last-child td{border-bottom:none}
-tr:hover td{background:#fafafa}
+tr:hover td{background:#F7F8FA}
 .modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;align-items:center;justify-content:center;padding:16px}
 .modal-overlay.open{display:flex}
 .modal{background:white;border-radius:12px;padding:26px;width:100%;max-width:600px;max-height:90vh;overflow-y:auto;position:relative}
-.modal h3{font-size:17px;font-weight:700;margin-bottom:18px;color:#1a3c5e}
-.modal-close{position:absolute;top:14px;right:18px;background:none;border:none;font-size:22px;cursor:pointer;color:#9ca3af;line-height:1}
+.modal h3{font-size:17px;font-weight:700;margin-bottom:18px;color:#101828}
+.modal-close{position:absolute;top:14px;right:18px;background:none;border:none;font-size:22px;cursor:pointer;color:#667085;line-height:1}
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
-.metric-card{background:#f9fafb;border-radius:8px;padding:14px;border-left:3px solid #1a3c5e}
-.metric-card.green{border-left-color:#059669}.metric-card.amber{border-left-color:#f59e0b}.metric-card.red{border-left-color:#dc2626}.metric-card.purple{border-left-color:#7c3aed}
-.metric-label{font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
-.metric-value{font-size:22px;font-weight:700;color:#1a3c5e;line-height:1}
-.metric-card.green .metric-value{color:#059669}.metric-card.amber .metric-value{color:#b45309}.metric-card.red .metric-value{color:#dc2626}.metric-card.purple .metric-value{color:#7c3aed}
-.metric-sub{font-size:12px;color:#9ca3af;margin-top:3px}
+.metric-card{background:#F7F8FA;border-radius:8px;padding:14px;border-left:3px solid #1F3FBF}
+.metric-card.green{border-left-color:#067647}.metric-card.amber{border-left-color:#f59e0b}.metric-card.red{border-left-color:#B42318}.metric-card.purple{border-left-color:#1F3FBF}
+.metric-label{font-size:11px;color:#475467;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.metric-value{font-size:22px;font-weight:700;color:#101828;line-height:1}
+.metric-card.green .metric-value{color:#067647}.metric-card.amber .metric-value{color:#B54708}.metric-card.red .metric-value{color:#B42318}.metric-card.purple .metric-value{color:#1F3FBF}
+.metric-sub{font-size:12px;color:#667085;margin-top:3px}
 .progress-wrap{display:flex;align-items:center;gap:8px;margin-top:6px}
-.progress-bar{flex:1;height:7px;background:#e5e7eb;border-radius:4px;overflow:hidden}
+.progress-bar{flex:1;height:7px;background:#E4E7EC;border-radius:4px;overflow:hidden}
 .progress-fill{height:100%;border-radius:4px;transition:width .4s}
-.fill-ok{background:#059669}.fill-warn{background:#f59e0b}.fill-over{background:#dc2626}.fill-blue{background:#1a3c5e}.fill-purple{background:#7c3aed}
+.fill-ok{background:#067647}.fill-warn{background:#f59e0b}.fill-over{background:#B42318}.fill-blue{background:#1F3FBF}.fill-purple{background:#1F3FBF}
 .tabs{display:flex;background:white;border-radius:10px;margin-bottom:18px;overflow:hidden;box-shadow:0 1px 6px rgba(0,0,0,.07);overflow-x:auto}
-.tab{padding:12px 14px;text-align:center;cursor:pointer;font-size:13px;font-weight:500;color:#6b7280;border-bottom:3px solid transparent;transition:all .15s;border:none;background:none;white-space:nowrap;flex-shrink:0}
-.tab:hover{background:#f9fafb;color:#1a3c5e}.tab.active{color:#1a3c5e;border-bottom-color:#1a3c5e;background:#f0f4f8;font-weight:700}
+.tab{padding:12px 14px;text-align:center;cursor:pointer;font-size:13px;font-weight:500;color:#475467;border-bottom:3px solid transparent;transition:all .15s;border:none;background:none;white-space:nowrap;flex-shrink:0}
+.tab:hover{background:#F7F8FA;color:#101828}.tab.active{color:#101828;border-bottom-color:#1F3FBF;background:#EEF2FD;font-weight:700}
 .tab-content{display:none}.tab-content.active{display:block}
 .kv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}
-.kv-item .kv-label{font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px}
-.kv-item .kv-val{font-size:14px;font-weight:500;color:#111827}
+.kv-item .kv-label{font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px}
+.kv-item .kv-val{font-size:14px;font-weight:500;color:#101828}
 .budget-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
-.bi{background:#f9fafb;border-radius:8px;padding:12px}
-.bi-label{font-size:10px;color:#6b7280;text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px}
-.bi-budget{font-size:15px;font-weight:700;color:#1a3c5e}
-.bi-actual{font-size:12px;color:#6b7280;margin-top:2px}
-.bi-bar{height:4px;background:#e5e7eb;border-radius:2px;margin-top:6px;overflow:hidden}
+.bi{background:#F7F8FA;border-radius:8px;padding:12px}
+.bi-label{font-size:10px;color:#475467;text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px}
+.bi-budget{font-size:15px;font-weight:700;color:#101828}
+.bi-actual{font-size:12px;color:#475467;margin-top:2px}
+.bi-bar{height:4px;background:#E4E7EC;border-radius:2px;margin-top:6px;overflow:hidden}
 .bi-fill{height:100%;border-radius:2px}
-.voice-rec{background:#f5f3ff;border:2px dashed #7c3aed;border-radius:10px;padding:18px;text-align:center;margin-bottom:14px}
-.voice-btn{width:60px;height:60px;border-radius:50%;background:#7c3aed;margin:0 auto 10px;display:flex;align-items:center;justify-content:center;font-size:26px;cursor:pointer;transition:all .2s;border:none;color:white}
-.voice-btn.recording{animation:pulse 1s infinite;background:#dc2626}
+.voice-rec{background:#EEF2FD;border:2px dashed #1F3FBF;border-radius:10px;padding:18px;text-align:center;margin-bottom:14px}
+.voice-btn{width:60px;height:60px;border-radius:50%;background:#1F3FBF;margin:0 auto 10px;display:flex;align-items:center;justify-content:center;font-size:26px;cursor:pointer;transition:all .2s;border:none;color:white}
+.voice-btn.recording{animation:pulse 1s infinite;background:#B42318}
 @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.1)}}
-.voice-status{font-size:13px;color:#7c3aed;font-weight:500}
-.upload-zone{border:2px dashed #d1d5db;border-radius:10px;padding:36px;text-align:center;cursor:pointer;transition:all .2s;background:#fafafa}
-.upload-zone:hover,.upload-zone.dragover{border-color:#1a3c5e;background:#f0f4f8}
-.plan-card{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-radius:8px;background:#f9fafb;margin-bottom:8px;gap:12px;flex-wrap:wrap}
+.voice-status{font-size:13px;color:#1F3FBF;font-weight:500}
+.upload-zone{border:2px dashed #D0D5DD;border-radius:10px;padding:36px;text-align:center;cursor:pointer;transition:all .2s;background:#F7F8FA}
+.upload-zone:hover,.upload-zone.dragover{border-color:#1F3FBF;background:#EEF2FD}
+.plan-card{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-radius:8px;background:#F7F8FA;margin-bottom:8px;gap:12px;flex-wrap:wrap}
 .plan-name{font-weight:500;font-size:14px}
-.plan-meta{font-size:12px;color:#9ca3af;margin-top:2px}
-.current-tag{background:#d1fae5;color:#065f46;padding:2px 7px;border-radius:10px;font-size:11px;font-weight:600;margin-left:6px}
-.rfi-item{padding:12px;border-radius:8px;background:#f9fafb;margin-bottom:8px;display:flex;gap:12px}
-.rfi-num{font-size:11px;color:#9ca3af;font-weight:700;min-width:52px}
+.plan-meta{font-size:12px;color:#667085;margin-top:2px}
+.current-tag{background:#ECFDF3;color:#067647;padding:2px 7px;border-radius:10px;font-size:11px;font-weight:600;margin-left:6px}
+.rfi-item{padding:12px;border-radius:8px;background:#F7F8FA;margin-bottom:8px;display:flex;gap:12px}
+.rfi-num{font-size:11px;color:#667085;font-weight:700;min-width:52px}
 .rfi-content{flex:1}
-.totals-bar{display:flex;gap:14px;flex-wrap:wrap;background:#f9fafb;border-radius:8px;padding:12px 14px;margin-bottom:14px}
-.t-item{font-size:13px;color:#6b7280}.t-item strong{color:#1a3c5e}
+.totals-bar{display:flex;gap:14px;flex-wrap:wrap;background:#F7F8FA;border-radius:8px;padding:12px 14px;margin-bottom:14px}
+.t-item{font-size:13px;color:#475467}.t-item strong{color:#101828}
 @media(max-width:768px){
   .stats-row{grid-template-columns:1fr 1fr}
   .metric-grid{grid-template-columns:1fr 1fr}
@@ -29807,7 +29230,7 @@ tr:hover td{background:#fafafa}
   .no-print,.top-bar nav,.btn,.tabs,.modal-overlay{display:none!important}
   .tab-content{display:block!important}
   body{background:white}
-  .card{box-shadow:none;border:1px solid #e5e7eb;margin-bottom:8px}
+  .card{box-shadow:none;border:1px solid #E4E7EC;margin-bottom:8px}
   .page{padding:0}
 }
 </style>
@@ -29816,32 +29239,32 @@ tr:hover td{background:#fafafa}
 # ── Hub ──────────────────────────────────────────────────────────────────────
 
 INSTALLATION_HUB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Installation Management</title>
 <style>
-.search-bar{display:flex;align-items:center;gap:10px;padding:12px 20px;background:white;border-bottom:1px solid #e5e7eb;position:sticky;top:52px;z-index:90}
-.search-bar input{flex:1;border:1px solid #d1d5db;border-radius:8px;padding:8px 14px;font-size:14px;max-width:400px}
-.search-bar input:focus{outline:none;border-color:#1a3c5e;box-shadow:0 0 0 3px rgba(26,60,94,.1)}
+.search-bar{display:flex;align-items:center;gap:10px;padding:12px 20px;background:white;border-bottom:1px solid #E4E7EC;position:sticky;top:52px;z-index:90}
+.search-bar input{flex:1;border:1px solid #D0D5DD;border-radius:8px;padding:8px 14px;font-size:14px;max-width:400px}
+.search-bar input:focus{outline:none;border-color:#1F3FBF;box-shadow:0 0 0 3px rgba(26,60,94,.1)}
 .job-grid{display:grid;gap:10px;padding:12px 20px}
-.job-card{background:white;border:1px solid #e5e7eb;border-radius:10px;padding:16px 20px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;transition:box-shadow .15s}
-.job-card:hover{box-shadow:0 4px 16px rgba(0,0,0,.08);border-color:#c7d2fe}
+.job-card{background:white;border:1px solid #E4E7EC;border-radius:10px;padding:16px 20px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;transition:box-shadow .15s}
+.job-card:hover{box-shadow:0 4px 16px rgba(0,0,0,.08);border-color:#C7D3F7}
 .job-card.inactive-card{opacity:.6}
-.jc-name{font-size:15px;font-weight:700;color:#1a3c5e}
-.jc-meta{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:#6b7280;margin:5px 0}
-.prop-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #e5e7eb;background:#f9fafb;color:#374151;text-decoration:none}
-.prop-chip:hover{border-color:#1a3c5e}
-.prop-chip.chip-approved{background:#d1fae5;color:#065f46;border-color:#6ee7b7}
-.prop-chip.chip-sent{background:#dbeafe;color:#1d4ed8;border-color:#bfdbfe}
-.prop-chip.chip-rejected{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+.jc-name{font-size:15px;font-weight:700;color:#101828}
+.jc-meta{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:#475467;margin:5px 0}
+.prop-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #E4E7EC;background:#F7F8FA;color:#344054;text-decoration:none}
+.prop-chip:hover{border-color:#1F3FBF}
+.prop-chip.chip-approved{background:#ECFDF3;color:#067647;border-color:#ABEFC6}
+.prop-chip.chip-sent{background:#EEF2FD;color:#1F3FBF;border-color:#C7D3F7}
+.prop-chip.chip-rejected{background:#FEF3F2;color:#B42318;border-color:#FECDCA}
 .standalone-section{padding:0 20px 20px}
-.standalone-hdr{font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.6px;margin:20px 0 8px;display:flex;align-items:center;gap:8px}
-.sa-card{background:white;border:1px solid #e5e7eb;border-radius:8px;padding:11px 16px;display:flex;align-items:center;gap:12px;margin-bottom:6px;transition:all .15s}
-.sa-card:hover{border-color:#1a3c5e;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.standalone-hdr{font-size:12px;font-weight:700;color:#475467;text-transform:uppercase;letter-spacing:.6px;margin:20px 0 8px;display:flex;align-items:center;gap:8px}
+.sa-card{background:white;border:1px solid #E4E7EC;border-radius:8px;padding:11px 16px;display:flex;align-items:center;gap:12px;margin-bottom:6px;transition:all .15s}
+.sa-card:hover{border-color:#1F3FBF;box-shadow:0 2px 8px rgba(0,0,0,.06)}
 .sa-card-link{text-decoration:none;color:inherit;display:flex;align-items:center;gap:12px;flex:1;min-width:0}
-.sa-po{font-size:12px;font-weight:800;color:#1a3c5e;min-width:100px}
+.sa-po{font-size:12px;font-weight:800;color:#101828;min-width:100px}
 .sa-name{font-size:13px;font-weight:600;flex:1}
-.sa-total{font-size:14px;font-weight:700;color:#059669}
+.sa-total{font-size:14px;font-weight:700;color:#067647}
 </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -29879,35 +29302,22 @@ INSTALLATION_HUB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
     </script>
 </head>
 <body>
-<div class="top-bar">
-  <h1>🏗️ Installation</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#8592; Back</button>
-    <a href="/installation" class="active">Jobs</a>
-    <a href="/installation/schedule">📅 Schedule</a>
-    <a href="/installation/crews">👷 Crews</a>
-    <a href="/installation/rate-card">📋 Expense Catalog</a>
-    <a href="/installation/vendor-invoices">📄 Vendor Invoices</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-  <button onclick="openHubLogoModal()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#128444; Company Logo</button>
-  <button onclick="openCreateJobModal()" class="btn btn-primary" style="white-space:nowrap;flex-shrink:0">&#43; Create Job</button>
-</div>
+{% call install_bar('Installation', 'jobs') %}<button onclick="openHubLogoModal()" class="btn">Company Logo</button><button onclick="openCreateJobModal()" class="btn btn-primary">Create Job</button>{% endcall %}
 
 <!-- Create Job CTA -->
-<div style="background:linear-gradient(135deg,#1a3c5e 0%,#2563eb 100%);padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap">
+<div style="background:linear-gradient(135deg,#1F3FBF 0%,#1F3FBF 100%);padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap">
   <div>
     <div style="color:rgba(255,255,255,.7);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;margin-bottom:3px">Get started</div>
     <div style="color:white;font-size:18px;font-weight:800">Create a job, then add proposals inside it</div>
   </div>
-  <button onclick="openCreateJobModal()" style="display:inline-flex;align-items:center;gap:8px;background:white;color:#1a3c5e;font-size:15px;font-weight:800;padding:12px 24px;border-radius:10px;border:none;cursor:pointer;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:transform .1s" onmouseover="this.style.transform='scale(1.03)'" onmouseout="this.style.transform='scale(1)'">
+  <button onclick="openCreateJobModal()" style="display:inline-flex;align-items:center;gap:8px;background:white;color:#101828;font-size:15px;font-weight:500;padding:12px 24px;border-radius:10px;border:none;cursor:pointer;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:transform .1s" onmouseover="this.style.transform='scale(1.03)'" onmouseout="this.style.transform='scale(1)'">
     &#43; Create Job
   </button>
 </div>
 
 <div class="search-bar">
-  <input type="text" id="search-input" placeholder="🔍  Search jobs, clients, addresses…" oninput="filterCards()">
-  <span style="font-size:13px;color:#6b7280" id="search-count">{{ jobs|length }} jobs</span>
+  <input type="text" id="search-input" placeholder="Search jobs, clients, addresses…" oninput="filterCards()">
+  <span style="font-size:13px;color:#475467" id="search-count">{{ jobs|length }} jobs</span>
 </div>
 
 <div class="page" style="padding-top:0">
@@ -29926,13 +29336,13 @@ INSTALLATION_HUB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;flex-wrap:wrap">
         <span class="jc-name">{{ j.job_name }}</span>
         <span class="badge badge-{{ j.inst_status or 'planning' }}">{{ (j.inst_status or 'planning').replace('_',' ') }}</span>
-        {% if j.job_po_prefix %}<span style="font-size:11px;font-weight:700;color:#9ca3af;background:#f3f4f6;padding:2px 8px;border-radius:4px;letter-spacing:.4px">{{ j.job_po_prefix }}</span>{% endif %}
+        {% if j.job_po_prefix %}<span style="font-size:11px;font-weight:700;color:#667085;background:#F7F8FA;padding:2px 8px;border-radius:4px;letter-spacing:.4px">{{ j.job_po_prefix }}</span>{% endif %}
       </div>
       <div class="jc-meta">
-        {% if j.client_name %}<span>👤 {{ j.client_name }}</span>{% endif %}
-        {% if j.project_address %}<span>📍 {{ j.project_address[:50] }}{% if j.project_address|length > 50 %}…{% endif %}</span>{% endif %}
+        {% if j.client_name %}<span>{{ j.client_name }}</span>{% endif %}
+        {% if j.project_address %}<span>{{ j.project_address[:50] }}{% if j.project_address|length > 50 %}…{% endif %}</span>{% endif %}
         <span>{{ j.year }}</span>
-        {% if j.days_on_job %}<span>⏱ {{ j.days_on_job }} days</span>{% endif %}
+        {% if j.days_on_job %}<span>{{ j.days_on_job }} days</span>{% endif %}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
         {% for p in j.proposals %}
@@ -29940,19 +29350,19 @@ INSTALLATION_HUB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
           {{ p.po_number or p.proposal_number or 'DRAFT' }} · ${{ "{:,.0f}".format(p.total_amount or 0) }}
         </a>
         {% endfor %}
-        {% if not j.proposals %}<span style="font-size:12px;color:#d1d5db">No proposals yet</span>{% endif %}
+        {% if not j.proposals %}<span style="font-size:12px;color:#D0D5DD">No proposals yet</span>{% endif %}
       </div>
     </div>
     <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;min-width:100px">
       <a href="/installation/job/{{ j.id }}" class="btn btn-primary btn-sm">Open →</a>
-      <a href="/installation/job/{{ j.id }}?tab=site-plans" class="btn btn-secondary btn-sm" style="font-size:11px">🗺 Plans</a>
+      <a href="/installation/job/{{ j.id }}?tab=site-plans" class="btn btn-secondary btn-sm" style="font-size:11px">Plans</a>
     </div>
   </div>
   {% endfor %}
   </div>
   {% else %}
-  <div style="text-align:center;padding:60px 20px;color:#9ca3af">
-    <div style="font-size:48px;margin-bottom:12px">🏗️</div>
+  <div style="text-align:center;padding:60px 20px;color:#667085">
+    
     <p style="font-weight:600;font-size:16px;margin-bottom:6px">No installation jobs yet</p>
     <p>Click <strong>+ New Proposal</strong> to get started with a standalone proposal, or add jobs via Job Management.</p>
   </div>
@@ -30057,26 +29467,26 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeCreateJobModal
 <!-- Create Job Modal -->
 <div id="create-job-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;align-items:center;justify-content:center">
   <div style="background:white;border-radius:12px;width:440px;max-width:95vw;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-    <div style="background:#1a3c5e;color:white;padding:16px 20px;display:flex;align-items:center;justify-content:space-between">
+    <div style="background:#1F3FBF;color:white;padding:16px 20px;display:flex;align-items:center;justify-content:space-between">
       <span style="font-weight:800;font-size:16px">&#43; Create New Job</span>
       <button onclick="closeCreateJobModal()" style="background:none;border:none;color:white;font-size:22px;cursor:pointer;line-height:1">&times;</button>
     </div>
     <div style="padding:22px 24px">
       <div style="margin-bottom:14px">
-        <label style="display:block;font-size:11px;font-weight:800;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Job Name *</label>
+        <label style="display:block;font-size:11px;font-weight:800;color:#475467;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Job Name *</label>
         <input id="cj-name" type="text" placeholder="e.g. Verona Walk Phase 3" onkeydown="if(event.key==='Enter')submitCreateJob()"
-          style="width:100%;border:1px solid #d1d5db;border-radius:7px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box">
+          style="width:100%;border:1px solid #D0D5DD;border-radius:7px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box">
       </div>
       <div style="margin-bottom:14px">
-        <label style="display:block;font-size:11px;font-weight:800;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Year *</label>
+        <label style="display:block;font-size:11px;font-weight:800;color:#475467;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Year *</label>
         <input id="cj-year" type="number"
-          style="width:160px;border:1px solid #d1d5db;border-radius:7px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box">
+          style="width:160px;border:1px solid #D0D5DD;border-radius:7px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box">
       </div>
-      <div id="cj-err" style="color:#dc2626;font-size:13px;min-height:18px;margin-bottom:4px"></div>
+      <div id="cj-err" style="color:#B42318;font-size:13px;min-height:18px;margin-bottom:4px"></div>
     </div>
     <div style="padding:12px 24px 20px;display:flex;gap:8px;justify-content:flex-end">
-      <button onclick="closeCreateJobModal()" style="padding:9px 18px;border:1px solid #d1d5db;background:white;border-radius:7px;cursor:pointer;font-size:13px;font-family:inherit">Cancel</button>
-      <button id="cj-submit" onclick="submitCreateJob()" style="padding:9px 22px;border:none;background:#1a3c5e;color:white;border-radius:7px;cursor:pointer;font-weight:700;font-size:14px;font-family:inherit">Create Job</button>
+      <button onclick="closeCreateJobModal()" style="padding:9px 18px;border:1px solid #D0D5DD;background:white;border-radius:8px;cursor:pointer;font-size:13px;font-family:inherit">Cancel</button>
+      <button id="cj-submit" onclick="submitCreateJob()" style="padding:9px 22px;border:none;background:#1F3FBF;color:white;border-radius:8px;cursor:pointer;font-weight:500;font-size:14px;font-family:inherit">Create Job</button>
     </div>
   </div>
 </div>
@@ -30084,27 +29494,27 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeCreateJobModal
 <!-- Hub Logo Modal -->
 <div id="hub-logo-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;align-items:center;justify-content:center">
   <div style="background:white;border-radius:12px;width:460px;max-width:95vw;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-    <div style="background:#1a3c5e;color:white;padding:14px 18px;display:flex;align-items:center;justify-content:space-between">
-      <span style="font-weight:700;font-size:15px">&#128444; Company Logo</span>
+    <div style="background:#1F3FBF;color:white;padding:14px 18px;display:flex;align-items:center;justify-content:space-between">
+      <span style="font-weight:700;font-size:15px">Company Logo</span>
       <button onclick="closeHubLogoModal()" style="background:none;border:none;color:white;font-size:20px;cursor:pointer">&times;</button>
     </div>
     <div style="padding:22px">
-      <p style="font-size:13px;color:#6b7280;margin:0 0 14px">Upload your company logo. It will appear on all proposals above the company name, address, and phone number.</p>
+      <p style="font-size:13px;color:#475467;margin:0 0 14px">Upload your company logo. It will appear on all proposals above the company name, address, and phone number.</p>
       <div style="margin-bottom:14px">
-        <div style="font-size:11px;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Current Logo</div>
-        <img id="hub-logo-current" src="" alt="" style="display:none;max-height:72px;max-width:220px;object-fit:contain;border:1px solid #e5e7eb;border-radius:6px;padding:6px">
-        <div id="hub-logo-none" style="font-size:13px;color:#9ca3af">No logo set</div>
+        <div style="font-size:11px;font-weight:700;color:#667085;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Current Logo</div>
+        <img id="hub-logo-current" src="" alt="" style="display:none;max-height:72px;max-width:220px;object-fit:contain;border:1px solid #E4E7EC;border-radius:6px;padding:6px">
+        <div id="hub-logo-none" style="font-size:13px;color:#667085">No logo set</div>
       </div>
       <div style="margin-bottom:16px">
-        <div style="font-size:11px;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Upload New Logo</div>
+        <div style="font-size:11px;font-weight:700;color:#667085;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Upload New Logo</div>
         <input id="hub-logo-input" type="file" accept="image/*" onchange="handleHubLogoFile(event)" style="font-size:13px">
-        <img id="hub-logo-preview" src="" alt="Preview" style="display:none;max-height:80px;max-width:240px;object-fit:contain;margin-top:10px;border:1px solid #e5e7eb;border-radius:6px;padding:6px">
+        <img id="hub-logo-preview" src="" alt="Preview" style="display:none;max-height:80px;max-width:240px;object-fit:contain;margin-top:10px;border:1px solid #E4E7EC;border-radius:6px;padding:6px">
       </div>
     </div>
-    <div style="padding:14px 22px;background:#f9fafb;border-top:1px solid #e5e7eb;display:flex;gap:8px;justify-content:flex-end">
-      <button onclick="removeHubLogo()" style="padding:8px 16px;border:1px solid #fca5a5;background:#fee2e2;color:#dc2626;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Remove Logo</button>
-      <button onclick="closeHubLogoModal()" style="padding:8px 16px;border:1px solid #d1d5db;background:white;border-radius:6px;cursor:pointer;font-size:13px">Cancel</button>
-      <button id="hub-logo-save-btn" onclick="saveHubLogo()" style="padding:8px 18px;border:none;background:#1a3c5e;color:white;border-radius:6px;cursor:pointer;font-weight:600;font-size:13px">Save Logo</button>
+    <div style="padding:14px 22px;background:#F7F8FA;border-top:1px solid #E4E7EC;display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="removeHubLogo()" style="padding:8px 16px;border:1px solid #FECDCA;background:#FEF3F2;color:#B42318;border-radius:8px;cursor:pointer;font-size:13px;font-weight:500">Remove Logo</button>
+      <button onclick="closeHubLogoModal()" style="padding:8px 16px;border:1px solid #D0D5DD;background:white;border-radius:8px;cursor:pointer;font-size:13px">Cancel</button>
+      <button id="hub-logo-save-btn" onclick="saveHubLogo()" style="padding:8px 18px;border:none;background:#1F3FBF;color:white;border-radius:8px;cursor:pointer;font-weight:500;font-size:13px">Save Logo</button>
     </div>
   </div>
 </div>
@@ -30115,51 +29525,51 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeCreateJobModal
 # ── Vendor Invoices Tracker ───────────────────────────────────────────────────
 
 VENDOR_INVOICES_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vendor Invoices — Installation</title>
 <style>
-body{background:#f3f4f6}
+body{background:#F7F8FA}
 .vi-wrap{padding:16px 20px;max-width:100%;overflow-x:auto}
 .vi-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.vi-toolbar input[type=text]{border:1px solid #d1d5db;border-radius:7px;padding:7px 12px;font-size:13px;font-family:inherit;width:220px}
-.vi-toolbar input:focus{outline:none;border-color:#1a3c5e}
-.vi-legend{display:flex;align-items:center;gap:6px;font-size:13px;color:#6b7280;margin-left:auto}
-.legend-blue{width:16px;height:16px;background:#bfdbfe;border:1px solid #93c5fd;border-radius:3px;flex-shrink:0}
+.vi-toolbar input[type=text]{border:1px solid #D0D5DD;border-radius:7px;padding:7px 12px;font-size:13px;font-family:inherit;width:220px}
+.vi-toolbar input:focus{outline:none;border-color:#1F3FBF}
+.vi-legend{display:flex;align-items:center;gap:6px;font-size:13px;color:#475467;margin-left:auto}
+.legend-blue{width:16px;height:16px;background:#C7D3F7;border:1px solid #C7D3F7;border-radius:3px;flex-shrink:0}
 .vi-table-wrap{overflow-x:auto;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
 table.vi-tbl{border-collapse:collapse;width:100%;min-width:1400px;background:white;font-size:13px}
-table.vi-tbl thead tr th{background:#1a3c5e;color:white;font-weight:700;padding:9px 10px;text-align:left;white-space:nowrap;font-size:12px;letter-spacing:.3px;position:sticky;top:0;z-index:2}
+table.vi-tbl thead tr th{background:#1F3FBF;color:white;font-weight:700;padding:9px 10px;text-align:left;white-space:nowrap;font-size:12px;letter-spacing:.3px;position:sticky;top:0;z-index:2}
 table.vi-tbl thead tr th:first-child{border-radius:0}
-table.vi-tbl tbody tr{border-bottom:1px solid #f3f4f6;transition:background .1s}
-table.vi-tbl tbody tr:hover{background:#f8fafc}
-table.vi-tbl tbody tr.needs-invoice{background:#dbeafe}
-table.vi-tbl tbody tr.needs-invoice:hover{background:#bfdbfe}
-table.vi-tbl tbody tr.jobber-paid{background:#d1fae5}
-table.vi-tbl tbody tr.jobber-paid:hover{background:#a7f3d0}
+table.vi-tbl tbody tr{border-bottom:1px solid #F7F8FA;transition:background .1s}
+table.vi-tbl tbody tr:hover{background:#F7F8FA}
+table.vi-tbl tbody tr.needs-invoice{background:#EEF2FD}
+table.vi-tbl tbody tr.needs-invoice:hover{background:#C7D3F7}
+table.vi-tbl tbody tr.jobber-paid{background:#ECFDF3}
+table.vi-tbl tbody tr.jobber-paid:hover{background:#ABEFC6}
 table.vi-tbl td{padding:6px 8px;vertical-align:middle;max-width:220px}
 table.vi-tbl td.tight{white-space:nowrap}
-.vi-cell-edit{width:100%;border:none;background:transparent;font-size:13px;font-family:inherit;color:#111;padding:2px 4px;min-width:60px;box-sizing:border-box}
-.vi-cell-edit:focus{outline:2px solid #2563eb;border-radius:4px;background:white}
+.vi-cell-edit{width:100%;border:none;background:transparent;font-size:13px;font-family:inherit;color:#101828;padding:2px 4px;min-width:60px;box-sizing:border-box}
+.vi-cell-edit:focus{outline:2px solid #1F3FBF;border-radius:4px;background:white}
 .vi-cell-edit.wide{min-width:180px}
 .vi-cell-edit.notes{min-width:260px}
 select.vi-cell-edit{cursor:pointer}
 .ok-badge{display:inline-block;padding:2px 9px;border-radius:12px;font-size:11px;font-weight:700;letter-spacing:.3px}
-.ok-yes{background:#d1fae5;color:#065f46}
-.ok-no{background:#fee2e2;color:#991b1b}
-.paid-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;background:#d1fae5;color:#065f46}
-.btn-add-row{background:#1a3c5e;color:white;border:none;border-radius:7px;padding:8px 18px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
-.btn-add-row:hover{background:#2563eb}
-.btn-del{background:none;border:none;cursor:pointer;color:#ef4444;font-size:16px;padding:2px 5px;line-height:1}
-.btn-del:hover{background:#fee2e2;border-radius:4px}
-.btn-jobber{background:#6366f1;color:white;border:none;border-radius:7px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
-.btn-jobber:hover{background:#4f46e5}
+.ok-yes{background:#ECFDF3;color:#067647}
+.ok-no{background:#FEF3F2;color:#B42318}
+.paid-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;background:#ECFDF3;color:#067647}
+.btn-add-row{background:#1F3FBF;color:white;border:none;border-radius:7px;padding:8px 18px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
+.btn-add-row:hover{background:#1F3FBF}
+.btn-del{background:none;border:none;cursor:pointer;color:#B42318;font-size:16px;padding:2px 5px;line-height:1}
+.btn-del:hover{background:#FEF3F2;border-radius:4px}
+.btn-jobber{background:#1F3FBF;color:white;border:none;border-radius:7px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
+.btn-jobber:hover{background:#1F3FBF}
 .btn-jobber:disabled{opacity:.5;cursor:default}
-.vi-status-bar{font-size:12px;color:#6b7280;padding:4px 0;min-height:20px}
-.needs-inv-cb{width:16px;height:16px;cursor:pointer;accent-color:#2563eb}
+.vi-status-bar{font-size:12px;color:#475467;padding:4px 0;min-height:20px}
+.needs-inv-cb{width:16px;height:16px;cursor:pointer;accent-color:#1F3FBF}
 .summary-row{display:flex;gap:20px;flex-wrap:wrap;margin-bottom:14px}
-.sum-card{background:white;border:1px solid #e5e7eb;border-radius:8px;padding:10px 16px;min-width:140px}
-.sum-card-label{font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px}
-.sum-card-val{font-size:18px;font-weight:800;color:#1a3c5e}
+.sum-card{background:white;border:1px solid #E4E7EC;border-radius:8px;padding:10px 16px;min-width:140px}
+.sum-card-label{font-size:11px;font-weight:700;color:#475467;text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px}
+.sum-card-val{font-size:18px;font-weight:800;color:#101828}
 </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -30197,38 +29607,27 @@ select.vi-cell-edit{cursor:pointer}
     </script>
 </head>
 <body>
-<div class="top-bar">
-  <h1>📄 Vendor Invoices</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background=\'rgba(255,255,255,.15)\'" onmouseout="this.style.background=\'none\'">&#8592; Back</button>
-    <a href="/installation">Jobs</a>
-    <a href="/installation/schedule">📅 Schedule</a>
-    <a href="/installation/crews">👷 Crews</a>
-    <a href="/installation/rate-card">📋 Expense Catalog</a>
-    <a href="/installation/vendor-invoices" class="active">📄 Vendor Invoices</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-</div>
+{% call install_bar('Installation', 'vendor-invoices') %}{% endcall %}
 
 <div class="vi-wrap">
   <div class="summary-row" id="summary-row">
     <div class="sum-card"><div class="sum-card-label">Total Rows</div><div class="sum-card-val" id="sum-total">—</div></div>
-    <div class="sum-card"><div class="sum-card-label">Needs Invoice</div><div class="sum-card-val" id="sum-needs" style="color:#2563eb">—</div></div>
+    <div class="sum-card"><div class="sum-card-label">Needs Invoice</div><div class="sum-card-val" id="sum-needs" style="color:#1F3FBF">—</div></div>
     <div class="sum-card"><div class="sum-card-label">Invoice Total</div><div class="sum-card-val" id="sum-inv-total">—</div></div>
     <div class="sum-card"><div class="sum-card-label">SEI Billed Total</div><div class="sum-card-val" id="sum-sei-total">—</div></div>
-    <div class="sum-card"><div class="sum-card-label">Jobber Paid</div><div class="sum-card-val" id="sum-paid" style="color:#059669">—</div></div>
+    <div class="sum-card"><div class="sum-card-label">Jobber Paid</div><div class="sum-card-val" id="sum-paid" style="color:#067647">—</div></div>
   </div>
 
   <div class="vi-toolbar">
     <button class="btn-add-row" onclick="addRow()">+ Add Row</button>
-    <input type="text" id="vi-search" placeholder="🔍 Search…" oninput="filterRows()">
-    <button class="btn-jobber" id="jobber-btn" onclick="checkJobber()" title="Sync paid status from Jobber API">🔄 Check Jobber</button>
-    <label style="background:#f59e0b;color:white;border:none;border-radius:7px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit" title="Import from Excel (.xlsx)">
-      📥 Import Excel
+    <input type="text" id="vi-search" placeholder="Search…" oninput="filterRows()">
+    <button class="btn-jobber" id="jobber-btn" onclick="checkJobber()" title="Sync paid status from Jobber API">Check Jobber</button>
+    <label class="btn" style="cursor:pointer;font-family:inherit" title="Import from Excel (.xlsx)">
+      Import Excel
       <input type="file" id="excel-import-input" accept=".xlsx,.xls" style="display:none" onchange="importExcel(this)">
     </label>
-    <button class="btn-jobber" id="scan-email-btn" onclick="scanEmail()" style="background:#0891b2" title="Scan PO inbox for vendor invoice PDFs">📧 Scan Email</button>
-    <button onclick="openSettings()" style="background:none;border:1px solid #d1d5db;border-radius:7px;padding:7px 13px;font-size:13px;cursor:pointer;font-family:inherit;color:#374151" title="Settings">⚙ Settings</button>
+    <button class="btn-jobber" id="scan-email-btn" onclick="scanEmail()" style="background:#1F3FBF" title="Scan PO inbox for vendor invoice PDFs">Scan Email</button>
+    <button onclick="openSettings()" style="background:none;border:1px solid #D0D5DD;border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer;font-family:inherit;color:#344054" title="Settings">Settings</button>
     <div class="vi-legend">
       <div class="legend-blue"></div><span>Needs invoicing (blue)</span>
     </div>
@@ -30237,13 +29636,13 @@ select.vi-cell-edit{cursor:pointer}
   <!-- Scan results modal -->
   <div id="scan-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;align-items:center;justify-content:center">
     <div style="background:white;border-radius:12px;width:560px;max-width:96vw;max-height:80vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-      <div style="background:#0891b2;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-        <span style="font-weight:800;font-size:15px">📧 Email Scan Results</span>
+      <div style="background:#1F3FBF;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
+        <span style="font-weight:800;font-size:15px">Email Scan Results</span>
         <button onclick="document.getElementById(\'scan-modal\').style.display=\'none\'" style="background:none;border:none;color:white;font-size:22px;cursor:pointer">&times;</button>
       </div>
       <div id="scan-modal-body" style="padding:20px;overflow-y:auto;flex:1;font-size:14px;line-height:1.7"></div>
-      <div style="padding:12px 20px;border-top:1px solid #e5e7eb;text-align:right">
-        <button onclick="document.getElementById(\'scan-modal\').style.display=\'none\'" style="padding:8px 18px;border:1px solid #d1d5db;background:white;border-radius:7px;cursor:pointer;font-size:13px">Close</button>
+      <div style="padding:12px 20px;border-top:1px solid #E4E7EC;text-align:right">
+        <button onclick="document.getElementById(\'scan-modal\').style.display=\'none\'" style="padding:8px 18px;border:1px solid #D0D5DD;background:white;border-radius:8px;cursor:pointer;font-size:13px">Close</button>
       </div>
     </div>
   </div>
@@ -30251,22 +29650,22 @@ select.vi-cell-edit{cursor:pointer}
   <!-- Settings modal -->
   <div id="settings-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;align-items:center;justify-content:center">
     <div style="background:white;border-radius:12px;width:480px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-      <div style="background:#1a3c5e;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between">
-        <span style="font-weight:800;font-size:15px">⚙ Vendor Invoice Settings</span>
+      <div style="background:#1F3FBF;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between">
+        <span style="font-weight:800;font-size:15px">Vendor Invoice Settings</span>
         <button onclick="document.getElementById(\'settings-modal\').style.display=\'none\'" style="background:none;border:none;color:white;font-size:22px;cursor:pointer">&times;</button>
       </div>
       <div style="padding:22px">
         <div style="margin-bottom:16px">
-          <label style="display:block;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Notification Email (Paid Invoice Alerts)</label>
+          <label style="display:block;font-size:11px;font-weight:700;color:#475467;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Notification Email (Paid Invoice Alerts)</label>
           <input id="settings-christian-email" type="email" placeholder="christian@stahlman-england.com"
-            style="width:100%;border:1px solid #d1d5db;border-radius:7px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box">
-          <p style="font-size:12px;color:#9ca3af;margin:5px 0 0">Email that receives a notification whenever a Jobber invoice linked to a vendor invoice is marked paid.</p>
+            style="width:100%;border:1px solid #D0D5DD;border-radius:7px;padding:9px 12px;font-size:14px;font-family:inherit;box-sizing:border-box">
+          <p style="font-size:12px;color:#667085;margin:5px 0 0">Email that receives a notification whenever a Jobber invoice linked to a vendor invoice is marked paid.</p>
         </div>
-        <div id="settings-status" style="font-size:13px;color:#059669;min-height:18px;margin-bottom:4px"></div>
+        <div id="settings-status" style="font-size:13px;color:#067647;min-height:18px;margin-bottom:4px"></div>
       </div>
-      <div style="padding:12px 20px;border-top:1px solid #e5e7eb;display:flex;gap:8px;justify-content:flex-end">
-        <button onclick="document.getElementById(\'settings-modal\').style.display=\'none\'" style="padding:9px 18px;border:1px solid #d1d5db;background:white;border-radius:7px;cursor:pointer;font-size:13px">Cancel</button>
-        <button onclick="saveSettings()" style="padding:9px 22px;border:none;background:#1a3c5e;color:white;border-radius:7px;cursor:pointer;font-weight:700;font-size:13px">Save</button>
+      <div style="padding:12px 20px;border-top:1px solid #E4E7EC;display:flex;gap:8px;justify-content:flex-end">
+        <button onclick="document.getElementById(\'settings-modal\').style.display=\'none\'" style="padding:9px 18px;border:1px solid #D0D5DD;background:white;border-radius:8px;cursor:pointer;font-size:13px">Cancel</button>
+        <button onclick="saveSettings()" style="padding:9px 22px;border:none;background:#1F3FBF;color:white;border-radius:8px;cursor:pointer;font-weight:500;font-size:13px">Save</button>
       </div>
     </div>
   </div>
@@ -30274,13 +29673,13 @@ select.vi-cell-edit{cursor:pointer}
   <!-- Jobber status modal -->
   <div id="jobber-status-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;align-items:center;justify-content:center">
     <div style="background:white;border-radius:12px;width:420px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-      <div style="background:#6366f1;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between">
-        <span style="font-weight:800;font-size:15px">🔎 Jobber Invoice Status</span>
+      <div style="background:#1F3FBF;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between">
+        <span style="font-weight:800;font-size:15px">Jobber Invoice Status</span>
         <button onclick="document.getElementById(\'jobber-status-modal\').style.display=\'none\'" style="background:none;border:none;color:white;font-size:22px;cursor:pointer">&times;</button>
       </div>
       <div id="jobber-status-body" style="padding:22px;font-size:14px;line-height:1.7"></div>
-      <div style="padding:12px 20px;border-top:1px solid #e5e7eb;text-align:right">
-        <button onclick="document.getElementById(\'jobber-status-modal\').style.display=\'none\'" style="padding:8px 18px;border:1px solid #d1d5db;background:white;border-radius:7px;cursor:pointer;font-size:13px">Close</button>
+      <div style="padding:12px 20px;border-top:1px solid #E4E7EC;text-align:right">
+        <button onclick="document.getElementById(\'jobber-status-modal\').style.display=\'none\'" style="padding:8px 18px;border:1px solid #D0D5DD;background:white;border-radius:8px;cursor:pointer;font-size:13px">Close</button>
       </div>
     </div>
   </div>
@@ -30289,23 +29688,23 @@ select.vi-cell-edit{cursor:pointer}
   <!-- Import preview modal -->
   <div id="import-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;align-items:center;justify-content:center">
     <div style="background:white;border-radius:12px;width:700px;max-width:96vw;max-height:85vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-      <div style="background:#1a3c5e;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-        <span style="font-weight:800;font-size:15px">📥 Import Excel Preview</span>
+      <div style="background:#1F3FBF;color:white;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
+        <span style="font-weight:800;font-size:15px">Import Excel Preview</span>
         <button onclick="closeImportModal()" style="background:none;border:none;color:white;font-size:22px;cursor:pointer;line-height:1">&times;</button>
       </div>
       <div style="padding:16px 20px;overflow-y:auto;flex:1">
-        <p id="import-summary" style="font-size:14px;color:#374151;margin:0 0 12px"></p>
-        <div id="import-preview-wrap" style="overflow-x:auto;max-height:340px;border:1px solid #e5e7eb;border-radius:6px">
+        <p id="import-summary" style="font-size:14px;color:#344054;margin:0 0 12px"></p>
+        <div id="import-preview-wrap" style="overflow-x:auto;max-height:340px;border:1px solid #E4E7EC;border-radius:6px">
           <table id="import-preview-tbl" style="border-collapse:collapse;width:100%;font-size:12px">
             <thead id="import-preview-head"></thead>
             <tbody id="import-preview-body"></tbody>
           </table>
         </div>
-        <p style="font-size:12px;color:#9ca3af;margin:10px 0 0">Rows highlighted in blue will be imported with "Needs Invoice" checked.</p>
+        <p style="font-size:12px;color:#667085;margin:10px 0 0">Rows highlighted in blue will be imported with "Needs Invoice" checked.</p>
       </div>
-      <div style="padding:14px 20px;background:#f9fafb;border-top:1px solid #e5e7eb;display:flex;gap:8px;justify-content:flex-end;flex-shrink:0">
-        <button onclick="closeImportModal()" style="padding:9px 18px;border:1px solid #d1d5db;background:white;border-radius:7px;cursor:pointer;font-size:13px;font-family:inherit">Cancel</button>
-        <button id="import-confirm-btn" onclick="confirmImport()" style="padding:9px 22px;border:none;background:#1a3c5e;color:white;border-radius:7px;cursor:pointer;font-weight:700;font-size:14px;font-family:inherit">Import All Rows</button>
+      <div style="padding:14px 20px;background:#F7F8FA;border-top:1px solid #E4E7EC;display:flex;gap:8px;justify-content:flex-end;flex-shrink:0">
+        <button onclick="closeImportModal()" style="padding:9px 18px;border:1px solid #D0D5DD;background:white;border-radius:8px;cursor:pointer;font-size:13px;font-family:inherit">Cancel</button>
+        <button id="import-confirm-btn" onclick="confirmImport()" style="padding:9px 22px;border:none;background:#1F3FBF;color:white;border-radius:8px;cursor:pointer;font-weight:500;font-size:14px;font-family:inherit">Import All Rows</button>
       </div>
     </div>
   </div>
@@ -30335,7 +29734,7 @@ select.vi-cell-edit{cursor:pointer}
         </tr>
       </thead>
       <tbody id="vi-tbody">
-        <tr><td colspan="17" style="text-align:center;padding:40px;color:#9ca3af">Loading…</td></tr>
+        <tr><td colspan="17" style="text-align:center;padding:40px;color:#667085">Loading…</td></tr>
       </tbody>
     </table>
   </div>
@@ -30384,8 +29783,8 @@ function buildRow(r){
       <input type="checkbox" class="needs-inv-cb" ${r.needs_invoice?'checked':''} onchange="cellChange(${r.id},'needs_invoice',this.checked?1:0);updateRowColor(tr,this.checked,r.jobber_paid)">
     </td>
     <td><input class="vi-cell-edit" value="${esc(r.jobber_invoice_number)}" onchange="cellChange(${r.id},'jobber_invoice_number',this.value)" placeholder="INV-XXXXX"></td>
-    <td class="tight" style="text-align:center">${r.jobber_paid?'<span class="paid-badge">✓ Paid</span><br><small style="font-size:11px;color:#6b7280">'+(r.jobber_paid_date||'')+'</small>':'<span style="color:#9ca3af;font-size:12px">Unpaid</span>'}</td>
-    <td class="tight" style="text-align:center">${r.jobber_invoice_number?`<button onclick="checkRowStatus(${r.id},'${esc(r.jobber_invoice_number)}')" style="background:#6366f1;color:white;border:none;border-radius:5px;padding:3px 9px;font-size:11px;cursor:pointer;font-weight:600">🔎 Status</button>`:'<span style="color:#d1d5db;font-size:11px">—</span>'}</td>
+    <td class="tight" style="text-align:center">${r.jobber_paid?'<span class="paid-badge">✓ Paid</span><br><small style="font-size:11px;color:#475467">'+(r.jobber_paid_date||'')+'</small>':'<span style="color:#667085;font-size:12px">Unpaid</span>'}</td>
+    <td class="tight" style="text-align:center">${r.jobber_invoice_number?`<button onclick="checkRowStatus(${r.id},'${esc(r.jobber_invoice_number)}')" style="background:#1F3FBF;color:white;border:none;border-radius:8px;padding:3px 9px;font-size:11px;cursor:pointer;font-weight:500">Status</button>`:'<span style="color:#D0D5DD;font-size:11px">—</span>'}</td>
   `;
   return tr;
 }
@@ -30409,7 +29808,7 @@ function renderRows(rows){
   const tbody = document.getElementById('vi-tbody');
   tbody.innerHTML='';
   if(!rows.length){
-    tbody.innerHTML='<tr><td colspan="17" style="text-align:center;padding:40px;color:#9ca3af">No vendor invoices yet. Click <strong>+ Add Row</strong> to start.</td></tr>';
+    tbody.innerHTML='<tr><td colspan="17" style="text-align:center;padding:40px;color:#667085">No vendor invoices yet. Click <strong>+ Add Row</strong> to start.</td></tr>';
     return;
   }
   rows.forEach(r=>tbody.appendChild(buildRow(r)));
@@ -30492,7 +29891,7 @@ async function deleteRow(id, btn){
 
 async function checkJobber(){
   const btn = document.getElementById('jobber-btn');
-  btn.disabled=true; btn.textContent='🔄 Checking…';
+  btn.disabled=true; btn.textContent='Checking…';
   setStatus('Contacting Jobber API…');
   try{
     const res = await fetch('/installation/api/vendor-invoices/check-jobber',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(x=>x.json());
@@ -30502,7 +29901,7 @@ async function checkJobber(){
       await loadRows();
     } else { setStatus('✗ '+res.error); }
   } catch(e){ setStatus('✗ Network error'); }
-  btn.disabled=false; btn.textContent='🔄 Check Jobber';
+  btn.disabled=false; btn.textContent='Check Jobber';
   setTimeout(()=>setStatus(''),4000);
 }
 
@@ -30511,31 +29910,31 @@ function setStatus(msg){ document.getElementById('vi-status').textContent=msg; }
 // ── Scan Email ────────────────────────────────────────────────────────────────
 async function scanEmail(){
   const btn = document.getElementById('scan-email-btn');
-  btn.disabled=true; btn.textContent='📧 Scanning…';
+  btn.disabled=true; btn.textContent='Scanning…';
   setStatus('Scanning PO inbox for vendor invoices…');
   try{
     const res = await fetch('/installation/api/vendor-invoices/scan-email',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(x=>x.json());
     const body = document.getElementById('scan-modal-body');
     if(res.success){
       let html = `<div style="margin-bottom:12px">
-        <strong style="font-size:16px;color:#0891b2">Scan Complete</strong>
+        <strong style="font-size:16px;color:#1F3FBF">Scan Complete</strong>
         <div style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap">
-          <div style="background:#f0f9ff;padding:10px 16px;border-radius:8px;min-width:100px;text-align:center">
-            <div style="font-size:22px;font-weight:800;color:#0891b2">${res.emails_checked}</div>
-            <div style="font-size:11px;color:#6b7280">Emails Scanned</div>
+          <div style="background:#EEF2FD;padding:10px 16px;border-radius:8px;min-width:100px;text-align:center">
+            <div style="font-size:22px;font-weight:800;color:#1F3FBF">${res.emails_checked}</div>
+            <div style="font-size:11px;color:#475467">Emails Scanned</div>
           </div>
-          <div style="background:#f0fdf4;padding:10px 16px;border-radius:8px;min-width:100px;text-align:center">
-            <div style="font-size:22px;font-weight:800;color:#059669">${res.invoices_added}</div>
-            <div style="font-size:11px;color:#6b7280">Invoices Added</div>
+          <div style="background:#ECFDF3;padding:10px 16px;border-radius:8px;min-width:100px;text-align:center">
+            <div style="font-size:22px;font-weight:800;color:#067647">${res.invoices_added}</div>
+            <div style="font-size:11px;color:#475467">Invoices Added</div>
           </div>
-          <div style="background:#fff7ed;padding:10px 16px;border-radius:8px;min-width:100px;text-align:center">
-            <div style="font-size:22px;font-weight:800;color:#ea580c">${res.duplicates_skipped}</div>
-            <div style="font-size:11px;color:#6b7280">Duplicates Skipped</div>
+          <div style="background:#FFFAEB;padding:10px 16px;border-radius:8px;min-width:100px;text-align:center">
+            <div style="font-size:22px;font-weight:800;color:#B54708">${res.duplicates_skipped}</div>
+            <div style="font-size:11px;color:#475467">Duplicates Skipped</div>
           </div>
         </div>
       </div>`;
       if(res.added && res.added.length){
-        html += '<div style="font-size:12px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.4px;margin:14px 0 6px">New Rows Added</div><ul style="margin:0;padding-left:18px;font-size:13px">';
+        html += '<div style="font-size:12px;font-weight:700;color:#475467;text-transform:uppercase;letter-spacing:.4px;margin:14px 0 6px">New Rows Added</div><ul style="margin:0;padding-left:18px;font-size:13px">';
         res.added.forEach(r=>{
           html += `<li><strong>${esc(r.sub_contractor||'Unknown')}</strong> — #${esc(r.invoice_number||'?')}`;
           if(r.invoice_total) html += ` · $${parseFloat(r.invoice_total).toLocaleString('en-US',{minimumFractionDigits:2})}`;
@@ -30545,25 +29944,25 @@ async function scanEmail(){
         html += '</ul>';
       }
       if(res.errors && res.errors.length){
-        html += `<div style="margin-top:12px;font-size:12px;color:#dc2626"><strong>Errors (${res.errors.length}):</strong><ul style="margin:4px 0;padding-left:18px">${res.errors.map(e=>`<li>${esc(e)}</li>`).join('')}</ul></div>`;
+        html += `<div style="margin-top:12px;font-size:12px;color:#B42318"><strong>Errors (${res.errors.length}):</strong><ul style="margin:4px 0;padding-left:18px">${res.errors.map(e=>`<li>${esc(e)}</li>`).join('')}</ul></div>`;
       }
       body.innerHTML = html;
       if(res.invoices_added > 0){ await loadRows(); }
       setStatus(`✓ Scan complete — ${res.invoices_added} new invoice(s) found`);
     } else {
-      body.innerHTML = `<p style="color:#dc2626"><strong>Error:</strong> ${esc(res.error||'Unknown error')}</p>`;
+      body.innerHTML = `<p style="color:#B42318"><strong>Error:</strong> ${esc(res.error||'Unknown error')}</p>`;
       setStatus('✗ Scan failed');
     }
     document.getElementById('scan-modal').style.display='flex';
     setTimeout(()=>setStatus(''),4000);
   } catch(e){ setStatus('✗ Network error: '+e); }
-  btn.disabled=false; btn.textContent='📧 Scan Email';
+  btn.disabled=false; btn.textContent='Scan Email';
 }
 
 // ── Per-row Jobber Status ─────────────────────────────────────────────────────
 async function checkRowStatus(rowId, jobberInvNum){
   const body = document.getElementById('jobber-status-body');
-  body.innerHTML = '<p style="color:#6b7280">Looking up Jobber…</p>';
+  body.innerHTML = '<p style="color:#475467">Looking up Jobber…</p>';
   document.getElementById('jobber-status-modal').style.display='flex';
   const res = await fetch('/installation/api/vendor-invoices/jobber-status',{
     method:'POST', headers:{'Content-Type':'application/json'},
@@ -30572,22 +29971,22 @@ async function checkRowStatus(rowId, jobberInvNum){
   if(res.success){
     const s = res.status;
     const paid = s.paid || s.status?.toLowerCase()==='paid';
-    const statusColor = paid ? '#059669' : (s.status==='not_found'?'#9ca3af':'#ea580c');
+    const statusColor = paid ? '#067647' : (s.status==='not_found'?'#667085':'#B54708');
     body.innerHTML = `
       <div style="text-align:center;padding:12px 0">
         <div style="font-size:32px">${paid?'✅':'🔄'}</div>
         <div style="font-size:20px;font-weight:800;color:${statusColor};margin:8px 0">${esc(s.status||'Unknown').toUpperCase()}</div>
       </div>
       <table style="width:100%;font-size:14px;border-collapse:collapse">
-        <tr><td style="padding:5px 8px;color:#6b7280;font-weight:600">Jobber Invoice #</td><td style="padding:5px 8px">${esc(s.invoiceNumber||jobberInvNum)}</td></tr>
-        ${s.total!=null?`<tr style="background:#f9fafb"><td style="padding:5px 8px;color:#6b7280;font-weight:600">Invoice Total</td><td style="padding:5px 8px">$${parseFloat(s.total||0).toLocaleString('en-US',{minimumFractionDigits:2})}</td></tr>`:''}
-        ${s.outstanding!=null?`<tr><td style="padding:5px 8px;color:#6b7280;font-weight:600">Outstanding</td><td style="padding:5px 8px;${s.outstanding>0?'color:#ea580c;font-weight:700':'color:#059669'}">$${parseFloat(s.outstanding||0).toLocaleString('en-US',{minimumFractionDigits:2})}</td></tr>`:''}
+        <tr><td style="padding:5px 8px;color:#475467;font-weight:600">Jobber Invoice #</td><td style="padding:5px 8px">${esc(s.invoiceNumber||jobberInvNum)}</td></tr>
+        ${s.total!=null?`<tr style="background:#F7F8FA"><td style="padding:5px 8px;color:#475467;font-weight:600">Invoice Total</td><td style="padding:5px 8px">$${parseFloat(s.total||0).toLocaleString('en-US',{minimumFractionDigits:2})}</td></tr>`:''}
+        ${s.outstanding!=null?`<tr><td style="padding:5px 8px;color:#475467;font-weight:600">Outstanding</td><td style="padding:5px 8px;${s.outstanding>0?'color:#B54708;font-weight:700':'color:#067647'}">$${parseFloat(s.outstanding||0).toLocaleString('en-US',{minimumFractionDigits:2})}</td></tr>`:''}
       </table>
-      ${paid?'<p style="color:#059669;font-size:13px;margin-top:12px">✅ This invoice has been paid on Jobber. The row will be updated.</p>':''}
+      ${paid?'<p style="color:#067647;font-size:13px;margin-top:12px">✅ This invoice has been paid on Jobber. The row will be updated.</p>':''}
     `;
     if(paid){ await loadRows(); }
   } else {
-    body.innerHTML = `<p style="color:#dc2626"><strong>Error:</strong> ${esc(res.error||'Unknown')}</p>`;
+    body.innerHTML = `<p style="color:#B42318"><strong>Error:</strong> ${esc(res.error||'Unknown')}</p>`;
   }
 }
 
@@ -30608,7 +30007,7 @@ async function saveSettings(){
   }).then(x=>x.json());
   const el = document.getElementById('settings-status');
   if(res.success){ el.textContent='✓ Saved'; setTimeout(()=>el.textContent='',2000); }
-  else el.style.color='#dc2626', el.textContent='✗ '+res.error;
+  else el.style.color='#B42318', el.textContent='✗ '+res.error;
 }
 
 // ── Excel Import ──────────────────────────────────────────────────────────────
@@ -30641,18 +30040,18 @@ function showImportPreview(rows, skipped){
     `${rows.length} row(s) ready to import${skipped?` · ${skipped} header/empty row(s) skipped`:''}. Review below, then click Import.`;
 
   const head = document.getElementById('import-preview-head');
-  head.innerHTML = '<tr>'+LABELS.map(l=>`<th style="background:#1a3c5e;color:white;padding:5px 8px;font-size:11px;white-space:nowrap;position:sticky;top:0">${l}</th>`).join('')+'</tr>';
+  head.innerHTML = '<tr>'+LABELS.map(l=>`<th style="background:#1F3FBF;color:white;padding:5px 8px;font-size:11px;white-space:nowrap;position:sticky;top:0">${l}</th>`).join('')+'</tr>';
 
   const tbody = document.getElementById('import-preview-body');
   tbody.innerHTML = '';
   rows.forEach(r=>{
     const tr = document.createElement('tr');
-    if(r.needs_invoice) tr.style.background='#dbeafe';
+    if(r.needs_invoice) tr.style.background='#EEF2FD';
     tr.innerHTML = COLS.map(k=>{
       let v = r[k];
       if(k==='needs_invoice') v = v ? '✓' : '';
       if((k==='invoice_total'||k==='amount_sei_billed') && v!=null) v = '$'+parseFloat(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-      return `<td style="padding:4px 8px;border-bottom:1px solid #f3f4f6;font-size:12px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis" title="${esc(String(v||''))}">${esc(String(v||''))}</td>`;
+      return `<td style="padding:4px 8px;border-bottom:1px solid #F7F8FA;font-size:12px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis" title="${esc(String(v||''))}">${esc(String(v||''))}</td>`;
     }).join('');
     tbody.appendChild(tr);
   });
@@ -30692,7 +30091,7 @@ loadRows();
 # ── Job Detail ───────────────────────────────────────────────────────────────
 
 INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ job.job_name }} — Installation</title>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -30731,17 +30130,7 @@ INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
     </script>
 </head>
 <body>
-<div class="top-bar">
-  <h1>🏗️ {{ job.job_name }}</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#8592; Back</button>
-    <a href="/installation">Jobs</a>
-    <a href="/installation/schedule">📅 Schedule</a>
-    <a href="/installation/crews">👷 Crews</a>
-    <a href="/installation/rate-card">📋 Expense Catalog</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-</div>
+{% call install_bar(job.job_name, 'job') %}{% endcall %}
 <div class="page">
 
   <!-- Job header -->
@@ -30749,31 +30138,31 @@ INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap">
-          <span style="font-size:20px;font-weight:700;color:#1a3c5e">{{ job.job_name }}</span>
+          <span style="font-size:20px;font-weight:700;color:#101828">{{ job.job_name }}</span>
           <span class="badge badge-{{ job.inst_status or 'planning' }}">{{ (job.inst_status or 'planning').replace('_',' ') }}</span>
-          {% if job.job_code %}<span style="font-size:12px;color:#9ca3af">{{ job.job_code }}</span>{% endif %}
+          {% if job.job_code %}<span style="font-size:12px;color:#667085">{{ job.job_code }}</span>{% endif %}
         </div>
-        <div style="font-size:13px;color:#6b7280;display:flex;gap:14px;flex-wrap:wrap">
-          {% if job.client_name %}<span>👤 {{ job.client_name }}</span>{% endif %}
-          {% if job.project_address %}<span>📍 {{ job.project_address }}</span>{% endif %}
-          {% if job.start_date %}<span>🗓 {{ job.start_date }}{% if job.end_date %} – {{ job.end_date }}{% endif %}</span>{% endif %}
-          {% if job.contract_value %}<span>💰 ${{ "{:,.0f}".format(job.contract_value) }}</span>{% endif %}
+        <div style="font-size:13px;color:#475467;display:flex;gap:14px;flex-wrap:wrap">
+          {% if job.client_name %}<span>{{ job.client_name }}</span>{% endif %}
+          {% if job.project_address %}<span>{{ job.project_address }}</span>{% endif %}
+          {% if job.start_date %}<span>{{ job.start_date }}{% if job.end_date %} – {{ job.end_date }}{% endif %}</span>{% endif %}
+          {% if job.contract_value %}<span>${{ "{:,.0f}".format(job.contract_value) }}</span>{% endif %}
         </div>
       </div>
       <div style="display:flex;gap:6px">
-        <button class="btn btn-secondary btn-sm" onclick="openModal('edit-job-modal')">✏️ Edit</button>
-        <button class="btn btn-sm" onclick="closeThisJob()" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;font-size:12px">✕ Close Job</button>
+        <button class="btn btn-secondary btn-sm" onclick="openModal('edit-job-modal')">Edit</button>
+        <button class="btn btn-sm" onclick="closeThisJob()" style="background:#FEF3F2;color:#B42318;border:1px solid #FECDCA;font-size:12px">✕ Close Job</button>
       </div>
     </div>
   </div>
 
   <!-- Tabs -->
   <div class="tabs" id="main-tabs">
-    <button class="tab" data-tab="overview" onclick="switchTab('overview')">📊 Overview</button>
-    <button class="tab" data-tab="site-plans" onclick="switchTab('site-plans')">🗺 Plans</button>
-    <button class="tab" data-tab="schedule" onclick="switchTab('schedule')">📅 Schedule</button>
-    <button class="tab" data-tab="proposals" onclick="switchTab('proposals')">📋 Proposals</button>
-    <button class="tab" data-tab="expenses" onclick="switchTab('expenses')">💳 Expenses</button>
+    <button class="tab" data-tab="overview" onclick="switchTab('overview')">Overview</button>
+    <button class="tab" data-tab="site-plans" onclick="switchTab('site-plans')">Plans</button>
+    <button class="tab" data-tab="schedule" onclick="switchTab('schedule')">Schedule</button>
+    <button class="tab" data-tab="proposals" onclick="switchTab('proposals')">Proposals</button>
+    <button class="tab" data-tab="expenses" onclick="switchTab('expenses')">Expenses</button>
   </div>
 
   <!-- ── OVERVIEW ── -->
@@ -30828,7 +30217,7 @@ INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
         <div class="kv-item"><div class="kv-label">Contract Value</div><div class="kv-val">${{ "{:,.2f}".format(job.contract_value or 0) }}</div></div>
         <div class="kv-item"><div class="kv-label">Days on Job</div><div class="kv-val">{{ days_on_job }}</div></div>
       </div>
-      {% if job.description %}<div style="margin-top:12px;padding-top:12px;border-top:1px solid #f3f4f6;font-size:14px;color:#374151;line-height:1.6">{{ job.description }}</div>{% endif %}
+      {% if job.description %}<div style="margin-top:12px;padding-top:12px;border-top:1px solid #F7F8FA;font-size:14px;color:#344054;line-height:1.6">{{ job.description }}</div>{% endif %}
     </div>
     {% if recent_cos %}
     <div class="card">
@@ -30845,28 +30234,28 @@ INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
   <div class="tab-content" id="tab-proposals">
 <style>
 /* Proposal system styles */
-.prop-layout{display:grid;grid-template-columns:230px 1fr;gap:0;height:calc(100vh - 200px);min-height:500px;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;background:white}
-.prop-sidebar{background:#f8f9fa;border-right:2px solid #e5e7eb;overflow-y:auto;display:flex;flex-direction:column}
-.prop-sidebar-hdr{padding:14px 14px 10px;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;justify-content:space-between}
-.prop-sidebar-hdr h3{font-size:13px;font-weight:700;color:#374151;margin:0}
+.prop-layout{display:grid;grid-template-columns:230px 1fr;gap:0;height:calc(100vh - 200px);min-height:500px;border:1px solid #E4E7EC;border-radius:10px;overflow:hidden;background:white}
+.prop-sidebar{background:#F7F8FA;border-right:2px solid #E4E7EC;overflow-y:auto;display:flex;flex-direction:column}
+.prop-sidebar-hdr{padding:14px 14px 10px;border-bottom:1px solid #E4E7EC;display:flex;align-items:center;justify-content:space-between}
+.prop-sidebar-hdr h3{font-size:13px;font-weight:700;color:#344054;margin:0}
 .prop-list{padding:8px;flex:1;overflow-y:auto}
 .prop-item{padding:10px 12px;border-radius:7px;cursor:pointer;margin-bottom:4px;border:2px solid transparent;transition:all .15s}
-.prop-item:hover{background:#e9ecf0}
-.prop-item.active{background:#1a3c5e;border-color:#1a3c5e}
-.prop-item .pi-num{font-size:12px;font-weight:700;color:#1a3c5e}
+.prop-item:hover{background:#E4E7EC}
+.prop-item.active{background:#1F3FBF;border-color:#1F3FBF}
+.prop-item .pi-num{font-size:12px;font-weight:700;color:#101828}
 .prop-item.active .pi-num{color:#fff}
-.prop-item .pi-title{font-size:11px;color:#6b7280;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prop-item .pi-title{font-size:11px;color:#475467;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prop-item.active .pi-title{color:rgba(255,255,255,.8)}
-.prop-item .pi-total{font-size:13px;font-weight:700;color:#059669;margin-top:3px}
-.prop-item.active .pi-total{color:#6ee7b7}
+.prop-item .pi-total{font-size:13px;font-weight:700;color:#067647;margin-top:3px}
+.prop-item.active .pi-total{color:#ABEFC6}
 .prop-item .pi-status{display:inline-block;font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-top:3px;text-transform:uppercase}
-.st-draft{background:#f3f4f6;color:#6b7280}
-.st-sent{background:#dbeafe;color:#1d4ed8}
-.st-approved{background:#d1fae5;color:#065f46}
-.st-rejected{background:#fee2e2;color:#991b1b}
-.st-revised{background:#fef3c7;color:#92400e}
-.prop-detail{overflow-y:auto;display:flex;flex-direction:column;background:#eef0f3}
-.prop-empty{display:flex;align-items:center;justify-content:center;height:100%;flex-direction:column;gap:10px;color:#9ca3af}
+.st-draft{background:#F7F8FA;color:#475467}
+.st-sent{background:#EEF2FD;color:#1F3FBF}
+.st-approved{background:#ECFDF3;color:#067647}
+.st-rejected{background:#FEF3F2;color:#B42318}
+.st-revised{background:#FFFAEB;color:#B54708}
+.prop-detail{overflow-y:auto;display:flex;flex-direction:column;background:#F7F8FA}
+.prop-empty{display:flex;align-items:center;justify-content:center;height:100%;flex-direction:column;gap:10px;color:#667085}
 .prop-empty .pe-icon{font-size:48px}
 /* FileMaker-style proposal document */
 .fm-doc{background:white;margin:16px;border-radius:10px;border:1px solid #d1d5db;box-shadow:0 2px 12px rgba(0,0,0,.08);overflow:hidden}
@@ -30941,7 +30330,7 @@ INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
       <button class="btn btn-primary btn-sm" onclick="newProposal()">+ New</button>
     </div>
     <div class="prop-list" id="prop-list">
-      <div style="text-align:center;padding:20px;color:#9ca3af;font-size:12px">Loading…</div>
+      <div style="text-align:center;padding:20px;color:#667085;font-size:12px">Loading…</div>
     </div>
   </div>
   <!-- Detail panel -->
@@ -30998,7 +30387,7 @@ async function loadProposals(){
 function renderSidebar(){
   const list = document.getElementById('prop-list');
   if(!allProposals.length){
-    list.innerHTML='<div style="text-align:center;padding:20px;color:#9ca3af;font-size:12px">No proposals yet</div>';
+    list.innerHTML='<div style="text-align:center;padding:20px;color:#667085;font-size:12px">No proposals yet</div>';
     return;
   }
   list.innerHTML = allProposals.map(p=>{
@@ -31023,7 +30412,7 @@ async function openProposal(id){
 }
 
 function statusColor(s){
-  return {draft:'#6b7280',sent:'#1d4ed8',approved:'#059669',rejected:'#dc2626',revised:'#92400e'}[s]||'#6b7280';
+  return {draft:'#475467',sent:'#1F3FBF',approved:'#067647',rejected:'#B42318',revised:'#B54708'}[s]||'#475467';
 }
 
 function renderDetail(p, items){
@@ -31076,9 +30465,9 @@ function renderDetail(p, items){
       <div class="fm-mf"><label>Days Allotted</label><input id="pf-days" type="number" value="${p.days_allotted||0}" style="width:65px" onchange="autoSave(${p.id})"></div>
       <div class="fm-mf"><label>Crew Size</label><input id="pf-crew" type="number" value="${p.crew_size||1}" style="width:55px" onchange="autoSave(${p.id})"></div>
       <div class="fm-actions">
-        <button class="btn btn-secondary btn-sm" onclick="saveAll(${p.id})">💾 Save</button>
-        <button class="btn btn-secondary btn-sm" onclick="reviseProposal(${p.id})">📝 Revise</button>
-        <button class="btn btn-print btn-sm" onclick="window.print()">🖨 Print</button>
+        <button class="btn btn-secondary btn-sm" onclick="saveAll(${p.id})">Save</button>
+        <button class="btn btn-secondary btn-sm" onclick="reviseProposal(${p.id})">Revise</button>
+        <button class="btn btn-print btn-sm" onclick="window.print()">Print</button>
         <button class="btn btn-danger btn-sm" onclick="deleteProposal(${p.id})">🗑</button>
       </div>
     </div>
@@ -31094,13 +30483,13 @@ function renderDetail(p, items){
         <div class="fm-total-row">
           <label>Markup</label>
           <input id="pf-markup" type="number" step="0.1" value="${p.markup_pct||0}" oninput="recalcTotals(${p.id})">
-          <span style="font-size:11px;color:#94a3b8">%</span>
+          <span style="font-size:11px;color:#667085">%</span>
           <span class="tr-pct-amt" id="markup-amt">${fmt(p.markup_amount)}</span>
         </div>
         <div class="fm-total-row">
           <label>Tax</label>
           <input id="pf-tax" type="number" step="0.1" value="${p.tax_pct||0}" oninput="recalcTotals(${p.id})">
-          <span style="font-size:11px;color:#94a3b8">%</span>
+          <span style="font-size:11px;color:#667085">%</span>
           <span class="tr-pct-amt" id="tax-amt">${fmt(p.tax_amount)}</span>
         </div>
         <div class="fm-grand"><label>TOTAL</label><span class="fg-val" id="grand-total">${fmt(p.total_amount)}</span></div>
@@ -31276,7 +30665,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="tab-content" id="tab-site-plans">
     <div class="card">
       <div class="card-title">Site Plans & Drawings
-        <button class="btn btn-primary btn-sm" onclick="openModal('upload-plan-modal')">⬆ Upload</button>
+        <button class="btn btn-primary btn-sm" onclick="openModal('upload-plan-modal')">Upload</button>
       </div>
       {% if site_plans %}
       {% for p in site_plans %}
@@ -31286,14 +30675,14 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
           <div class="plan-meta">v{{ p.version }} · {{ (p.uploaded_at or '')[:10] }} · {{ p.uploaded_by }}{% if p.file_size %} · {{ "%.1f"|format(p.file_size/1024/1024) }} MB{% endif %}{% if p.description %} · {{ p.description }}{% endif %}</div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <a href="/installation/files/site-plan/{{ p.filename }}" target="_blank" class="btn btn-secondary btn-sm">⬇ View</a>
+          <a href="/installation/files/site-plan/{{ p.filename }}" target="_blank" class="btn btn-secondary btn-sm">View</a>
           {% if not p.is_current %}<button class="btn btn-secondary btn-sm" onclick="markCurrent({{ p.id }})">✓ Current</button>{% endif %}
           <button class="btn btn-danger btn-sm" onclick="deletePlan({{ p.id }}, this)">🗑</button>
         </div>
       </div>
       {% endfor %}
       {% else %}
-      <div style="text-align:center;padding:40px;color:#9ca3af"><div style="font-size:40px;margin-bottom:8px">🗺</div><p>No site plans uploaded yet.</p></div>
+      <div style="text-align:center;padding:40px;color:#667085"><p>No site plans uploaded yet.</p></div>
       {% endif %}
     </div>
   </div>
@@ -31304,18 +30693,18 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
     <div class="card">
       <div class="card-title">Days on Job
         <div style="display:flex;gap:6px">
-          <a href="/installation/schedule" class="btn btn-print btn-sm">📅 Full Schedule View</a>
+          <a href="/installation/schedule" class="btn btn-print btn-sm">Full Schedule View</a>
         </div>
       </div>
       {% set total_days = schedule_entries|length %}
       {% set total_cost = total_days * 1850 %}
       <div class="totals-bar">
         <div class="t-item">Days: <strong>{{ total_days }}</strong></div>
-        <div class="t-item">Crew Cost: <strong style="color:#1a3c5e">${{ "{:,.0f}".format(total_cost) }}</strong> <span style="font-size:11px;color:#9ca3af">@ $1,850/day</span></div>
+        <div class="t-item">Crew Cost: <strong style="color:#101828">${{ "{:,.0f}".format(total_cost) }}</strong> <span style="font-size:11px;color:#667085">@ $1,850/day</span></div>
         {% if proposal and proposal.days_allotted %}
         {% set rem = (proposal.days_allotted or 0) - total_days %}
         <div class="t-item">Allotted: <strong>{{ proposal.days_allotted }}</strong></div>
-        <div class="t-item">Remaining: <strong style="color:{{ '#dc2626' if rem < 0 else '#059669' }}">{{ rem }}</strong></div>
+        <div class="t-item">Remaining: <strong style="color:{{ '#B42318' if rem < 0 else '#067647' }}">{{ rem }}</strong></div>
         {% endif %}
       </div>
       {% if schedule_entries %}
@@ -31323,12 +30712,12 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
       <tbody>{% for s in schedule_entries %}<tr>
         <td style="font-weight:600;white-space:nowrap">{{ s.schedule_date }}</td>
         <td style="font-size:13px">{{ s.crew_members or '—' }}</td>
-        <td style="font-size:12px;color:#6b7280">{{ s.notes or '' }}</td>
-        <td style="font-weight:500;color:#1a3c5e">$1,850</td>
+        <td style="font-size:12px;color:#475467">{{ s.notes or '' }}</td>
+        <td style="font-weight:500;color:#101828">$1,850</td>
         <td><button class="btn btn-danger btn-sm" onclick="deleteSchedEntry({{ s.id }}, this)">🗑</button></td>
       </tr>{% endfor %}</tbody></table>
       {% else %}
-      <div style="text-align:center;padding:40px;color:#9ca3af">No days logged yet.</div>
+      <div style="text-align:center;padding:40px;color:#667085">No days logged yet.</div>
       {% endif %}
     </div>
   </div>
@@ -31341,7 +30730,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
       {% if expenses %}
       <div class="totals-bar">
         {% for cat, total in expense_totals.items() %}<div class="t-item">{{ cat|title }}: <strong>${{ "{:,.0f}".format(total) }}</strong></div>{% endfor %}
-        <div class="t-item" style="font-weight:700">Total: <strong style="color:#1a3c5e">${{ "{:,.2f}".format(expense_grand_total) }}</strong></div>
+        <div class="t-item" style="font-weight:700">Total: <strong style="color:#101828">${{ "{:,.2f}".format(expense_grand_total) }}</strong></div>
       </div>
       <table><thead><tr><th>Date</th><th>Category</th><th>Vendor</th><th>Description</th><th>Amount</th><th></th></tr></thead>
       <tbody>{% for e in expenses %}<tr>
@@ -31356,7 +30745,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
         </td>
       </tr>{% endfor %}</tbody></table>
       {% else %}
-      <div style="text-align:center;padding:40px;color:#9ca3af">No expenses logged yet.</div>
+      <div style="text-align:center;padding:40px;color:#667085">No expenses logged yet.</div>
       {% endif %}
     </div>
   </div>
@@ -31367,7 +30756,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="edit-job-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('edit-job-modal')">×</button>
-      <h3>✏️ Edit Job</h3>
+      <h3>Edit Job</h3>
       <div class="form-row">
         <div class="form-group"><label>Client Name</label><input id="ej-client" value="{{ job.client_name or '' }}"></div>
         <div class="form-group"><label>Contact</label><input id="ej-contact" value="{{ job.client_contact or '' }}"></div>
@@ -31393,8 +30782,8 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="voice-co-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('voice-co-modal')">×</button>
-      <h3>🎤 Voice Change Order</h3>
-      <p style="font-size:13px;color:#6b7280;margin-bottom:14px">Tap the mic, describe the change, then save.</p>
+      <h3>Voice Change Order</h3>
+      <p style="font-size:13px;color:#475467;margin-bottom:14px">Tap the mic, describe the change, then save.</p>
       <div class="voice-rec">
         <button class="voice-btn" id="voice-btn" onclick="toggleRecording()">🎤</button>
         <div class="voice-status" id="voice-status">Tap to record</div>
@@ -31408,7 +30797,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
         <div class="form-group"><label>Requires Client Approval</label><select id="voice-co-approval"><option value="1">Yes — send to client</option><option value="0">No — log only</option></select></div>
         <div class="form-group"><label>Client Email</label><input id="voice-co-email" value="{{ job.client_email or '' }}"></div>
       </div>
-      <button class="btn btn-primary" onclick="submitVoiceCO()">💾 Save Change Order</button>
+      <button class="btn btn-primary" onclick="submitVoiceCO()">Save Change Order</button>
     </div>
   </div>
 
@@ -31416,7 +30805,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="new-co-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('new-co-modal')">×</button>
-      <h3>📝 New Change Order</h3>
+      <h3>New Change Order</h3>
       <div class="form-row">
         <div class="form-group"><label>CO #</label><input id="co-num" placeholder="Auto"></div>
         <div class="form-group"><label>Amount ($)</label><input id="co-amount" type="number" step="0.01"></div>
@@ -31436,14 +30825,14 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="add-sched-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('add-sched-modal')">×</button>
-      <h3>📅 Log Day on Job</h3>
-      <p style="font-size:13px;color:#6b7280;margin-bottom:14px">1 day = <strong>$1,850</strong> crew cost.</p>
+      <h3>Log Day on Job</h3>
+      <p style="font-size:13px;color:#475467;margin-bottom:14px">1 day = <strong>$1,850</strong> crew cost.</p>
       <div class="form-row">
         <div class="form-group"><label>Date</label><input id="sched-date" type="date" value="{{ today }}"></div>
       </div>
       <div class="form-group" style="margin-bottom:10px"><label>Crew Members</label>
         <input id="sched-crew" placeholder="e.g. John, Maria, Tom">
-        {% if crew_members %}<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">{% for cm in crew_members %}<span onclick="addCrewName('{{ cm.name }}')" style="background:#e5e7eb;padding:3px 9px;border-radius:12px;font-size:12px;cursor:pointer;user-select:none">{{ cm.name }}</span>{% endfor %}</div>{% endif %}
+        {% if crew_members %}<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">{% for cm in crew_members %}<span onclick="addCrewName('{{ cm.name }}')" style="background:#E4E7EC;padding:3px 9px;border-radius:12px;font-size:12px;cursor:pointer;user-select:none">{{ cm.name }}</span>{% endfor %}</div>{% endif %}
       </div>
       <div class="form-group" style="margin-bottom:18px"><label>Notes</label><textarea id="sched-notes" rows="2"></textarea></div>
       <button class="btn btn-primary" onclick="submitSchedEntry()">Save Day ($1,850)</button>
@@ -31454,7 +30843,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="add-expense-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('add-expense-modal')">×</button>
-      <h3>💳 Add Expense</h3>
+      <h3>Add Expense</h3>
       <div class="form-row">
         <div class="form-group"><label>Date</label><input id="exp-date" type="date" value="{{ today }}"></div>
         <div class="form-group"><label>Category</label>
@@ -31475,7 +30864,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="add-proposal-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('add-proposal-modal')">×</button>
-      <h3>📋 Add Proposal</h3>
+      <h3>Add Proposal</h3>
       <div class="form-row">
         <div class="form-group"><label>Proposal #</label><input id="prop-num" placeholder="e.g. 2024-001"></div>
         <div class="form-group"><label>Bid / Contract Amount ($)</label><input id="prop-bid" type="number" step="0.01" placeholder="0.00"></div>
@@ -31500,7 +30889,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
   <div class="modal-overlay" id="upload-plan-modal">
     <div class="modal">
       <button class="modal-close" onclick="closeModal('upload-plan-modal')">×</button>
-      <h3>🗺 Upload Site Plan</h3>
+      <h3>Upload Site Plan</h3>
       <div class="form-group" style="margin-bottom:10px"><label>File</label><input id="plan-file" type="file" accept=".pdf,.dwg,.dxf,.jpg,.jpeg,.png,.tif,.tiff"></div>
       <div class="form-group" style="margin-bottom:10px"><label>Description</label><input id="plan-desc" placeholder="e.g. Irrigation layout Rev 3"></div>
       <div class="form-group" style="margin-bottom:18px"><label>Mark as Current</label><select id="plan-current"><option value="1">Yes</option><option value="0">No</option></select></div>
@@ -31520,7 +30909,7 @@ const initTab=new URLSearchParams(location.search).get('tab')||'overview';switch
 function addCrewName(name){const el=document.getElementById('sched-crew');el.value=el.value?(el.value+', '+name):name;}
 let recognition=null,isRecording=false,fullTranscript='';
 function toggleRecording(){if(!('webkitSpeechRecognition'in window)&&!('SpeechRecognition'in window)){alert('Speech recognition not supported. Try Chrome.');return;}isRecording?stopRecording():startRecording();}
-function startRecording(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;recognition=new SR();recognition.continuous=true;recognition.interimResults=true;recognition.lang='en-US';fullTranscript='';recognition.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)fullTranscript+=e.results[i][0].transcript+' ';else interim=e.results[i][0].transcript;}document.getElementById('voice-transcript').value=fullTranscript+interim;};recognition.onend=()=>{if(isRecording)recognition.start();};recognition.start();isRecording=true;document.getElementById('voice-btn').classList.add('recording');document.getElementById('voice-btn').textContent='⏹';document.getElementById('voice-status').textContent='🔴 Recording…';}
+function startRecording(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;recognition=new SR();recognition.continuous=true;recognition.interimResults=true;recognition.lang='en-US';fullTranscript='';recognition.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)fullTranscript+=e.results[i][0].transcript+' ';else interim=e.results[i][0].transcript;}document.getElementById('voice-transcript').value=fullTranscript+interim;};recognition.onend=()=>{if(isRecording)recognition.start();};recognition.start();isRecording=true;document.getElementById('voice-btn').classList.add('recording');document.getElementById('voice-btn').textContent='⏹';document.getElementById('voice-status').textContent='Recording…';}
 function stopRecording(){if(recognition){recognition.onend=null;recognition.stop();}isRecording=false;document.getElementById('voice-btn').classList.remove('recording');document.getElementById('voice-btn').textContent='🎤';document.getElementById('voice-status').textContent='Done — review and save.';const txt=document.getElementById('voice-transcript').value.trim();if(txt&&!document.getElementById('voice-co-title').value)document.getElementById('voice-co-title').value=txt.split(/[.!?]/)[0].substring(0,80);}
 function api(url,data,cb){fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json()).then(d=>{if(d.success)cb(d);else alert('Error: '+(d.error||'Unknown error'));}).catch(e=>alert('Network error: '+e));}
 function saveJobInfo(){api('/installation/api/job/update',{job_id:JOB_ID,client_name:document.getElementById('ej-client').value,client_contact:document.getElementById('ej-contact').value,client_email:document.getElementById('ej-email').value,inst_status:document.getElementById('ej-status').value,project_address:document.getElementById('ej-address').value,start_date:document.getElementById('ej-start').value,end_date:document.getElementById('ej-end').value,contract_value:document.getElementById('ej-value').value,description:document.getElementById('ej-desc').value},()=>location.reload());}
@@ -31543,63 +30932,57 @@ function deletePlan(id,btn){if(!confirm('Delete this plan?'))return;api('/instal
 # ── Weekly Schedule ──────────────────────────────────────────────────────────
 
 INSTALLATION_SCHEDULE_TEMPLATE = _INST_CSS + r"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Weekly Schedule</title>
 <style>
 /* ── screen styles ── */
-.top-nav{background:#1a3c5e;color:white;padding:10px 20px;display:flex;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:200}
-.top-nav h1{font-size:17px;font-weight:700}
-.top-nav nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
-.top-nav nav a{color:rgba(255,255,255,.85);text-decoration:none;padding:5px 11px;border-radius:5px;font-size:13px}
-.top-nav nav a:hover{background:rgba(255,255,255,.15)}
-.top-nav nav a.active{background:rgba(255,255,255,.2);color:white;font-weight:600}
-.week-controls{display:flex;align-items:center;gap:8px;padding:14px 20px;background:white;border-bottom:1px solid #e5e7eb;flex-wrap:wrap}
-.week-controls h2{font-size:16px;font-weight:700;color:#1a3c5e;flex:1}
+.week-controls{display:flex;align-items:center;gap:8px;padding:14px 20px;background:white;border-bottom:1px solid #E4E7EC;flex-wrap:wrap}
+.week-controls h2{font-size:16px;font-weight:700;color:#101828;flex:1}
 .btn{display:inline-flex;align-items:center;gap:4px;padding:6px 13px;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;border:none;text-decoration:none;transition:all .15s}
-.btn-primary{background:#1a3c5e;color:white}.btn-primary:hover{background:#0f2a45}
-.btn-secondary{background:#e5e7eb;color:#374151}.btn-secondary:hover{background:#d1d5db}
-.btn-print{background:#059669;color:white}.btn-print:hover{background:#047857}
-.btn-danger{background:#dc2626;color:white}.btn-danger:hover{background:#b91c1c}
+.btn-primary{background:#1F3FBF;color:white}.btn-primary:hover{background:#18329B}
+.btn-secondary{background:#E4E7EC;color:#344054}.btn-secondary:hover{background:#D0D5DD}
+.btn-print{background:#1F3FBF;color:white}.btn-print:hover{background:#1F3FBF}
+.btn-danger{background:#B42318;color:white}.btn-danger:hover{background:#B42318}
 .btn-sm{padding:4px 9px;font-size:12px}
 .schedule-wrap{overflow-x:auto;padding:16px 20px}
 .schedule-table{border-collapse:collapse;width:100%;min-width:900px;font-family:Arial,'Helvetica Neue',sans-serif}
 .schedule-table th,.schedule-table td{border:2px solid #333;text-align:center;vertical-align:top}
 /* header row */
-.hdr-crew{background:#1a3c5e;color:white;font-weight:700;font-size:13px;padding:10px 8px;width:90px;min-width:80px}
-.hdr-day{background:#00897b;color:white;font-weight:700;font-size:13px;padding:10px 6px;min-width:140px}
+.hdr-crew{background:#1F3FBF;color:white;font-weight:700;font-size:13px;padding:10px 8px;width:90px;min-width:80px}
+.hdr-day{background:#1F3FBF;color:white;font-weight:700;font-size:13px;padding:10px 6px;min-width:140px}
 .hdr-day .day-name{font-size:14px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
 .hdr-day .day-date{font-size:11px;font-weight:600;opacity:.9;margin-top:2px}
 /* crew info cell */
 .crew-cell{background:#111;color:white;font-weight:700;font-size:11px;padding:10px 6px;text-align:center;vertical-align:middle;width:90px}
 .crew-cell .crew-name{font-size:12px;font-weight:800;text-transform:uppercase;color:#fff;margin-bottom:4px;line-height:1.2}
-.crew-cell .crew-meta{font-size:10px;color:#ccc;line-height:1.4}
+.crew-cell .crew-meta{font-size:10px;color:#D0D5DD;line-height:1.4}
 /* assignment cell */
 .assign-cell{background:white;padding:0;min-height:100px;position:relative;cursor:pointer;transition:background .15s}
-.assign-cell:hover{background:#f0f9ff}
-.assign-cell.sat-cell{background:#f5f5f5;cursor:default}
-.assign-cell.sat-cell:hover{background:#f5f5f5}
+.assign-cell:hover{background:#EEF2FD}
+.assign-cell.sat-cell{background:#F7F8FA;cursor:default}
+.assign-cell.sat-cell:hover{background:#F7F8FA}
 .cell-inner{padding:8px 6px;min-height:100px;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
-.cell-job{font-weight:800;font-size:12px;text-transform:uppercase;color:#1a1a1a;line-height:1.3;text-align:center;margin-bottom:4px}
-.cell-prop{font-size:11px;font-weight:600;color:#333;text-align:center;margin-bottom:4px}
-.cell-counter{font-size:11px;font-weight:700;color:#1a3c5e;text-align:center;border-top:1px solid #ddd;padding-top:4px;width:100%}
-.cell-counter span.used{color:#1a3c5e}.cell-counter span.remaining{color:#d32f2f}
-.cell-off{font-weight:800;font-size:14px;color:#666;letter-spacing:1px}
-.cell-empty-hint{font-size:11px;color:#bbb;text-align:center;padding:4px}
-.cell-remove{position:absolute;top:3px;right:3px;background:none;border:none;font-size:14px;cursor:pointer;color:#ccc;line-height:1;padding:0}
-.cell-remove:hover{color:#dc2626}
+.cell-job{font-weight:800;font-size:12px;text-transform:uppercase;color:#101828;line-height:1.3;text-align:center;margin-bottom:4px}
+.cell-prop{font-size:11px;font-weight:600;color:#101828;text-align:center;margin-bottom:4px}
+.cell-counter{font-size:11px;font-weight:700;color:#101828;text-align:center;border-top:1px solid #E4E7EC;padding-top:4px;width:100%}
+.cell-counter span.used{color:#101828}.cell-counter span.remaining{color:#B42318}
+.cell-off{font-weight:800;font-size:14px;color:#475467;letter-spacing:1px}
+.cell-empty-hint{font-size:11px;color:#D0D5DD;text-align:center;padding:4px}
+.cell-remove{position:absolute;top:3px;right:3px;background:none;border:none;font-size:14px;cursor:pointer;color:#D0D5DD;line-height:1;padding:0}
+.cell-remove:hover{color:#B42318}
 /* modal */
 .modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center;padding:16px}
 .modal-overlay.open{display:flex}
 .modal{background:white;border-radius:12px;padding:26px;width:100%;max-width:480px;position:relative}
-.modal h3{font-size:17px;font-weight:700;color:#1a3c5e;margin-bottom:4px}
-.modal .modal-sub{font-size:13px;color:#6b7280;margin-bottom:18px}
-.modal-close{position:absolute;top:14px;right:16px;background:none;border:none;font-size:22px;cursor:pointer;color:#9ca3af}
-label{font-size:13px;font-weight:600;color:#374151;display:block;margin-bottom:3px}
-select,input,textarea{padding:8px 11px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;width:100%;font-family:inherit}
-select:focus,input:focus{outline:none;border-color:#1a3c5e}
+.modal h3{font-size:17px;font-weight:700;color:#101828;margin-bottom:4px}
+.modal .modal-sub{font-size:13px;color:#475467;margin-bottom:18px}
+.modal-close{position:absolute;top:14px;right:16px;background:none;border:none;font-size:22px;cursor:pointer;color:#667085}
+label{font-size:13px;font-weight:600;color:#344054;display:block;margin-bottom:3px}
+select,input,textarea{padding:8px 11px;border:1px solid #D0D5DD;border-radius:6px;font-size:14px;width:100%;font-family:inherit}
+select:focus,input:focus{outline:none;border-color:#1F3FBF}
 .form-group{margin-bottom:12px}
 /* ── print styles ── */
 @media print {
@@ -31608,10 +30991,10 @@ select:focus,input:focus{outline:none;border-color:#1a3c5e}
   body{background:white;margin:0}
   .schedule-table{min-width:0;width:100%;border-collapse:collapse}
   .schedule-table th,.schedule-table td{border:2px solid #000!important}
-  .hdr-day{background:#00897b!important;color:white!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .hdr-crew{background:#1a3c5e!important;color:white!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .hdr-day{background:#1F3FBF!important;color:white!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .hdr-crew{background:#1F3FBF!important;color:white!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .crew-cell{background:#111!important;color:white!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .sat-cell{background:#f5f5f5!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .sat-cell{background:#F7F8FA!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .assign-cell:hover{background:white!important}
   @page{size:landscape;margin:.4in}
 }
@@ -31652,30 +31035,20 @@ select:focus,input:focus{outline:none;border-color:#1a3c5e}
     </script>
 </head>
 <body>
-<div class="top-nav no-print">
-  <h1>📅 Weekly Schedule</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#8592; Back</button>
-    <a href="/installation">Jobs</a>
-    <a href="/installation/schedule" class="active">📅 Schedule</a>
-    <a href="/installation/crews">👷 Crews</a>
-    <a href="/installation/rate-card">📋 Expense Catalog</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-</div>
+{% call install_bar('Installation', 'schedule') %}{% endcall %}
 
 <div class="week-controls no-print">
   <h2>Week of {{ week_label }}</h2>
   <a href="/installation/schedule?week={{ prev_week }}" class="btn btn-secondary btn-sm">← Prev</a>
   <a href="/installation/schedule" class="btn btn-secondary btn-sm">Today</a>
   <a href="/installation/schedule?week={{ next_week }}" class="btn btn-secondary btn-sm">Next →</a>
-  <button class="btn btn-print btn-sm" onclick="window.print()">🖨 Print Schedule</button>
+  <button class="btn btn-print btn-sm" onclick="window.print()">Print Schedule</button>
 </div>
 
 <div class="schedule-wrap">
 {% if not crews %}
-<div style="text-align:center;padding:60px;color:#9ca3af">
-  <div style="font-size:48px;margin-bottom:12px">👷</div>
+<div style="text-align:center;padding:60px;color:#667085">
+  
   <p style="font-size:16px">No crews set up yet.</p>
   <a href="/installation/crews" class="btn btn-primary" style="margin-top:16px;display:inline-flex">Set Up Crews →</a>
 </div>
@@ -31837,7 +31210,7 @@ function removeEntry(e, entryId) {
 # ── Crew Management Page ─────────────────────────────────────────────────────
 
 INSTALLATION_CREWS_TEMPLATE = _INST_CSS + """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crew Management</title>
 <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -31876,17 +31249,7 @@ INSTALLATION_CREWS_TEMPLATE = _INST_CSS + """<!DOCTYPE html>
     </script>
 </head>
 <body>
-<div class="top-bar">
-  <h1>👷 Crew Management</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#8592; Back</button>
-    <a href="/installation">Jobs</a>
-    <a href="/installation/schedule">📅 Schedule</a>
-    <a href="/installation/crews" class="active">👷 Crews</a>
-    <a href="/installation/rate-card">📋 Expense Catalog</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-</div>
+{% call install_bar('Installation', 'crews') %}{% endcall %}
 <div class="page">
   <div class="card">
     <div class="card-title">Add New Crew</div>
@@ -31913,13 +31276,13 @@ INSTALLATION_CREWS_TEMPLATE = _INST_CSS + """<!DOCTYPE html>
           <button onclick="moveCrew({{ c.id }}, 'down')" class="btn btn-secondary btn-sm">↓</button>
         </td>
         <td>
-          <button onclick="editCrewPrompt({{ c.id }}, '{{ c.name }}', {{ c.crew_size }}, '{{ c.truck_number }}')" class="btn btn-secondary btn-sm">✏️ Edit</button>
+          <button onclick="editCrewPrompt({{ c.id }}, '{{ c.name }}', {{ c.crew_size }}, '{{ c.truck_number }}')" class="btn btn-secondary btn-sm">Edit</button>
           <button onclick="toggleCrew({{ c.id }}, this)" class="btn btn-danger btn-sm">Deactivate</button>
         </td>
       </tr>
       {% endfor %}
       {% if not crews %}
-      <tr><td colspan="5" style="text-align:center;color:#9ca3af;padding:30px">No crews yet. Add one above.</td></tr>
+      <tr><td colspan="5" style="text-align:center;color:#667085;padding:30px">No crews yet. Add one above.</td></tr>
       {% endif %}
       </tbody>
     </table>
@@ -33349,24 +32712,24 @@ INSTALLATION_CO_APPROVAL_TEMPLATE = '''
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Change Order {{ co.co_number or '' }} - Stahlman-England</title>
 <style>
-  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',sans-serif; background:#F8FAFC; color:#0F172A; }
+  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',sans-serif; background:#F7F8FA; color:#101828; }
   .wrap { max-width:620px; margin:0 auto; padding:32px 16px; }
-  .brand { font-weight:700; color:#1a3c5e; font-size:18px; margin-bottom:20px; }
-  .card { background:#fff; border:1px solid #E2E8F0; border-radius:14px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
+  .brand { font-weight:700; color:#101828; font-size:18px; margin-bottom:20px; }
+  .card { background:#fff; border:1px solid #E4E7EC; border-radius:14px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
   h1 { font-size:21px; margin:0 0 4px; }
-  .sub { color:#64748B; font-size:14px; margin-bottom:18px; }
-  .row { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid #E2E8F0; font-size:15px; }
-  .row .k { color:#64748B; }
+  .sub { color:#475467; font-size:14px; margin-bottom:18px; }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid #E4E7EC; font-size:15px; }
+  .row .k { color:#475467; }
   .amount { font-size:24px; font-weight:700; }
-  .desc { white-space:pre-wrap; line-height:1.55; font-size:15px; padding:12px 0; border-top:1px solid #E2E8F0; }
+  .desc { white-space:pre-wrap; line-height:1.55; font-size:15px; padding:12px 0; border-top:1px solid #E4E7EC; }
   .actions { display:flex; gap:10px; margin-top:20px; flex-wrap:wrap; }
   button { flex:1; min-width:140px; padding:13px 18px; border-radius:8px; border:none; font-size:15px; font-weight:600; cursor:pointer; }
-  .approve { background:#1a3c5e; color:#fff; }
-  .reject { background:#fff; color:#B91C1C; border:1.5px solid #FECACA; }
+  .approve { background:#1F3FBF; color:#fff; }
+  .reject { background:#fff; color:#B42318; border:1.5px solid #FECDCA; }
   .done { margin-top:18px; padding:14px; border-radius:10px; font-weight:600; }
-  .done.approved { background:#DCFCE7; color:#166534; }
-  .done.rejected { background:#FEE2E2; color:#991B1B; }
-  .foot { color:#94A3B8; font-size:12px; text-align:center; margin-top:20px; }
+  .done.approved { background:#ECFDF3; color:#067647; }
+  .done.rejected { background:#FEF3F2; color:#B42318; }
+  .foot { color:#667085; font-size:12px; text-align:center; margin-top:20px; }
 </style>
 </head>
 <body>
@@ -33601,27 +32964,24 @@ def installation_all_change_orders():
                      ORDER BY ico.created_at DESC""")
         rows = c.fetchall()
         conn.close()
-        html = """<!DOCTYPE html><html><head><meta charset="UTF-8">
+        html = """<!DOCTYPE html><html lang="en" class="sx"><head><meta charset="UTF-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>All Change Orders</title>
         <style>
         *{box-sizing:border-box;margin:0;padding:0}
-        body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f0f2f5}
-        .top-bar{background:#1a3c5e;color:white;padding:12px 24px;display:flex;align-items:center;justify-content:space-between}
-        .top-bar h1{font-size:18px;font-weight:700}
-        .top-bar a{color:rgba(255,255,255,.85);text-decoration:none;font-size:14px;margin-left:16px}
+        body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F7F8FA}
         .content{max-width:1200px;margin:0 auto;padding:24px}
         .card{background:white;border-radius:10px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
         table{width:100%;border-collapse:collapse}
-        th{text-align:left;padding:10px 12px;background:#f9fafb;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;border-bottom:1px solid #e5e7eb}
-        td{padding:10px 12px;border-bottom:1px solid #f3f4f6;font-size:14px}
+        th{text-align:left;padding:10px 12px;background:#F7F8FA;font-size:12px;font-weight:600;color:#475467;text-transform:uppercase;border-bottom:1px solid #E4E7EC}
+        td{padding:10px 12px;border-bottom:1px solid #F7F8FA;font-size:14px}
         .badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase}
-        .badge-draft{background:#e5e7eb;color:#374151}
-        .badge-pending_approval{background:#fef3c7;color:#92400e}
-        .badge-approved{background:#d1fae5;color:#065f46}
-        .badge-rejected{background:#fee2e2;color:#b91c1c}
-        .badge-no_approval_needed{background:#ede9fe;color:#5b21b6}
-        a.job-link{color:#1a3c5e;text-decoration:none;font-weight:500}
+        .badge-draft{background:#E4E7EC;color:#344054}
+        .badge-pending_approval{background:#FFFAEB;color:#B54708}
+        .badge-approved{background:#ECFDF3;color:#067647}
+        .badge-rejected{background:#FEF3F2;color:#B42318}
+        .badge-no_approval_needed{background:#EEF2FD;color:#18329B}
+        a.job-link{color:#101828;text-decoration:none;font-weight:500}
         a.job-link:hover{text-decoration:underline}
         </style><meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -33658,8 +33018,7 @@ def installation_all_change_orders():
     })();
     </script>
 </head><body>
-        <div class="top-bar"><h1>📝 All Change Orders</h1>
-        <nav><a href="/installation">← Installation</a><a href="/dashboard">Dashboard</a></nav></div>
+        """ + str(install_bar('Installation', 'change-orders')) + """
         <div class="content"><div class="card">
         <table><thead><tr><th>CO #</th><th>Job</th><th>Title</th><th>Amount</th><th>Status</th><th>Created</th><th>Approved</th></tr></thead>
         <tbody>"""
@@ -34334,7 +33693,7 @@ def installation_standalone_proposal(prop_id):
         excl_block = (f'<div class="prop-excl-box"><strong>Exclusions:</strong> {esc(exclusions)}</div>') if exclusions else ''
 
         html = _INST_CSS + f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx sx-print">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(page_title)}</title>
 <style>
@@ -34489,25 +33848,15 @@ body{{background:#eef0f3;margin:0}}
     </script>
 </head>
 <body>
-<div class="top-bar">
-  <h1>&#128203; {esc(po_display)}</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#8592; Back</button>
-    <a href="/installation">Jobs</a>
-    <a href="/installation/schedule">📅 Schedule</a>
-    <a href="/installation/crews">👷 Crews</a>
-    <a href="/installation/rate-card">📋 Expense Catalog</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-</div>
+{install_bar(po_display, 'proposal')}
 
 <!-- Tab switcher -->
 <div class="ep-tabs">
-  <button class="ep-tab-btn active" id="btn-estimate" onclick="switchTab('estimate')">&#128202; Estimate</button>
-  <button class="ep-tab-btn" id="btn-proposal" onclick="switchTab('proposal')">&#128203; Proposal</button>
+  <button class="ep-tab-btn active" id="btn-estimate" onclick="switchTab('estimate')">Estimate</button>
+  <button class="ep-tab-btn" id="btn-proposal" onclick="switchTab('proposal')">Proposal</button>
 </div>
 
-<div style="height:calc(100vh - 96px);overflow-y:auto;background:#eef0f3">
+<div style="height:calc(100vh - 153px);overflow-y:auto;background:#eef0f3">
 
 <!-- ═══════════════ ESTIMATE TAB ═══════════════ -->
 <div id="tab-estimate" class="ep-tab" style="max-width:1100px;margin:0 auto;padding:16px">
@@ -34531,7 +33880,7 @@ body{{background:#eef0f3;margin:0}}
 
   <!-- job continuation banner -->
   <div id="continuation-bar" style="display:none;background:#fffbeb;border-bottom:1px solid #fcd34d;padding:8px 22px;font-size:13px;align-items:center;gap:12px">
-    <span>&#128279; Possible continuation:</span>
+    <span>Possible continuation:</span>
     <span id="cont-job-name" style="font-weight:700"></span>
     <button onclick="linkToCont()" class="btn btn-secondary btn-sm">Link to this job</button>
     <button onclick="document.getElementById('continuation-bar').style.display='none'" style="background:none;border:none;color:#9ca3af;cursor:pointer">&#10005;</button>
@@ -34553,10 +33902,10 @@ body{{background:#eef0f3;margin:0}}
       <button class="btn btn-secondary btn-sm" onclick="saveAll()">Save</button>
       <button class="btn btn-secondary btn-sm" onclick="revise()">Revise</button>
       <button class="btn btn-print btn-sm" onclick="window.print()">Print</button>
-      <button class="btn btn-secondary btn-sm" onclick="openRateCardModal()">&#128218; Expense Catalog</button>
-      <button class="btn btn-secondary btn-sm" onclick="openLogoModal()">&#128444; Logo</button>
+      <button class="btn btn-secondary btn-sm" onclick="openRateCardModal()">Expense Catalog</button>
+      <button class="btn btn-secondary btn-sm" onclick="openLogoModal()">Logo</button>
       <button class="btn btn-secondary btn-sm" onclick="openLaborModal()" style="background:#15803d;color:white;border-color:#15803d">&#9889; Calc Labor</button>
-      <button class="btn btn-sm" onclick="deleteThisProposal()" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5">&#128465; Delete</button>
+      <button class="btn btn-sm" onclick="deleteThisProposal()" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5">Delete</button>
     </div>
   </div>
 
@@ -35284,7 +34633,7 @@ async function removeLogo(){{
 <div id="logo-modal" class="imp-modal-bg">
   <div class="imp-modal" style="max-width:460px">
     <div class="imp-modal-hdr">
-      <span>&#128444; Company Logo</span>
+      <span>Company Logo</span>
       <button onclick="closeLogoModal()" style="background:none;border:none;color:white;font-size:20px;cursor:pointer">&times;</button>
     </div>
     <div class="imp-modal-body" style="text-align:center;padding:24px 20px">
@@ -35337,7 +34686,7 @@ async function removeLogo(){{
 <div id="rc-modal" class="imp-modal-bg">
   <div class="imp-modal">
     <div class="imp-modal-hdr">
-      <span>&#128218; Expense Catalog</span>
+      <span>Expense Catalog</span>
       <button onclick="closeRateCardModal()" style="background:none;border:none;color:white;font-size:20px;cursor:pointer">&times;</button>
     </div>
     <div class="imp-modal-body">
@@ -35389,49 +34738,49 @@ def installation_rate_card_page():
         items_json = _json.dumps(items)
 
         html = _INST_CSS + """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="sx">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Expense Catalog</title>
 <style>
-body{background:#f0f2f5}
+body{background:#F7F8FA}
 .pc-wrap{max-width:1100px;margin:0 auto;padding:20px}
-.pc-add-card{background:white;border-radius:10px;border:1px solid #e5e7eb;padding:20px 24px;margin-bottom:20px;box-shadow:0 1px 6px rgba(0,0,0,.06)}
-.pc-add-card h2{font-size:15px;font-weight:800;color:#1a3c5e;margin-bottom:14px;letter-spacing:.3px}
+.pc-add-card{background:white;border-radius:10px;border:1px solid #E4E7EC;padding:20px 24px;margin-bottom:20px;box-shadow:0 1px 6px rgba(0,0,0,.06)}
+.pc-add-card h2{font-size:15px;font-weight:800;color:#101828;margin-bottom:14px;letter-spacing:.3px}
 .pc-add-grid{display:flex;flex-direction:column;gap:10px}
 .pc-add-row1{display:grid;grid-template-columns:2.5fr 1fr 0.55fr 0.9fr 1.1fr;gap:10px;align-items:end}
 .pc-add-row2{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}
-.pc-add-grid label{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:3px}
-.pc-add-grid input,.pc-add-grid select{width:100%;border:1px solid #d1d5db;border-radius:6px;padding:7px 10px;font-size:13px;font-family:inherit}
-.pc-add-grid input:focus,.pc-add-grid select:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.pc-add-grid label{font-size:10px;font-weight:800;color:#667085;text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:3px}
+.pc-add-grid input,.pc-add-grid select{width:100%;border:1px solid #D0D5DD;border-radius:6px;padding:7px 10px;font-size:13px;font-family:inherit}
+.pc-add-grid input:focus,.pc-add-grid select:focus{outline:none;border-color:#1F3FBF;box-shadow:0 0 0 2px rgba(37,99,235,.12)}
 .pc-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
-.pc-search{flex:1;min-width:200px;border:1px solid #d1d5db;border-radius:8px;padding:8px 14px;font-size:13px;font-family:inherit}
-.pc-search:focus{outline:none;border-color:#2563eb}
-.pc-cat-btn{padding:5px 14px;border-radius:20px;border:1px solid #d1d5db;background:white;cursor:pointer;font-size:12px;font-weight:600;color:#6b7280;transition:all .15s}
-.pc-cat-btn.active,.pc-cat-btn:hover{background:#1a3c5e;color:white;border-color:#1a3c5e}
-.pc-count{font-size:12px;color:#9ca3af;margin-left:auto}
-.pc-table-wrap{background:white;border-radius:10px;border:1px solid #e5e7eb;overflow:hidden;box-shadow:0 1px 6px rgba(0,0,0,.06)}
+.pc-search{flex:1;min-width:200px;border:1px solid #D0D5DD;border-radius:8px;padding:8px 14px;font-size:13px;font-family:inherit}
+.pc-search:focus{outline:none;border-color:#1F3FBF}
+.pc-cat-btn{padding:5px 14px;border-radius:20px;border:1px solid #D0D5DD;background:white;cursor:pointer;font-size:12px;font-weight:600;color:#475467;transition:all .15s}
+.pc-cat-btn.active,.pc-cat-btn:hover{background:#1F3FBF;color:white;border-color:#1F3FBF}
+.pc-count{font-size:12px;color:#667085;margin-left:auto}
+.pc-table-wrap{background:white;border-radius:10px;border:1px solid #E4E7EC;overflow:hidden;box-shadow:0 1px 6px rgba(0,0,0,.06)}
 .pc-table{width:100%;border-collapse:collapse;font-size:13px}
-.pc-table th{background:#f1f5f9;padding:9px 14px;text-align:left;font-size:10px;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid #e2e8f0}
+.pc-table th{background:#F7F8FA;padding:9px 14px;text-align:left;font-size:10px;font-weight:800;color:#475467;text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid #E4E7EC}
 .pc-table th.th-r{text-align:right}
-.pc-table td{padding:8px 14px;border-bottom:1px solid #f1f5f9;vertical-align:middle;color:#374151}
-.pc-table tbody tr:hover td{background:#f8fafc}
-.pc-cat-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;background:#e0f2fe;color:#0369a1}
-.pc-cat-badge.labor{background:#dcfce7;color:#15803d}
-.pc-cat-badge.equipment{background:#fef9c3;color:#854d0e}
+.pc-table td{padding:8px 14px;border-bottom:1px solid #F7F8FA;vertical-align:middle;color:#344054}
+.pc-table tbody tr:hover td{background:#F7F8FA}
+.pc-cat-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;background:#EEF2FD;color:#1F3FBF}
+.pc-cat-badge.labor{background:#ECFDF3;color:#067647}
+.pc-cat-badge.equipment{background:#FFFAEB;color:#B54708}
 .pc-cat-badge.travel{background:#fce7f3;color:#9d174d}
-.pc-cat-badge.subcontractor{background:#ede9fe;color:#6d28d9}
-.pc-cat-badge.other{background:#f1f5f9;color:#475569}
-.pc-cost{font-weight:700;color:#1a3c5e;text-align:right;font-size:14px}
-.pc-unit{color:#6b7280}
-.pc-edit-row input,.pc-edit-row select{border:1px solid #93c5fd;border-radius:5px;padding:4px 7px;font-size:12px;width:100%}
+.pc-cat-badge.subcontractor{background:#EEF2FD;color:#18329B}
+.pc-cat-badge.other{background:#F7F8FA;color:#475467}
+.pc-cost{font-weight:700;color:#101828;text-align:right;font-size:14px}
+.pc-unit{color:#475467}
+.pc-edit-row input,.pc-edit-row select{border:1px solid #C7D3F7;border-radius:5px;padding:4px 7px;font-size:12px;width:100%}
 .pc-act{display:flex;gap:6px;justify-content:flex-end}
-.btn-edit{padding:4px 10px;border:1px solid #d1d5db;background:white;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600;color:#374151}
-.btn-edit:hover{background:#f1f5f9}
-.btn-save{padding:4px 10px;border:none;background:#2563eb;color:white;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600}
-.btn-save:hover{background:#1d4ed8}
-.btn-del{padding:4px 8px;border:none;background:#fee2e2;color:#dc2626;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600}
-.btn-del:hover{background:#fca5a5}
-.empty-state{text-align:center;padding:40px;color:#9ca3af}
+.btn-edit{padding:4px 10px;border:1px solid #D0D5DD;background:white;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600;color:#344054}
+.btn-edit:hover{background:#F7F8FA}
+.btn-save{padding:4px 10px;border:none;background:#1F3FBF;color:white;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600}
+.btn-save:hover{background:#1F3FBF}
+.btn-del{padding:4px 8px;border:none;background:#FEF3F2;color:#B42318;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600}
+.btn-del:hover{background:#FECDCA}
+.empty-state{text-align:center;padding:40px;color:#667085}
 </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -35469,18 +34818,7 @@ body{background:#f0f2f5}
     </script>
 </head>
 <body>
-<div class="top-bar">
-  <h1>&#128218; Expense Catalog</h1>
-  <nav>
-    <button onclick="history.back()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#8592; Back</button>
-    <a href="/installation">Jobs</a>
-    <a href="/installation/schedule">📅 Schedule</a>
-    <a href="/installation/crews">👷 Crews</a>
-    <a href="/installation/rate-card" class="active">📋 Expense Catalog</a>
-    <a href="/dashboard">Dashboard</a>
-  </nav>
-  <button onclick="openCatImportModal()" style="color:rgba(255,255,255,.85);background:none;border:1px solid rgba(255,255,255,.25);border-radius:5px;padding:5px 11px;font-size:13px;cursor:pointer;font-family:inherit" onmouseover="this.style.background='rgba(255,255,255,.15)'" onmouseout="this.style.background='none'">&#128229; Import</button>
-</div>
+%%BAR%%
 
 <div class="pc-wrap">
 
@@ -35506,14 +34844,14 @@ body{background:#f0f2f5}
       </div>
       <div class="pc-add-row2">
         <div><label>Notes</label><input id="new-notes" placeholder="Optional notes..."></div>
-        <div><label>&nbsp;</label><button onclick="addPart()" style="padding:8px 22px;background:#1a3c5e;color:white;border:none;border-radius:7px;cursor:pointer;font-weight:700;font-size:13px;white-space:nowrap">&#43; Add Part</button></div>
+        <div><label>&nbsp;</label><button onclick="addPart()" style="padding:8px 22px;background:#1F3FBF;color:white;border:none;border-radius:8px;cursor:pointer;font-weight:500;font-size:13px;white-space:nowrap">&#43; Add Part</button></div>
       </div>
     </div>
   </div>
 
   <!-- Toolbar -->
   <div class="pc-toolbar">
-    <input class="pc-search" id="pc-search" placeholder="&#128269; Search parts..." oninput="filterTable()">
+    <input class="pc-search" id="pc-search" placeholder="Search parts..." oninput="filterTable()">
     <button class="pc-cat-btn active" data-cat="" onclick="setCat(this,'')">All</button>
     <button class="pc-cat-btn" data-cat="materials" onclick="setCat(this,'materials')">Materials</button>
     <button class="pc-cat-btn" data-cat="labor" onclick="setCat(this,'labor')">Labor</button>
@@ -35545,7 +34883,8 @@ body{background:#f0f2f5}
 </div>
 
 <script>
-let _parts = """ + items_json + """;
+let _parts = """.replace('%%BAR%%', str(install_bar('Installation', 'rate-card', Markup(
+            '<button onclick="openCatImportModal()" class="btn">Import</button>')))) + items_json + """;
 let _filterCat = '';
 
 function fmtC(n){return '$'+(parseFloat(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});}
@@ -35795,7 +35134,7 @@ async function doCatImport(){
 <div id="cat-import-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;align-items:center;justify-content:center">
   <div style="background:white;border-radius:12px;width:820px;max-width:97vw;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)">
     <div style="background:#1a3c5e;color:white;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-      <span style="font-weight:700;font-size:15px">&#128229; Import to Expense Catalog</span>
+      <span style="font-weight:700;font-size:15px">Import to Expense Catalog</span>
       <button onclick="closeCatImportModal()" style="background:none;border:none;color:white;font-size:20px;cursor:pointer">&times;</button>
     </div>
     <div style="padding:18px;overflow-y:auto;flex:1">
@@ -35878,44 +35217,43 @@ SNOWBIRDS_TEMPLATE = '''
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Snowbirds</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root { --brand:#2563EB; --text-p:#0F172A; --text-s:#475569; --text-m:#94A3B8; --bg:#F8FAFC; --border:#E2E8F0; }
+  :root { --brand:#1F3FBF; --text-p:#101828; --text-s:#475467; --text-m:#667085; --bg:#F7F8FA; --border:#E4E7EC; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:'Inter',system-ui,sans-serif; background:var(--bg); color:var(--text-p); }
   .top { background:#fff; border-bottom:1px solid var(--border); padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
   .top a { color:var(--text-s); text-decoration:none; font-size:14px; }
   .wrap { max-width:960px; margin:0 auto; padding:32px 16px; }
-  h1 { font-size:26px; margin:0 0 6px; letter-spacing:-.02em; }
+  .pg { font-size:24px; font-weight:600; margin:0 0 4px; letter-spacing:-.5px; }
   .sub { color:var(--text-s); margin:0 0 24px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; }
   .card { display:block; background:#fff; border:1px solid var(--border); border-radius:14px; padding:22px; text-decoration:none; color:inherit;
           box-shadow:0 1px 3px rgba(0,0,0,.07); transition:transform .12s, box-shadow .12s; }
   .card:hover { transform:translateY(-2px); box-shadow:0 4px 16px rgba(0,0,0,.08); }
-  .card .icon { font-size:28px; }
+  .card .icon { width:40px; height:40px; border-radius:10px; background:#EEF2FD; color:#1F3FBF; display:flex; align-items:center; justify-content:center; }
   .card h2 { font-size:18px; margin:10px 0 6px; }
   .card p { color:var(--text-s); font-size:14px; line-height:1.5; margin:0 0 14px; }
   .cta { color:var(--brand); font-weight:600; font-size:14px; }
-  .warn { background:#FFFBEB; border:1px solid #FDE68A; color:#92400E; border-radius:10px; padding:10px 14px; margin-bottom:16px; font-size:14px; }
+  .warn { background:#FFFAEB; border:1px solid #FEDF89; color:#B54708; border-radius:10px; padding:10px 14px; margin-bottom:16px; font-size:14px; }
 </style>
 </head>
 <body>
-  <div class="top"><strong>Snowbirds</strong><a href="{{ url_for('dashboard') }}">← Back to dashboard</a></div>
+  {% call topbar('Snowbirds') %}{% endcall %}
   <div class="wrap">
-    <h1>Snowbirds</h1>
+    <h2 class="pg">Snowbirds</h2>
     <p class="sub">When Naples' part-time residents come back, and which of our clients they are.</p>
     {% if not configured %}
     <div class="warn">Snowbirds is not fully set up yet: SNOWBIRDS_SSO_SECRET, SNOWBIRDS_CLIENTS_URL and SNOWBIRDS_FORECAST_URL must be set on this service.</div>
     {% endif %}
     <div class="grid">
       <a class="card" href="{{ forecast_url or '#' }}" target="_blank" rel="noopener">
-        <div class="icon">📈</div>
+        <div class="icon">{{ icon('trend') }}</div>
         <h2>Season forecast</h2>
         <p>Predicted trough, season start and peak for Collier and Lee counties, from traffic, weather and airport arrivals.</p>
         <span class="cta">Open forecast →</span>
       </a>
       <a class="card" href="{{ url_for('snowbirds_clients') }}">
-        <div class="icon">🏡</div>
+        <div class="icon">{{ icon('home') }}</div>
         <h2>Clients &amp; quote resends</h2>
         <p>Jobber clients with a home up north, when each is due back, and outstanding quotes to resend with 10% off.</p>
         <span class="cta">Open clients →</span>
@@ -37969,10 +37307,10 @@ CASHFLOW_TEMPLATE = r'''<!DOCTYPE html>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <style>
   :root {
-    --brand:#2563EB; --brand-dark:#1D4ED8; --brand-light:#EFF6FF;
-    --ink:#0F172A; --ink2:#475569; --ink3:#94A3B8;
-    --bg:#F8FAFC; --card:#FFFFFF; --line:#E2E8F0; --line2:#F1F5F9;
-    --good:#059669; --good-bg:#ECFDF5; --warn:#B45309; --warn-bg:#FFFBEB; --bad:#DC2626; --bad-bg:#FEF2F2;
+    --brand:#1F3FBF; --brand-dark:#18329B; --brand-light:#EEF2FD;
+    --ink:#101828; --ink2:#475467; --ink3:#667085;
+    --bg:#F7F8FA; --card:#FFFFFF; --line:#E4E7EC; --line2:#F0F2F5;
+    --good:#067647; --good-bg:#ECFDF3; --warn:#B54708; --warn-bg:#FFFAEB; --bad:#B42318; --bad-bg:#FEF3F2;
     --in:#10B981; --out:#F43F5E;
     --b0:#3B82F6; --b1:#FBBF24; --b2:#F97316; --b3:#EF4444; --b4:#991B1B;
     --shadow:0 1px 3px rgba(15,23,42,.06),0 1px 2px rgba(15,23,42,.04);
@@ -38163,12 +37501,7 @@ CASHFLOW_TEMPLATE = r'''<!DOCTYPE html>
 <body>
 <div class="busy" id="busy"></div>
 <header class="top">
-  <div class="top-in">
-    <a class="back" href="{{ url_for('dashboard') }}">← <span>Dashboard</span></a>
-    <div class="sep"></div>
-    <h1>Cash Flow &amp; AR</h1>
-    <div class="src" id="src"><span class="dot"></span>Loading…</div>
-  </div>
+  {% call topbar('Cash Flow & AR') %}<div class="src" id="src"><span class="dot"></span>Loading…</div>{% endcall %}
   <nav class="tabs" id="tabs">
     <a href="#overview" data-t="overview">Overview</a>
     <a href="#receivables" data-t="receivables">Receivables</a>
@@ -39253,14 +38586,14 @@ def _cf_totp_check(user, code):
 CASHFLOW_VERIFY_TEMPLATE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Cash Flow sign-in</title>
 <style>
-body{margin:0;font-family:Inter,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:#F8FAFC;color:#0F172A;line-height:1.5}
-.box{max-width:440px;margin:8vh auto;background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:28px;box-shadow:0 1px 3px rgba(15,23,42,.06)}
-h1{font-size:19px;margin:0 0 6px}p{color:#475569;font-size:14px;margin:0 0 14px}
-.key{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:17px;letter-spacing:2px;background:#F1F5F9;border-radius:8px;padding:12px;text-align:center;word-break:break-all;margin:0 0 10px;color:#0F172A}
+body{margin:0;font-family:Inter,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:#F7F8FA;color:#101828;line-height:1.5}
+.box{max-width:440px;margin:8vh auto;background:#fff;border:1px solid #E4E7EC;border-radius:14px;padding:28px;box-shadow:0 1px 3px rgba(15,23,42,.06)}
+h1{font-size:19px;margin:0 0 6px}p{color:#475467;font-size:14px;margin:0 0 14px}
+.key{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:17px;letter-spacing:2px;background:#F1F5F9;border-radius:8px;padding:12px;text-align:center;word-break:break-all;margin:0 0 10px;color:#101828}
 input{font:inherit;font-size:24px;letter-spacing:8px;text-align:center;width:100%;box-sizing:border-box;padding:10px;border:1px solid #CBD5E1;border-radius:10px}
-button{margin-top:14px;width:100%;padding:11px;border:none;border-radius:10px;background:#2563EB;color:#fff;font:inherit;font-weight:700;font-size:15px;cursor:pointer}
+button{margin-top:14px;width:100%;padding:11px;border:none;border-radius:10px;background:#1F3FBF;color:#fff;font:inherit;font-weight:700;font-size:15px;cursor:pointer}
 .err{background:#FEF2F2;color:#B91C1C;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:12px}
-ol{padding-left:20px;color:#475569;font-size:14px}li{margin:4px 0}a{color:#2563EB}.back{display:block;text-align:center;margin-top:16px;font-size:13px}
+ol{padding-left:20px;color:#475467;font-size:14px}li{margin:4px 0}a{color:#1F3FBF}.back{display:block;text-align:center;margin-top:16px;font-size:13px}
 </style></head><body><div class="box">
 {% if not configured %}
 <h1>Cash Flow isn't ready on this server</h1>

@@ -8,15 +8,15 @@ _HEAD = r'''<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %} — The Office App</title>
 <style>
-:root{--brand:#2563EB;--brand-d:#1D4ED8;--ink:#0F172A;--ink2:#475569;--mute:#94A3B8;--line:#E2E8F0}
+:root{--brand:#1F3FBF;--brand-d:#18329B;--ink:#101828;--ink2:#475467;--mute:#667085;--line:#D0D5DD}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;
-  padding:24px;background:linear-gradient(150deg,#0B1426 0%,#132044 60%,#1E2A5A 100%);color:var(--ink)}
+  padding:24px;background:linear-gradient(150deg,#0E1250 0%,#13186F 100%);color:var(--ink)}
 .wrap{width:100%;max-width:420px}
 .brand{display:flex;align-items:center;justify-content:center;gap:10px;color:#fff;margin-bottom:20px;font-weight:700;font-size:15px}
-.brand .dot{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#3B82F6,#6366F1);display:flex;align-items:center;justify-content:center;font-size:17px}
-.card{background:#fff;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.35);padding:32px 30px}
-h1{font-size:24px;font-weight:800;letter-spacing:-.3px;margin-bottom:6px}
+.brand .dot{background:#fff;border-radius:8px;padding:5px 7px;display:flex}
+.card{background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.3);padding:32px 30px}
+h1{font-size:22px;font-weight:600;letter-spacing:-.4px;margin-bottom:6px}
 .sub{color:var(--ink2);font-size:14px;line-height:1.6;margin-bottom:22px}
 .msg{border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:14px;font-weight:500;line-height:1.5}
 .msg.error{background:#FEF2F2;border:1px solid #FECACA;color:#B91C1C}
@@ -25,10 +25,10 @@ h1{font-size:24px;font-weight:800;letter-spacing:-.3px;margin-bottom:6px}
 label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
 .pw{position:relative}
 input{width:100%;padding:13px 14px;border:1.5px solid var(--line);border-radius:10px;font:inherit;font-size:15px;color:var(--ink);background:#fff}
-input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 4px rgba(37,99,235,.1)}
+input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(31,63,191,.14)}
 .pw input{padding-right:64px}
 .eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--brand);font:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:6px}
-.btn{width:100%;padding:14px;background:var(--brand);color:#fff;border:0;border-radius:10px;font:inherit;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(37,99,235,.35)}
+.btn{width:100%;padding:14px;background:var(--brand);color:#fff;border:0;border-radius:10px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
 .btn:hover{background:var(--brand-d)}
 .links{margin-top:18px;text-align:center;font-size:14px}
 .links a{color:var(--brand);text-decoration:none;font-weight:600}
@@ -42,7 +42,7 @@ input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 4px rgba(37,
 </head>
 <body>
 <div class="wrap">
-  <div class="brand"><span class="dot">🏢</span> The Office App</div>
+  <div class="brand"><span class="dot"><img src="/ui/logo.png" alt="" width="46" height="25"></span> The Office App</div>
   <div class="card">
     {% with messages = get_flashed_messages(with_categories=true) %}{% for cat, m in messages %}
       <div class="msg {{ cat if cat in ('error','success','info') else ('success' if '✓' in m else 'error') }}">{{ m }}</div>

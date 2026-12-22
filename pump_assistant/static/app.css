@@ -2,10 +2,10 @@
    Text is darker than stock iOS grey so it still reads in full sun. Dark mode follows the phone. */
 :root {
   color-scheme: light dark;
-  --accent: #0A60D0;
-  --accent-press: #084EAA;
-  --accent-fill: #0A60D0;
-  --accent-tint: rgba(10, 96, 208, 0.12);
+  --accent: #1F3FBF;
+  --accent-press: #18329B;
+  --accent-fill: #1F3FBF;
+  --accent-tint: rgba(31, 63, 191, 0.12);
   --on-accent: #FFFFFF;
   --bg: #F2F2F7;
   --card: #FFFFFF;
