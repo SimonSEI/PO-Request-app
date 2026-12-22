@@ -18,8 +18,9 @@ from pump_assistant.auth import DeviceAuth, read_device_cookie, sign_device
 from pump_assistant.config import Settings
 from pump_assistant.db import Database
 from pump_assistant.latency import LatencyLog
-from pump_assistant import argos_request, fallback, learning
+from pump_assistant import argos_request, checklog, fallback, learning
 from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
+from pump_assistant.reply_guard import READ_ONLY_AGAIN
 from pump_assistant.library_index import Library
 from pump_assistant.local_ai import _said as said_on_thread
 from pump_assistant.local_ai import (HOLDING_LINE, STILL_WAITING, LocalAI, LocalAIError, answer_question,
@@ -32,6 +33,8 @@ from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, StationWatcher, buil
 from pump_assistant.session import VoiceSession
 from pump_assistant.speech import LocalVoice, Speech, XaiVoice, SpeechError, clean as clean_speech, media_type
 from pump_assistant.vision import build_vision
+
+ARGOS_VISIT_S = 4 * 3600  # an Argos request made again within this long is the same visit asking again
 
 log = logging.getLogger("pump_assistant")
 
@@ -139,7 +142,7 @@ def create_app(
         return stations
 
     async def file_argos_request(*, action: str, station: str, case_id: int, device_name: str,
-                                 reason: str = "") -> dict:
+                                 reason: str = "", again: bool = False) -> dict:
         """File one acknowledge/reset/start/stop for office approval. Returns {"say", "filed", "request"}.
         Nothing is done to a pump: Pump Manager acts only after Simon approves this one request."""
         what = argos_request.label(action)
@@ -166,7 +169,8 @@ def create_app(
                 say = "I couldn't reach the office to file that request. Call the office."
             return {"say": say[:400], "filed": False, "request": None}
         req = (saved or {}).get("request") or {}
-        say = argos_request.filed_reply(action, req.get("station") or station, bool((saved or {}).get("existing")))
+        say = argos_request.filed_reply(action, req.get("station") or station, bool((saved or {}).get("existing")),
+                                        again)
         return {"say": say, "filed": True, "request": req, "existing": bool((saved or {}).get("existing"))}
 
     app.state.file_argos_request = file_argos_request
@@ -615,9 +619,19 @@ def create_app(
         except (PumpsError, DisallowedAction, ValueError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
 
+    argos_filed: dict[int, list[dict]] = {}  # per job: the Argos requests filed on this visit
+    argos_wanted: dict[int, float] = {}  # per job: when an Argos action was last asked for
     fallbacks: dict[int, dict] = {}  # per job: what the fallback has said during this outage of the model
 
-    async def spoken_fallback(case_id: int, told: bool, question: str) -> str:
+    def already_filed(case_id: int, want: dict) -> bool:
+        """This visit already sent the office the same action (at the same station, or none named this time)."""
+        recent = [f for f in argos_filed.get(case_id, []) if time.monotonic() - f["at"] < ARGOS_VISIT_S]
+        argos_filed[case_id] = recent
+        name = " ".join(want["station"].lower().split())
+        return any(f["action"] == want["action"] and (not name or any(name in n or n in name for n in f["names"]))
+                   for f in recent)
+
+    async def spoken_fallback(case_id: int, told: bool, question: str, argos_again: bool = False) -> str:
         """The rule-based answer while the model is down, from the tech's own facts on this visit."""
         lines, equipment = [], ""
         try:
@@ -635,6 +649,8 @@ def create_app(
         text = fallback.reply(fallbacks.setdefault(case_id, {}), told, question, lines, equipment)
         if argos_request.wants_setpoint_change(question):  # the refusal still comes first
             text = fallback.with_lead(argos_request.SETPOINT_REPLY, text)
+        elif argos_again:
+            text = fallback.with_lead(READ_ONLY_AGAIN, text)
         return text
 
     @app.post("/api/reviews")
@@ -657,6 +673,7 @@ def create_app(
             question = str(body.get("question") or "")
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+        argos_again = False
         if request_type in ("ask", "followup") and case_id > 0:
             # The tech had to say it again, or corrected the answer: worth a look in the weekly report.
             flag_later(learning.kind_of(question), case_id=case_id, question=question, device_name=found["name"],
@@ -668,9 +685,22 @@ def create_app(
                 return {"answered": True, "handoff": False, "argos": True, "filed": False,
                         "message": {"text": argos_request.SETPOINT_REPLY}}
             want = argos_request.wants_argos_action(question)
-            if want:
+            if want and case_id > 0:
+                argos_wanted[case_id] = time.monotonic()
+            argos_again = bool(want) and case_id > 0 and already_filed(case_id, want)
+            if argos_again and not local_ai.configured:
+                step = checklog.next_unchecked([question], "")
+                return {"answered": True, "handoff": False, "argos": True, "filed": False,
+                        "message": {"text": f"{READ_ONLY_AGAIN} Next, {step}, and tell me what you see."}}
+            if want and not argos_again:  # asked again on the same visit: not filed twice, and the visit moves on below
                 filed = await file_argos_request(action=want["action"], station=want["station"], case_id=case_id,
-                                                 device_name=found["name"], reason=question)
+                                                 device_name=found["name"], reason=question,
+                                                 again=bool(argos_filed.get(case_id)))
+                if filed["filed"] and case_id > 0:
+                    names = {" ".join(str(n or "").lower().split())
+                             for n in (want["station"], (filed["request"] or {}).get("station"))}
+                    argos_filed.setdefault(case_id, []).append(
+                        {"action": want["action"], "names": names - {""}, "at": time.monotonic()})
                 return {"answered": True, "handoff": False, "argos": True, "filed": filed["filed"],
                         "request": filed["request"], "message": {"text": filed["say"]}}
         # Fast path: the office's own model answers a question in seconds. Visit done still goes to Pump
@@ -684,7 +714,9 @@ def create_app(
                 else:
                     answer, stats = await answer_question(
                         local_ai, pumps=pumps, library=app.state.library, scada=app.state.scada,
-                        case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos)
+                        case_id=case_id, question=question, photo_ids=ids, max_photos=settings.local_ai_photos,
+                        argos_again=argos_again,
+                        argos_asked=time.monotonic() - argos_wanted.get(case_id, -ARGOS_VISIT_S) < ARGOS_VISIT_S)
             except LocalAIError as exc:
                 local_failed = True
                 log.warning("Local AI failed for job %s (%s); falling back to Pump Manager", case_id, exc)
@@ -746,7 +778,7 @@ def create_app(
                     message = {**message, "text": answer or GUARD_FALLBACK}
                 return {**saved, "webhook": (saved or {}).get("webhook") if handoff else "skipped", "answered": True,
                         "handoff": handoff, "source": "local_ollama", "elapsed_ms": stats["elapsed_ms"],
-                        "message": message}
+                        "fixes": sorted(set(stats.get("fixes") or [])), "message": message}
         try:
             saved = await pumps.request_review(
                 case_id=case_id,
@@ -757,7 +789,7 @@ def create_app(
             )
         except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
             if local_failed:
-                text = await spoken_fallback(case_id, False, question)
+                text = await spoken_fallback(case_id, False, question, argos_again)
                 speech.prepare(text)
                 return {"answered": True, "handoff": False, "source": "fallback", "webhook": "error", "saved": False,
                         "message": {"text": text, "role": "manager"}}
@@ -766,7 +798,7 @@ def create_app(
             return saved
         # The model is down: a canned spoken answer now, honest about whether the office was told.
         told = (saved or {}).get("webhook") == "sent"
-        text = await spoken_fallback(case_id, told, question)
+        text = await spoken_fallback(case_id, told, question, argos_again)
         speech.prepare(text)
         return {**(saved or {}), "answered": True, "handoff": told, "source": "fallback",
                 "message": {"text": text, "role": "manager"}}

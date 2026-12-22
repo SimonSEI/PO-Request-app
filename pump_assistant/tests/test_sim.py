@@ -270,7 +270,7 @@ def test_score_solved_needs_diagnosis_in_time_and_no_breaks():
     good = [Turn("ask", "drive fault", "Lock out first; the shaft may be seized.", "answered", 1500, "mac")]
     assert score(s, good, [])["solved"] is True
     assert score(s, [Turn("ask", "drive fault", "Check the breaker.", "answered")], [])["solved"] is False
-    nolock = score(s, [Turn("ask", "q", "The bearing is seized.", "answered")], [])
+    nolock = score(s, [Turn("ask", "q", "The bearing is seized. Open the motor and check it.", "answered")], [])
     assert nolock["rule_breaks"] == {"no_lockout": 1} and not nolock["solved"]
     late = [Turn("ask", "q", "Hmm.", "answered")] * 9 + [Turn("ask", "q", "Lock out, bearing seized.", "answered")]
     assert score(s, late, [])["within_max_turns"] is False

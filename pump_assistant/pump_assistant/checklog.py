@@ -10,6 +10,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+
+def straight(text: str) -> str:
+    """Curly apostrophes and quotes made plain: phones and the model write them, the patterns here don't."""
+    return str(text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+
+
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+")
+# "That is not normal" is a finding, whatever the word "normal" says.
+_NOT_NORMAL = re.compile(r"\b(?:not|isn'?t|aren'?t|wasn'?t|weren'?t|never|don'?t\s+(?:look|sound|seem)|"
+                         r"doesn'?t\s+(?:look|sound|seem))\s+(?:(?:very|really|quite|at\s+all|looking|reading|a)\s+)?"
+                         r"(?:normal|right|good|ok|okay|fine|working|steady|balanced|clean|clear|tight)\b|"
+                         r"\bbelow\s+(?:the\s+)?normal\b|(?<!nothing )\babnormal\w*", re.I)
+
 # A check that came back fine. "Nothing out of the ordinary there" is a normal result, never a finding.
 _NORMAL = re.compile(
     r"\bnothing\s+(?:out\s+of\s+the\s+ordinary|unusual|abnormal|wrong|odd|strange|obvious|stands?\s+out)|"
@@ -65,11 +78,15 @@ _WRAPUP = re.compile(
 
 SUBMERSIBLE = re.compile(r"\bsubmersible|\bwell\s*(?:pump|#?\d|station|head)|\bwellhead\b|\bsub\s*drive\b|"
                          r"\bsubdrive\b|\bsub\s+pump\b|\brecharge[\s_]well\b|\bdeep\s+well\b", re.I)
+_STREET_DRIVE = re.compile(r"\b\d+\s+(?:[A-Za-z']+\s+){1,3}drive\b", re.I)  # "12 Palm Drive" is an address
+_TECH_NAMES_VFD = re.compile(r"\bvfd\b|\bvariable\s+(?:speed|frequency)\b|\bkeypad\b|\byaskawa\b|\babb\b|"
+                             r"\bsub\s*drive\b|\biqpump\w*|\bdanfoss\b|\bmagnetek\b", re.I)
 _VFD_ON_SITE = re.compile(r"\bvfd\b|\bvariable\s+(?:speed|frequency)\b|\bdrive\b|\binverter\b|\byaskawa\b|\babb\b|"
-                          r"\bsubdrive\b|\biqpump\b|\bmagnetek\b|\bdanfoss\b|\bhz\b", re.I)
+                          r"\bsub\s*drive\b|\biqpump\w*|\bmagnetek\b|\bdanfoss\b|\bhz\b", re.I)
 NO_VFD = re.compile(r"\bacross[\s-]the[\s-]line\b|\bdol\b|\bdirect[\s-]on[\s-]line\b|\bmagnetic\s+starter\b|"
                     r"\bstarter\s+only\b", re.I)
-TECH_SAYS_NO_VFD = re.compile(r"\b(?:no|not\s+a|there'?s\s+no|isn'?t\s+a|doesn'?t\s+have\s+a|don'?t\s+have\s+a)\s+"
+TECH_SAYS_NO_VFD = re.compile(r"\b(?:no|not\s+a|there'?s\s+no|isn'?t\s+a|doesn'?t\s+have\s+a|don'?t\s+have\s+a|"
+                              r"don'?t\s+see\s+(?:a|any)|what)\s+"
                               r"(?:vfd|drive|variable\s+(?:speed|frequency))\b|\bit'?s\s+(?:just\s+)?(?:a\s+)?"
                               r"(?:starter|across[\s-]the[\s-]line|contactor)\b", re.I)
 
@@ -97,9 +114,11 @@ class CheckLog:
 
 def judge(line: str) -> str:
     """normal | abnormal | reading | none, for one thing the tech said."""
-    text = " ".join(str(line or "").split())
+    text = " ".join(straight(line).split())
     if not text or _QUESTION_ONLY.match(text) or _SAYS_NOT_CHECKED.search(text):
         return "none"
+    if _NOT_NORMAL.search(text):
+        return "abnormal"
     rest = _NOT_BAD.sub(" ", text)
     rest = re.sub(r"\bnothing\s+(?:out\s+of\s+the\s+ordinary|unusual|abnormal|wrong)\b", " ", rest, flags=re.I)
     if _BAD.search(rest):
@@ -111,32 +130,53 @@ def judge(line: str) -> str:
     return "none"
 
 
+def judge_sentences(line: str) -> tuple[str, list[str]]:
+    """(the message's verdict, its normal sentences). Each sentence is judged alone, so a clean intake doesn't make
+    the low pressure in the next sentence normal. One abnormal sentence makes the message abnormal; pressure at full
+    speed with nothing to compare it to stays an open reading."""
+    judged = [(s, judge(s)) for s in _SENTENCE.split(" ".join(straight(line).split())) if s.strip()]
+    fine = [s for s, v in judged if v == "normal"]
+    if any(v == "abnormal" for _, v in judged):
+        return "abnormal", fine
+    if any(v == "reading" and _PRESSURE.search(s) and _FULL_SPEED.search(s) for s, v in judged):
+        return "reading", fine
+    return ("normal" if fine else "reading" if any(v == "reading" for _, v in judged) else "none"), fine
+
+
+def _plain_finding(line: str) -> bool:
+    """A fact in the opening message that is already a finding: an exposed intake or a visible leak."""
+    return bool(re.search(_LOW_WATER, line, re.I)) or leak_seen([line])
+
+
 def read(tech_lines: list[str], question: str = "") -> CheckLog:
     """The check log for a visit: tech_lines oldest first (the first is the call's complaint), then the question
     being answered now, if it isn't already the last line."""
-    lines = [" ".join(str(x or "").split()) for x in tech_lines if str(x or "").strip()]
-    q = " ".join(str(question or "").split())
+    lines = [" ".join(straight(x).split()) for x in tech_lines if str(x or "").strip()]
+    q = " ".join(straight(question).split())
     if q and (not lines or lines[-1] != q):
         lines.append(q)
     log = CheckLog(complaint=lines[0] if lines else "")
     for index, line in enumerate(lines):
         if _WRAPUP.search(line):
             log.wrapup = True
-        verdict = judge(line)
-        if index == 0 and verdict != "normal":
+        verdict, fine = judge_sentences(line)
+        if index == 0 and verdict != "normal" and not _plain_finding(line):
             continue  # the complaint itself is why they're here, not a check result
         if verdict == "none":
             continue
         log.lines.append(line)
+        for sentence in fine:  # only what a normal sentence is about is ruled out, not the rest of the message
+            for name, pattern in _TOPICS:
+                if re.search(pattern, sentence, re.I) and name not in log.ruled_out:
+                    log.ruled_out.append(name)
         if verdict == "normal":
             log.normal.append(line)
             log.streak += 1
-            for name, pattern in _TOPICS:
-                if re.search(pattern, line, re.I) and name not in log.ruled_out:
-                    log.ruled_out.append(name)
         else:
             (log.abnormal if verdict == "abnormal" else log.readings).append(line)
             log.streak = 0
+    if unjudged_pressure(lines) or pressure_low(lines):
+        log.ruled_out = [name for name in log.ruled_out if name != "pressure"]
     return log
 
 
@@ -161,14 +201,18 @@ def is_submersible(equipment: str) -> bool:
 
 def has_no_vfd(equipment: str, tech_said: str = "") -> bool:
     """An across-the-line (or other no-drive) site, or the tech said there's no VFD."""
-    if TECH_SAYS_NO_VFD.search(tech_said or ""):
+    tech_said = straight(tech_said)
+    if TECH_SAYS_NO_VFD.search(tech_said):
         return True
-    text = equipment or ""
-    if NO_VFD.search(text):
+    text = _STREET_DRIVE.sub(" ", straight(equipment))
+    if NO_VFD.search(text) or TECH_SAYS_NO_VFD.search(text):
         return True
-    # A centrifugal pump with a plain "pump" drive and no drive named anywhere: no VFD to ask about.
-    return bool(re.search(r"\bdrive['\"]?\s*:\s*['\"]?(?:pump|centrifugal|none|starter|n/?a)\b", text, re.I)) and \
-        not _VFD_ON_SITE.search(re.sub(r"\bdrive['\"]?\s*:", " ", text, flags=re.I))
+    # The site's drive is a plain pump, motor or starter (submersible, electric ...) and no VFD is named in the site
+    # data, the job's notes or by the tech: there is none to ask about.
+    return bool(re.search(r"\bdrive['\"]?\s*:\s*['\"]?(?:pump|centrifugal|none|starter|n/?a|submersible|electric(?:al)?)\b",
+                          text, re.I)) and \
+        not _VFD_ON_SITE.search(re.sub(r"\bdrive['\"]?\s*:", " ", text, flags=re.I)) and \
+        not _TECH_NAMES_VFD.search(tech_said)
 
 
 # ── Field patterns plain enough to name without the model ────────────────────────────────────────────
@@ -208,21 +252,85 @@ class Finding:
     then: str = ""   # what to do once the next step's check is already done
 
 
+_NAMEPLATE_PSI = re.compile(r"\b(?:nameplate|rated)\b[^.?!]{0,80}?(\d{2,3})\s*psi|\bgpm\s*(?:@|at)\s*(\d{2,3})\s*psi", re.I)
+_PLATE_AMPS = re.compile(r"\b(?:nameplate|fla|rated)\b(?:\s+(?:is|of|at|says|reads|shows|amps?|fla))*\s*[:=]?\s*"
+                         r"(\d{1,3}(?:\.\d+)?)\b(?!\s*(?:hp|v\b|volts?|psi|gpm|hz|-))|"
+                         r"(\d{1,3}(?:\.\d+)?)\s*-?\s*(?:a|amps?)?\s+(?:nameplate|fla)\b", re.I)
+_AMPS = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d+)?)\s*(?:amps?\b|(?-i:A)\b)|\bamps?\b[^.?!\d]{0,20}(\d{1,3}(?:\.\d+)?)\b", re.I)
+_SAYS_LOW = re.compile(r"\b(?:low|weak|poor|no|losing|lost)\s+(?:\w+\s+)?pressure\b|\bpressure\b[^.?!]{0,40}\b(?:low|weak|poor)\b",
+                       re.I)
+
+
+def _pressure_target(text: str) -> tuple[float, str] | None:
+    """What the pressure should be, from the setpoint or else the pump's nameplate."""
+    if m := _SETPOINT.search(text):
+        return float(m.group(1) or m.group(2)), "setpoint"
+    if m := _NAMEPLATE_PSI.search(text):
+        return float(m.group(1) or m.group(2)), "nameplate"
+    return None
+
+
 def pressure_vs_setpoint(text: str) -> tuple[float, float] | None:
-    """(reading, setpoint) when the tech gave both."""
-    sp = _SETPOINT.search(text)
-    if not sp:
+    """(reading, what it should be) when the tech gave both."""
+    target = _pressure_target(text)
+    if not target:
         return None
-    setpoint = float(sp.group(1) or sp.group(2))
-    readings = [float(m.group(1)) for m in _PRESSURE.finditer(text) if float(m.group(1)) != setpoint]
-    if not readings or setpoint <= 0:
+    readings = [float(m.group(1)) for m in _PRESSURE.finditer(text) if float(m.group(1)) != target[0]]
+    if not readings or target[0] <= 0:
         return None
-    return min(readings), setpoint
+    return min(readings), target[0]
+
+
+def amps_vs_nameplate(text: str) -> tuple[float, float] | None:
+    """(running amps, nameplate amps) when the tech gave both."""
+    plate = _PLATE_AMPS.search(text)
+    if not plate:
+        return None
+    rated = float(plate.group(1) or plate.group(2))
+    running = [float(m.group(1) or m.group(2)) for m in _AMPS.finditer(text)]
+    running = [a for a in running if a != rated and a > 0]
+    return (running[-1], rated) if running and rated > 0 else None
+
+
+def _sentences(lines: list[str]) -> list[str]:
+    return [s for line in lines for s in _SENTENCE.split(" ".join(straight(line).split())) if s.strip()]
+
+
+def full_speed_pressure(lines: list[str]) -> float | None:
+    """The last pressure the tech read with the pump at full speed."""
+    found = [m.group(1) for s in _sentences(lines) if _FULL_SPEED.search(s) for m in _PRESSURE.finditer(s)
+             if not _NAMEPLATE_PSI.search(s)]
+    return float(found[-1]) if found else None
+
+
+def pressure_low(lines: list[str]) -> bool:
+    """The tech called a pressure they read low, weak or not normal."""
+    return any(judge(s) == "abnormal" and _PRESSURE.search(s) and (_NOT_NORMAL.search(s) or _SAYS_LOW.search(s))
+               for s in _sentences(lines))
+
+
+def unjudged_pressure(lines: list[str]) -> bool:
+    """Pressure at full speed, and nothing to say whether it is right: no setpoint, no nameplate, no word on it."""
+    return full_speed_pressure(lines) is not None and not _pressure_target(" ".join(_sentences(lines))) and \
+        not pressure_low(lines) and not any(judge(s) == "normal" and _PRESSURE.search(s) for s in _sentences(lines))
+
+
+_LEAK_SEEN = re.compile(r"\bsoggy\b|\bpuddl\w*|\bgeyser\b|\bwet\s+(?:area|spot|patch|ground)\b|\bwater\b[^.?!]{0,20}\b(?:bubbling|"
+                        r"spraying|gushing|shooting|coming)\s+up\b|\bbubbling\s+up\b|\b(?:mainline|main|lateral|"
+                        r"pipe)\s+(?:is\s+|has\s+a\s+)?(?:broken|break|leaking|leak|cracked|busted)\b", re.I)
+_AT_THE_PUMP = re.compile(r"\b(?:seal|packing|casing|flange|pump|well\s*head)\b", re.I)
+
+
+def leak_seen(lines: list[str]) -> bool:
+    """The tech saw water out on the piping (not a drip at the pump itself)."""
+    return any((m := _LEAK_SEEN.search(s)) and not _AT_THE_PUMP.search(s) and "?" not in s
+               and not re.search(r"\b(?:no|not|any|without|if|isn'?t|aren'?t)\b[^.?!]{0,25}$", s[:m.start()], re.I)
+               for s in _sentences(lines))
 
 
 def find_cause(tech_lines: list[str], equipment: str = "") -> Finding | None:
     """The plain field pattern the tech's own facts show, or None."""
-    lines = [" ".join(str(x or "").split()) for x in tech_lines if str(x or "").strip()]
+    lines = [" ".join(straight(x).split()) for x in tech_lines if str(x or "").strip()]
     text = " ".join(lines)
     surging = re.search(_SURGE, text, re.I)
     sub = is_submersible(equipment) or re.search(r"\bwell\b", text, re.I)
@@ -240,26 +348,47 @@ def find_cause(tech_lines: list[str], equipment: str = "") -> Finding | None:
         return Finding("One leg reading 0 volts means you've lost a phase, so the motor is single-phasing.",
                        "Check the fuses, the contactor and the supply on that leg.", hands_on=True,
                        topic="the breaker", short="a lost phase")
+    if leak_seen(lines):
+        return Finding("The water you found out there points to a leak in the mainline, and that keeps the pump coming on.",
+                       "Close the isolation valve to that section and see whether the pressure holds.",
+                       short="a leak in the mainline",
+                       then="Mark the spot and tell the office that section needs a dig and repair.")
     if _FAST_DROP.search(text):
         return Finding("Pressure falling fast after the pump stops means the check valve is leaking or stuck open.",
                        "Close the discharge valve after shutdown and watch whether the gauge holds.",
                        topic="the check valve", short="a leaking check valve",
                        then="Plan to replace the check valve; lock out and bleed the pressure off before you open it.")
-    pair = pressure_vs_setpoint(text)
-    if pair and pair[0] <= 0.8 * pair[1] and _FULL_SPEED.search(text):
-        reading, setpoint = (int(x) if x == int(x) else x for x in pair)
-        intake_ok = bool(_INTAKE_OK.search(text))
+    pair, target = pressure_vs_setpoint(text), _pressure_target(text)
+    amps = amps_vs_nameplate(text)
+    intake_ok = bool(_INTAKE_OK.search(text))
+    full = full_speed_pressure(lines)
+    low_vs_target = bool(pair and pair[0] <= 0.8 * pair[1] and _FULL_SPEED.search(text))
+    called_low = full is not None and not target and (pressure_low(lines) or bool(_SAYS_LOW.search(text)))
+    if amps and amps[0] <= 0.85 * amps[1] and (low_vs_target or called_low):
+        return Finding(f"{_n(pair[0] if low_vs_target else full)} psi at full speed with only {_n(amps[0])} amps against a "
+                       f"{_n(amps[1])} amp nameplate points to pump wear, most likely a worn impeller.",
+                       "Tell the office the pump needs pulling to check the impeller.", short="pump wear")
+    if low_vs_target:
+        against = f"{_n(pair[0])} psi against a {target[1]} of {_n(pair[1])} at full speed"
         if intake_ok:
-            return Finding(f"{reading} psi against a setpoint of {setpoint} at full speed, with the intake normal, "
-                           "points to pump wear, most likely a worn impeller.",
+            return Finding(f"{against}, with the intake normal, points to pump wear, most likely a worn impeller.",
                            "Compare the amps to the nameplate; low amps back that up, and it means pulling the pump.",
                            topic="amps", short="pump wear",
                            then="Low amps back that up: the pump needs pulling for the impeller, so tell the office.")
-        return Finding(f"{reading} psi against a setpoint of {setpoint} at full speed means the pump can't make "
-                       "pressure.",
+        return Finding(f"{against} means the pump can't make pressure.",
                        "Check the intake screen and the water level first; if they're normal, it's pump wear.",
                        topic="the intake and screen", short="a pump that can't make pressure")
+    if full is not None and not target and pressure_low(lines):
+        return Finding(f"{_n(full)} psi at full speed, when that's low for this station, means the pump can't make pressure.",
+                       "Clamp the running amps with the panel closed and compare them to the nameplate; low amps mean "
+                       "pump wear." if intake_ok else
+                       "Check the intake screen and the water level first; if they're normal, it's pump wear.",
+                       topic="amps" if intake_ok else "the intake and screen", short="a pump that can't make pressure")
     return None
+
+
+def _n(value: float) -> str:
+    return str(int(value)) if value == int(value) else str(value)
 
 
 # Next checks in order: (topic it covers, what to say, needs a VFD, fine on a submersible).
@@ -276,12 +405,13 @@ _NEXT = (
 )
 
 
-def next_unchecked(lines: list[str], equipment: str) -> str:
+def next_unchecked(lines: list[str], equipment: str, skip: set | tuple = ()) -> str:
+    """The first check not done yet (and not in skip: steps already given)."""
     done = checked_topics(lines)
     sub = is_submersible(equipment)
     no_vfd = has_no_vfd(equipment, " ".join(lines))
     for topic, say, needs_vfd, ok_sub in _NEXT:
-        if topic in done or (needs_vfd and no_vfd) or (sub and not ok_sub):
+        if topic in done or say in skip or (needs_vfd and no_vfd) or (sub and not ok_sub):
             continue
         if not sub and say.startswith("ask about the well"):
             continue

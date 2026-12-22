@@ -300,7 +300,9 @@ def interpret_pumps_payload(
         notes = []
         for item in live:
             line = f"{item['account']['client']}: Argos snapshot taken {_age_text(item)}"
-            if item["stale"]:
+            if item["age_minutes"] is None:
+                line += ", so its age is unknown: say \"SCADA age unknown\" and go by what the tech sees; don't call it stale"
+            elif item["stale"]:
                 line += f", which is stale (older than {stale_minutes:g} minutes) and may have changed"
             else:
                 line += (", which is recent: give its age, never call it stale, and if it disagrees with the tech "

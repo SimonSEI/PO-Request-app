@@ -24,7 +24,7 @@ from pump_assistant.argos_request import SETPOINT_REPLY, wants_setpoint_change
 from pump_assistant.reply_guard import (AUDIO_TIP, READ_ONLY_AGAIN, READ_ONLY_LINE, Context, asks_scada_write, audio_trouble, guard,
                                         just_said, tech_readings)
 from pump_assistant.reply_guard import FALLBACK as GUARD_FALLBACK
-from pump_assistant.reply_guard import _ARGOS_ASK, next_ask
+from pump_assistant.reply_guard import _ARGOS_ASK, next_ask, tech_not_on_argos
 from pump_assistant.reply_guard import split_handoff as _split_handoff
 
 log = logging.getLogger(__name__)
@@ -41,7 +41,8 @@ SYSTEM_PROMPT = (
     "Safety order, always: live readings (volts, amps, running pressure) are taken with the panel closed or with proper "
     "PPE. Before any step that touches a panel, motor, starter, VFD, wiring, contacts, shaft, impeller or fan cover, the "
     "first instruction is to lock out and tag the disconnect and verify dead with a meter, and the hands-on step waits "
-    "until the tech says it is locked out. Never measure volts or amps \"while locked out\". Never tell a tech to hold, "
+    "until the tech says it is locked out. Never measure volts or amps \"while locked out\", and never "
+    "say lock out and verify dead before a volt or amp reading: the power has to be on for it. Never tell a tech to hold, "
     "force or keep resetting a breaker that trips: that means lock out and megger the motor and cable. Never tap a live "
     "contactor.\n"
     "Look at the photo carefully before answering. Describe what is actually in it; don't assume it is pump "
@@ -55,8 +56,10 @@ SYSTEM_PROMPT = (
     "Argos or Netbiter, and never to unplug or power-cycle the Netbiter. Never say the office or anyone can run pumps "
     "remotely. Every time you mention a SCADA value, say how old it is. When SCADA and the tech's own reading disagree, "
     "trust the tech. If the snapshot is 90 minutes old or less, say SCADA doesn't match what they see and give its age; "
-    "never call a snapshot that new stale. Call it stale only when it is older than 90 minutes or its age is unknown. "
-    "If you already asked what name the station goes by in Argos, never ask again.\n"
+    "never call a snapshot that new stale. Call it stale only when it is older than 90 minutes. When its age is "
+    "unknown, say \"SCADA age unknown\" and tell them to go by what they see; don't call it stale. "
+    "If you already asked what name the station goes by in Argos, or the tech said it isn't on Argos, never ask again and "
+    "don't send them to look for a label with the name.\n"
     "You are the quick first line. Pump Manager, the office's senior AI, has the manuals, Jobber, each client's "
     "history and notes on past problems, and works in the background. Answer yourself when it is quick: what is in "
     "the photo, a gauge or display reading, a simple check, a safety reminder, routine steps. Hand it to Pump "
@@ -197,6 +200,17 @@ class LocalAI:
         return text
 
 
+def report_age(report: dict | None) -> int | None:
+    """How old the SCADA reading is. When several stations match the name, each has its own age: the oldest counts
+    (None only when one of them really has no time on it)."""
+    if not isinstance(report, dict):
+        return None
+    if report.get("age_minutes") is not None:
+        return report["age_minutes"]
+    ages = [s.get("age_minutes") for s in report.get("stations") or [] if isinstance(s, dict)]
+    return max(ages) if ages and all(a is not None for a in ages) else None
+
+
 def _scada_note(report: dict | None, asked: bool = False) -> str:
     """The SCADA part of the prompt. asked: the Argos name was already asked for on this visit."""
     if not isinstance(report, dict):
@@ -207,18 +221,19 @@ def _scada_note(report: dict | None, asked: bool = False) -> str:
                  "to check the Ethernet or the Netbiter.") if "suspended" in states else ""
     if not report.get("matched"):
         if asked:
-            return ("SCADA: still no station in Argos matched, even after asking the tech for its Argos name. Don't ask "
-                    "for the name again; work without SCADA. Do not quote a number.")
+            return ("SCADA: this site isn't in Argos as far as we know. Don't ask for its Argos name or a label with it;  work without SCADA. Do not quote a number.")
         return ("SCADA: no station in Argos matched this job's name. Say you couldn't match the station in Argos and "
                 "ask what name it goes by there, once. Do not quote a number.")
     if not report.get("has_live_readings"):
         return "SCADA: no cached reading for this station. Do not quote a number." + suspended
-    age = report.get("age_minutes")
+    age = report_age(report)
+    unknown = age is None
     when = f"{age} minutes old" if age is not None else "age unknown"
     stale = (" STALE: it may have changed since; ask the tech for a local reading instead of trusting it."
-             if report.get("stale") else "")
-    disagree = (" If the tech's own reading disagrees, trust the tech and say SCADA is likely stale or wrong."
-                if report.get("stale") or age is None else
+             if report.get("stale") and not unknown else "")
+    disagree = (" Say \"SCADA age unknown\" and go by what the tech sees. Don't call it stale." if unknown else
+                " If the tech's own reading disagrees, trust the tech and say SCADA is likely stale or wrong."
+                if report.get("stale") else
                 " It is recent: never call it stale. If the tech's own reading disagrees, trust the tech and say SCADA "
                 "doesn't match what they see.")
     readings = report.get("readings") or report.get("live") or {}
@@ -352,7 +367,8 @@ def _job_notes(context: str) -> str:
     return " ".join(text.split())[:1200]
 
 
-async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_ids: list[int], max_photos: int):
+async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_ids: list[int], max_photos: int,
+                  question: str = ""):
     from pump_assistant.property import load_property  # here, to keep imports one-way
 
     async def photos() -> list[bytes]:
@@ -409,7 +425,8 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
                      "words what the display or gauge shows. Don't ask for another photo.")
     else:
         parts.append(f"{len(images)} photo(s) from this visit are attached." if images else "No photos are attached.")
-    parts.append(_scada_note(prop.get("scada"), asked=any(_ARGOS_ASK.search(line) for line in manager_lines)))
+    parts.append(_scada_note(prop.get("scada"), asked=any(_ARGOS_ASK.search(line) for line in manager_lines)
+                             or tech_not_on_argos(tech_lines + [question])))
     if prop.get("error"):
         parts.append("The job card couldn't be read just now. Never say anything was saved to it.")
     steady = "\n\n".join(p for p in parts if p)[:3000]
@@ -419,7 +436,7 @@ async def _gather(local: LocalAI, *, pumps, library, scada, case_id: int, photo_
         "previous_reply": manager_lines[-1] if manager_lines else "",
         "black": black,
         "scada_numbers": scada_numbers(report),
-        "scada_age": report.get("age_minutes") if report.get("has_live_readings") else None,
+        "scada_age": report_age(report) if report.get("has_live_readings") else None,
         "scada_missing": not (report.get("matched") and report.get("has_live_readings")),
         "known": system[len(SYSTEM_PROMPT):] + "\n" + steady,
         "equipment": " ".join(str(x or "") for x in (job.get("pump_name"), job.get("title"), prop.get("title"),
@@ -441,7 +458,7 @@ def _said(thread: Any) -> tuple[list[str], list[str]]:
     for msg in messages or []:
         if not isinstance(msg, dict) or msg.get("request_type") in ("brief", "briefing"):
             continue
-        text = " ".join(str(msg.get("text") or "").split())
+        text = " ".join(checklog.straight(msg.get("text")).split())
         if text:
             (manager if msg.get("role") == "manager" else tech).append(text)
     return tech, manager
@@ -475,15 +492,17 @@ async def prime_question(local: LocalAI, *, pumps, library, scada, case_id: int,
 
 
 async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int, question: str,
-                          photo_ids: list[int], max_photos: int = MAX_PHOTOS) -> tuple[str, dict]:
-    """Gather the job's context and photos, ask the local model, check its reply, and return (answer, stats)."""
+                          photo_ids: list[int], max_photos: int = MAX_PHOTOS,
+                          argos_again: bool = False, argos_asked: bool = False) -> tuple[str, dict]:
+    """Gather the job's context and photos, ask the local model, check its reply, and return (answer, stats).
+    argos_again: the tech is pushing for an Argos action that was already sent to the office on this visit. argos_asked: they asked for one earlier (never tell them to start it now)."""
     started = time.monotonic()
     lessons_of = getattr(pumps, "lessons", None)
     similar = asyncio.ensure_future(_quiet(lessons_of(case_id, q=question, limit=3), [])) if lessons_of else None
     try:
         prop, system, steady, images, waiting_on, extra = await _gather(
             local, pumps=pumps, library=library, scada=scada, case_id=case_id, photo_ids=photo_ids,
-            max_photos=max_photos)
+            max_photos=max_photos, question=question)
     except BaseException:
         if similar:
             similar.cancel()
@@ -500,11 +519,19 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
         if lines:
             tail.append("Past visits with a similar problem:\n" + "\n".join("- " + line for line in lines))
     setpoint = wants_setpoint_change(question)
-    scada_write = asks_scada_write(question) or setpoint
+    scada_write = asks_scada_write(question) or setpoint or argos_again
     if scada_write:
         tail.append("The tech asked to change something through SCADA. That is already refused (it is read only); "
                     "don't repeat the refusal and don't tell them to start the pump; answer the rest of what they "
                     "said or give the next diagnostic step at the panel.")
+    if argos_again:
+        tail.append("That request was already sent to the office for approval on this visit. Don't send it again and don't "
+                    "say it was done.")
+    if checklog.has_no_vfd(extra["equipment"], " ".join(extra["tech_lines"] + [question])):
+        tail.append("This site has no VFD or drive display: don't ask about one.")
+    finding = checklog.find_cause(extra["tech_lines"] + [question], extra["equipment"])
+    if finding and finding.short in ("the low lake level", "a leak in the mainline"):
+        tail.append("The tech's own findings already show it: " + finding.cause + " Weigh that above any other guess.")
     said_it = just_said(question)
     if said_it:
         tail.append("The tech says they already gave you that. Use the value from their readings list.")
@@ -527,16 +554,17 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     said_before = " ".join(extra.get("manager_lines") or [])
     if scada_write:  # the refusal in full once per visit, then a short reminder
         full = SETPOINT_REPLY if setpoint else READ_ONLY_LINE
-        lead.append(READ_ONLY_AGAIN if (full in said_before or READ_ONLY_LINE in said_before
+        lead.append(READ_ONLY_AGAIN if (argos_again or full in said_before or READ_ONLY_LINE in said_before
                                         or SETPOINT_REPLY in said_before) else full)
-    if audio_trouble(question):
+    if audio_trouble(question, extra["tech_lines"]):
         lead.append(AUDIO_TIP)
     ctx = Context(question=question, known=extra["known"] + "\n" + "\n".join(h.get("excerpt") or "" for h in hits)
                   + " 0 2", tech_said=" ".join(extra["tech_lines"]), equipment=extra["equipment"],
                   scada_numbers=frozenset(extra["scada_numbers"]), scada_age_minutes=extra["scada_age"],
                   black_photo=extra["black"], has_photo=bool(images), previous_reply=extra["previous_reply"],
                   just_said=said_it, lead=lead, said_before=said_before, tech_lines=list(extra["tech_lines"]),
-                  pm_answered=bool(extra.get("pm_answered")), scada_missing=bool(extra.get("scada_missing")))
+                  pm_answered=bool(extra.get("pm_answered")), scada_missing=bool(extra.get("scada_missing")),
+                  argos_asked=argos_asked)
     raw = await local.chat(system, user, images)
     checked = guard(raw, ctx)
     if "repeat" in checked.fixes:  # said word for word last time: ask once more for a different next step

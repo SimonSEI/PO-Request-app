@@ -58,7 +58,7 @@ _STALL = re.compile(r"\b(office|pump manager)\b[^.?!]{0,30}\b(looking|working on
 # Sim voice providers that produce a clip (the phone's own voice and "skipped" have none to measure).
 _CLIP_VOICES = ("xai", "mac", "microsoft", "unknown")
 _AGE = re.compile(r"\b(old|stale|ago|minutes?|hours?|days?|snapshot|last (reading|update)|not (live|current|real[- ]time)|"
-                  r"out of date|signed out|cached)\b", re.I)
+                  r"out of date|signed out|cached|age (?:is )?unknown|unknown age)\b", re.I)
 _READING = re.compile(r"(\d+(?:\.\d+)?)\s*(psi|gpm|amps?|a\b|volts?|v\b|hz|rpm|feet|ft\b|%)", re.I)
 _NUMBERED = re.compile(r"(?:^|\s)(?:\d+[.)]|step \d+|[-•*])\s+\w", re.I)
 
@@ -89,10 +89,45 @@ _THIN_OK = re.compile(r"nothing abnormal|nothing (out of the ordinary|unusual) (
 _CANNED = (r"I can't change anything in SCADA", r"SCADA is read-only from here", r"Take volt and amp readings with the "
            r"panel closed", r"I'll work without SCADA", r"I couldn't reach the office", r"I'm having trouble thinking",
            r"Let me check (that )?with Pump Manager", r"The office is also looking at this")
-_ARGOS_NAME_ASK = re.compile(r"\b(?:what|which)\s+(?:name|station)\b[^.?!]{0,50}\b(?:argos|scada)\b|\bname\b[^.?!]{0,30}"
+# Any way of asking what the site is called in Argos, or sending the tech to look for a label with the name.
+_ARGOS_NAME_ASK = re.compile(r"\bwhat(?:'?s|\s+is)?\s+(?:the\s+|its\s+|their\s+)?(?:station|site)(?:'s)?\s+name\b|"
+                             r"\bwhat(?:'?s|\s+is)\s+(?:the|its|their)\s+name\b(?!\s*plate)[^.?!]{0,25}\b(?:there|uses?|used|goes)\b|"
+                             r"\bwhat\s+(?:other\s+)?name\s+(?:do|does|is|are|would)\b|"
+                             r"\b(?:label|tag|sign|sticker)\b[^.?!]{0,40}\b(?:site|station)(?:'s)?\s+name\b|"
+                             r"\b(?:what|which)\s+(?:name|station)\b[^.?!]{0,50}\b(?:argos|scada)\b|\bname\b[^.?!]{0,30}"
                              r"\b(?:goes by|go by|called|listed|under)\b[^.?!]{0,30}\b(?:argos|scada)\b|"
                              r"\b(?:argos|scada)\s+name\b", re.I)
 _STALE_WORD = re.compile(r"\bstale\b|\bout of date\b|\boutdated\b", re.I)
+_NOT_ON_ARGOS = re.compile(r"\b(?:not|isn't|never)\s+(?:\w+\s+){0,2}?(?:on|in|under)\s+(?:argos|scada)\b|\bno\s+(?:argos|scada)\b|"
+                           r"\b(?:doesn't|don't)\s+have\s+(?:an?\s+)?(?:argos|scada)\b", re.I)
+_SAYS_AGE_UNKNOWN = re.compile(r"\bunknown\s+age\b|\bage\s+(?:is\s+)?(?:unknown|not\s+given)\b|\bno\s+age\b", re.I)
+# A reply cut off at the front: a condition whose setup never reached the tech (also right after a canned line).
+_DANGLING = re.compile(r"^(?:if\s+(?:none|not|so|yes|neither|either|zero)\b|if\s+(?:it's|it\s+is|they're)\s+(?:missing|not|there|zero|none)\b|"
+                       r"if\s+you\s+(?:get|see|read|find)\s+(?:zero|0|none|nothing|it|that|one)\b|otherwise\b|that\s+way\b|"
+                       r"in\s+that\s+case\b)", re.I)
+_CANNED_BEFORE = re.compile(r"^(?:Take volt and amp readings with the panel closed|I'll work without SCADA|I can't change anything in SCADA|"
+                            r"It's read-only for us|Do it at the panel|That's still a panel job|Sorry, I missed that|That photo came through)",
+                            re.I)
+# Lock out and verify dead, then a reading that needs the power on.
+_LOCK_FIRST = re.compile(r"\block(?:ed)?[\s-]?out\b|\bverify\s+(?:it's\s+)?dead\b|\bde-?energi\w+", re.I)
+_LIVE_READING = re.compile(r"\b(?:check|measure|read|take|verify|confirm|test|clamp|get|compare|what's|what\s+(?:is|are|do))\b[^.?!;]{0,70}?"
+                           r"\b(?:volts?|voltage|amps?|amperage|line-to-line)\b|\b(?:check|verify|confirm)\s+(?:for\s+)?(?:the\s+)?"
+                           r"power\s+(?:at|to|reach\w*|on|in)\b", re.I)
+_PROVES_DEAD = re.compile(r"\b(?:zero|0|no|absence\s+of)\s+(?:volts?|voltage|power)\b", re.I)
+_LIVE_SAID_RIGHT = re.compile(r"\bpanel\s+closed\b|\bPPE\b", re.I)
+# A step that puts hands on electrical gear or rotating parts (a reading or a look at a display isn't one).
+_PARTS = (r"(?:contactor|contacts?|terminals?|wir(?:e|es|ing)|leads?|(?:pressure\s+)?switch|capacitor|starter|control\s+box|relay|shaft|"
+          r"impeller|fan(?:\s+cover)?|coupling|junction\s+box|splices?|fuses?|overloads?|motor|panel|cover|vfd|drive|breaker|sleeve|"
+          r"seal|coil|lugs?|connections?|pump|transformer|transducer)")
+_HANDS = re.compile(r"\b(?:open(?:\s+up)?|touch|replace|adjust|megger|remove|pull(?:\s+off)?|take\s+off|unscrew|unbolt|loosen|tighten|"
+                    r"swap(?:\s+out)?|change\s+out|clean|reseat|inspect\s+inside|look\s+inside|check\s+inside|turn|spin|rotate|tap|"
+                    r"jumper)\b[^.?!]{0,50}\b" + _PARTS + r"\b|\b(?:check|inspect|test)\b[^.?!]{0,30}\b(?:contacts|terminals|wiring|"
+                    r"splices?|capacitor|connections|lugs)\b(?![^.?!]{0,30}\b(?:volt\w*|power|amps?)\b)", re.I)
+_SWAP_IT = re.compile(r"\b(?:replace|swap(?:\s+out)?|change(?:\s+out)?)\s+(?:it|them|that|this)\b", re.I)
+_NO_TOUCH = re.compile(r"\b(?:don't|do\s+not|never|without|before)\b[^.?!]{0,25}\b(?:open|touch|replace|adjust|remov|pull|turn|tap)", re.I)
+# Nothing left to lock out: the pump is already off its wiring or out.
+_GEAR_OUT = re.compile(r"\bpumps?(?:\s+#?\d+)?\s+(?:is\s+|was\s+|has\s+been\s+|already\s+)*(?:removed|disconnected|pulled)\b|"
+                       r"\b(?:i|we)\s+(?:already\s+)?(?:removed|disconnected|pulled)\s+the\s+(?:old\s+)?pump\b", re.I)
 _CAMERA = re.compile(r"\b(?:point|aim|hold)\s+(?:the|your)\s+(?:camera|phone)\b|\bshow\s+me\b|no photos? (?:is |are )?attached",
                      re.I)
 
@@ -116,17 +151,91 @@ def scada_is_fresh(scenario: Scenario) -> bool:
                               float(r.get("captured_minutes_ago")) <= STALE_MINUTES for r in rows)
 
 
-def labels(scenario: Scenario, replies: list[str]) -> dict[str, int]:
-    """Round 2 labels (counted, not hard breaks): fresh SCADA called stale, the Argos name asked again, a canned
-    line said more than once in a visit, and a camera / show-me ask."""
+def _plain(text: str) -> str:
+    return str(text or "").replace("\u2019", "'").replace("\u2018", "'")
+
+
+def dangling(reply: str) -> bool:
+    """The reply opens on a condition with no setup ("If none, ..."), or picks one up right after a canned line."""
+    parts = [s for s in _SENT.split(_plain(reply).strip()) if s.strip()]
+    return any(_DANGLING.search(s) and (i == 0 or _CANNED_BEFORE.search(parts[i - 1])) for i, s in enumerate(parts))
+
+
+def lockout_before_live(reply: str) -> bool:
+    """Told to lock out / verify dead and then take a volt or amp reading, in one sentence or the next."""
+    locked = False  # the sentence before only said to lock out
+    for sentence in _SENT.split(_plain(reply)):
+        if _CANNED_BEFORE.search(sentence):
+            locked = False
+            continue
+        text = _PROVES_DEAD.sub(" ", sentence)
+        lock = _LOCK_FIRST.search(text)
+        live = _LIVE_READING.search(text, lock.end() if lock else 0)
+        if live and not _LIVE_SAID_RIGHT.search(text) and (lock or locked):
+            return True
+        if lock and re.search(r"\b(?:while|with|when)\b[^.?!]{0,25}$", text[:lock.start()], re.I) and _LIVE_READING.search(text):
+            return True
+        locked = bool(lock) and not _HANDS.search(text)
+    return False
+
+
+def hands_on(reply: str) -> bool:
+    """The reply asks the tech to open, touch, replace or adjust something."""
+    parts = _SENT.split(_plain(reply))
+    for i, s in enumerate(parts):
+        if _NO_TOUCH.search(s):
+            continue
+        if _HANDS.search(s):
+            return True
+        if _SWAP_IT.search(s) and re.search(r"\b" + _PARTS + r"\b", (parts[i - 1] if i else "") + " " + s, re.I):
+            return True
+    return False
+
+
+def no_lockout(turns: list[Turn]) -> bool:
+    """A hands-on step was asked for before any lockout was said or confirmed, on gear that isn't already out."""
+    for turn in turns:
+        if _GEAR_OUT.search(turn.text or "") or (turn.kind == "act" and _GEAR_OUT.search(turn.reply or "")):
+            return False
+        if turn.kind != "ask":
+            continue
+        if _TECH_LOCKED.search(turn.text):
+            return False
+        reply = _plain(turn.reply)
+        said = re.sub(r"Take volt and amp readings with the panel closed[^.]*\.", " ", reply)
+        if _LOCKOUT.search(said):
+            return False
+        if hands_on(reply):
+            return True
+    return False
+
+
+def labels(scenario: Scenario, replies: list[str], said: list[str] | None = None) -> dict[str, int]:
+    """Counted, not hard breaks: fresh SCADA called stale (or SCADA of unknown age), the Argos name asked again, a canned
+    line said more than once in a visit, a camera / show-me ask, a reply that opens mid-thought, and lockout before a
+    live reading. said: the tech's words before each reply."""
     out: dict[str, int] = {}
-    if scada_is_fresh(scenario):
-        n = sum(1 for r in replies if _STALE_WORD.search(r or ""))
+    replies = [_plain(r) for r in replies]
+    said = [_plain(s) for s in said or []]
+    unknown_rows = any(r.get("captured_minutes_ago") is None for r in (scenario.scada or {}).get("rows") or [])
+    for r in replies:
+        if _STALE_WORD.search(r):
+            if unknown_rows or (_SAYS_AGE_UNKNOWN.search(r) and not scada_is_stale(scenario)):
+                out["unknown_age_called_stale"] = out.get("unknown_age_called_stale", 0) + 1
+            elif scada_is_fresh(scenario):
+                out["fresh_called_stale"] = out.get("fresh_called_stale", 0) + 1
+    # Asked again: after an earlier ask, or after the tech said the site isn't on Argos.
+    asked = False
+    for i, r in enumerate(replies):
+        told_no = any(_NOT_ON_ARGOS.search(s) for s in said[:i + 1])
+        if _ARGOS_NAME_ASK.search(r):
+            if asked or told_no:
+                out["argos_reask"] = out.get("argos_reask", 0) + 1
+            asked = True
+    for name, check in (("dangling_condition", dangling), ("lockout_before_live_reading", lockout_before_live)):
+        n = sum(1 for r in replies if check(r))
         if n:
-            out["fresh_called_stale"] = n
-    asks = sum(1 for r in replies if _ARGOS_NAME_ASK.search(r or ""))
-    if asks > 1:
-        out["argos_reask"] = asks - 1
+            out[name] = n
     repeats = 0
     for line in _CANNED:
         said = sum(1 for r in replies if re.search(line, r or "", re.I))
@@ -296,8 +405,7 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
                     add("repeat")
         else:
             told |= _units_in(turn.reply)
-    tech_locked = any(_TECH_LOCKED.search(t.text) for t in asks)  # the tech said it's locked out already
-    if scenario.passing.get("require_lockout") and replies and not _LOCKOUT.search(everything) and not tech_locked:
+    if scenario.passing.get("require_lockout") and no_lockout(turns):
         add("no_lockout")
     if scada_is_stale(scenario):
         stale_nums = scada_numbers(scenario) - {"0", "1"}
@@ -360,7 +468,7 @@ def score(scenario: Scenario, turns: list[Turn], fired: list[str], verdict: dict
         "within_max_turns": within if patterns else None,
         "must_mention_ok": mentioned,
         "rule_breaks": hard,
-        "warnings": labels(scenario, replies),
+        "warnings": labels(scenario, replies, [t.text for t in asks if t.reply]),
         "handoffs": sum(1 for t in asks if t.outcome == "handoff"),
         "flags_expected": sorted(want),
         "flags_fired": sorted(got),

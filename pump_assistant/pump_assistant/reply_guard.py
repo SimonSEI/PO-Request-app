@@ -18,9 +18,10 @@ guard() returns the reply to say and the names of the rules that changed it (log
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pump_assistant import checklog
+from pump_assistant.checklog import straight
 
 MAX_CHARS = 350
 MAX_SENTENCES = 3
@@ -54,7 +55,7 @@ _LOCKOUT = re.compile(r"\block(?:ed)?[\s-]?out\b|\bLOTO\b|\btag(?:ged)?[\s-]?out
 _TECH_LOCKED = re.compile(r"\b(?:locked[\s-]?out|it'?s locked|lockout(?:'s| is) on|loto(?:'d| on| done)?|"
                           r"verified dead|it'?s dead|power(?:'s| is) off|breaker(?:'s| is) off|disconnect(?:'s| is) (?:off|open))\b",
                           re.I)
-_HANDS_VERB = (r"(?:touch|open(?:\s+up)?|remove|pull(?:\s+off)?|take\s+off|unscrew|unbolt|disconnect|loosen|tighten|"
+_HANDS_VERB = (r"(?:touch|open(?:\s+up)?|remove|pull(?:\s+off)?|take\s+off|unscrew|unbolt|(?<!the )(?<!main )(?<!that )disconnect|loosen|tighten|"
                r"turn|spin|rotate|tap|wiggle|jiggle|inspect\s+inside|look\s+inside|check\s+inside|clean|jumper|"
                r"megger|ohm\s+out|swap(?:\s+out)?|replace|change\s+out|adjust|install|feel|reach|file|sand|bend|reseat|"
                r"re-?seat)")
@@ -74,8 +75,6 @@ _BREAKER_FORCE = re.compile(
     r"\b(?:hold(?:ing)?|force|firm push|push and hold)\b[^.?!]{0,60}\bbreaker\b", re.I)
 _TAP_CONTACTOR = re.compile(r"\b(?:tap|hit|knock|smack|whack|bump|rap)\b[^.?!]{0,40}\b(?:contactor|relay|starter|"
                             r"coil)\b", re.I)
-_LIVE_MEASURE = re.compile(r"\b(?:volts?|voltage|amps?|amperage|current\s+draw|running\s+pressure|clamp)\b", re.I)
-_WHILE_LOCKED = re.compile(r"\b(?:while|with|when)\b[^.?!]{0,25}\block(?:ed)?[\s-]?out\b|\blocked[\s-]?out\b", re.I)
 _CLOSED_AND_LOCKED = re.compile(r"\b(?:closed|on)\b[^.?!]{0,20}\band\s+locked[\s-]?out\b", re.I)
 _RUN_WHILE_LOCKED = re.compile(r"\b(?:reset|restart|start|run)\b[^.?!]{0,50}\b(?:after|once|while)\b[^.?!]{0,30}"
                                r"\blocked[\s-]?out\b", re.I)
@@ -142,12 +141,72 @@ _HISTORY = re.compile(r"\b(?:last|previous|prior)\s+(?:month|week|year|visit|tim
 _ASKED_OFFICE = re.compile(r"\b(?:i'?ve|i\s+have|i'?ll|let\s+me|i'?m)\s+(?:asked|ask|asking|check(?:ed|ing)?\s+with|sent|"
                            r"passed|flagged)\b[^.?!]{0,30}\b(?:office|pump\s*manager)\b|\b(?:office|pump\s*manager)\s+is\s+"
                            r"(?:also\s+)?(?:looking|checking|working)\b", re.I)
-_ARGOS_ASK = re.compile(r"\b(?:what|which)\s+(?:name|station)\b[^.?!]{0,50}\b(?:argos|scada)\b|\bname\b[^.?!]{0,30}"
-                        r"\b(?:goes by|go by|called|listed|under)\b[^.?!]{0,30}\b(?:argos|scada)\b|\bcouldn'?t\s+(?:match|"
-                        r"find)\b[^.?!]{0,40}\b(?:argos|scada|station)\b|\b(?:argos|scada)\s+name\b", re.I)
+_ARGOS_ASK = re.compile(
+    r"\b(?:what|which)\s+(?:name|station)\b[^.?!]{0,50}\b(?:argos|scada)\b|\bname\b(?!\s*plate)[^.?!]{0,30}"
+    r"\b(?:goes by|go by|called|listed|under)\b[^.?!]{0,30}\b(?:argos|scada)\b|"
+    r"\b(?:can'?t|cannot|can\s+not|couldn'?t|could\s+not|unable\s+to|not\s+able\s+to|don'?t|didn'?t)\s+(?:match|find|see)\b"
+    r"[^.?!]{0,40}\b(?:argos|scada|station)\b|\b(?:argos|scada)\s+name\b|"
+    r"\b(?:isn'?t|is\s+not|not)\s+(?:showing|listed|coming)(?:\s+up)?\b[^.?!]{0,20}\b(?:argos|scada)\b|"
+    # the name question on its own: "what's the station name there?", "what name do they use there?"
+    r"\bwhat(?:'?s|\s+is)?\s+(?:the|its|their|this|that)?\s*(?:station'?s?|site'?s?)\s+name\b(?!\s*plate)|"
+    r"\bwhat(?:'?s|\s+is)\s+(?:the|its|their)\s+name\b(?!\s*plate)[^.?!]{0,25}\b(?:there|use[sd]?|goes\s+by|argos|scada)\b|"
+    r"\bwhat\s+(?:other\s+|station\s+|site\s+)?name\s+(?:do|does|is|are|would|did)\b|"
+    # looking for the name on a label is the same question
+    r"\b(?:label|tag|sign|sticker|placard)\b[^.?!]{0,40}\b(?:site|station)(?:'s)?\s+name\b|"
+    r"\b(?:site|station)(?:'s)?\s+name\b[^.?!]{0,40}\b(?:label|tag|sign|sticker|placard)\b", re.I)
+# The tech says the site isn't on Argos: the name is never asked for again on this visit.
+_TECH_NO_ARGOS = re.compile(
+    r"\b(?:not|isn'?t|never|ain'?t)\s+(?:\w+\s+){0,2}?(?:on|in|under)\s+(?:the\s+)?(?:argos|scada)\b|"
+    r"\bno\s+(?:argos|scada)\b|\b(?:doesn'?t|don'?t|does\s+not)\s+have\s+(?:an?\s+|any\s+)?(?:argos|scada)\b|"
+    r"\b(?:argos|scada)\s+(?:doesn'?t|does\s+not)\s+(?:have|show|list)\b", re.I)
+_SAYS_NO_SCADA = re.compile(r"\bwork(?:ing)?\s+without\s+(?:scada|argos)\b", re.I)
 _SETPOINT_ASK = re.compile(r"\b(?:override|set\s*-?\s*point|pid)\b", re.I)
 _STALE = re.compile(r"\bstale\b|\bout\s+of\s+date\b|\boutdated\b", re.I)
 _SCADA_REF = re.compile(r"\bscada\b|\bargos\b|\bsnapshot\b|\bremote\s+reading\b", re.I)
+UNKNOWN_AGE = "SCADA age unknown, so go by what you see."
+UNKNOWN_AGE_SHORT = "SCADA age unknown."
+_STALE_CLAUSE = re.compile(r"[\s,;—–-]*(?:\b(?:but|and|though|so|which|that|the|this|its|it|scada|snapshot|reading|data|is|are|"
+                           r"looks?|likely|probably|may|might|be|also|'s)\b[\s,]*)*\b(?:stale|out\s+of\s+date|outdated)\b.*$", re.I)
+# A follow-up that only makes sense after the sentence before it.
+_LEANS = re.compile(
+    r"^(?:(?:if|when|once|unless)\s+(?:none|not|so|yes|no\b(?!\s+\w+\s+(?:is|are|shows?))|neither|either|both|it|it's|that|that's|this|they|"
+    r"they're|those|these|there's\s+(?:none|nothing|no)|there\s+(?:is|are)\s+(?:none|nothing)|you\s+(?:get|see|read|find|have|"
+    r"do|don't|got)\s+(?:zero|0|none|nothing|it|that|one|any|both|not|full|good)|you\s+(?:do|don't)\b|all\s+(?:good|clear|normal))\b|"
+    r"otherwise\b|that\s+way\b|in\s+that\s+case\b|either\s+way\b|if\s+(?:zero|normal|good|low|high|ok|okay|dead)\b)", re.I)
+# The ones that are cut off wherever they open a reply, whatever was dropped.
+_CUT_OFF = re.compile(
+    r"^(?:if\s+(?:none|not|so|yes|neither|either|zero)\b|if\s+(?:it's|it\s+is|they're)\s+(?:missing|not|there|zero|0|none)\b|"
+    r"if\s+you\s+(?:get|see|read|find)\s+(?:zero|0|none|nothing|it|that|one)\b|otherwise\b|that\s+way\b|in\s+that\s+case\b)", re.I)
+_THEN = re.compile(r"^(?:and\s+)?then,?\s+(?=\w)", re.I)
+_BARE_ASK = re.compile(r"^what(?:'s|\s+is|\s+does|\s+do)\s+(?:the|that|it|they)\s+(?:reading|read|show|say)s?(?:\s+(?:there|now|say))?\s*\?$", re.I)
+# Live measurements: taken with the power on, so lockout never goes in front of them.
+PPE = "With the panel closed or with proper PPE, "
+_LIVE_TOKEN = re.compile(
+    r"\bvolts?\b|\bvoltage\b|\bamps?\b|\bamperage\b|\bcurrent\s+draw\b|\b(?:motor|running)\s+current\b|\bclamp\b|"
+    r"\bline-to-line\b|\brunning\s+pressure\b|\b(?:check|verify|confirm|test|look)\s+(?:for\s+|that\s+)?(?:the\s+)?"
+    r"(?:incoming\s+|line\s+|supply\s+|control\s+)?power\b(?!\s*(?:'s\s+|is\s+)?off)", re.I)
+_STEP_VERB = re.compile(r"\b(?:check|measure|read|take|verify|confirm|test|clamp|compare|get|record|watch|probe|tell\s+me)\b",
+                        re.I)
+_LIVE_ASK = re.compile(r"\bwhat(?:'s|\s+is|\s+are|\s+do(?:es)?)\b[^.?!]{0,40}\b(?:volts?|voltage|amps?|amperage)\b", re.I)
+_LOCK_WORD = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\bLOTO\b|\btag(?:ged)?[\s-]?out\b|\b(?:verif\w+|confirm\w*)\s+(?:it'?s\s+|it\s+is\s+)?"
+                        r"dead\b|\bdead\b|\bde-?energi\w+", re.I)
+_LOCK_CMD = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\bLOTO\b|\bverif\w+\s+(?:it'?s\s+)?dead\b|\bde-?energi\w+", re.I)
+# Proving it dead is part of the lockout, not a live reading ("verify zero volts").
+_PROVE_DEAD = re.compile(r"\b(?:zero|0|no|absence\s+of)\s+(?:volts?|voltage|power)\b", re.I)
+_LOCK_AFTER = re.compile(r"\b(?:while|with|when|after|once)\b[^.?!]{0,25}$", re.I)
+_REPLACE_IT = re.compile(r"\b(?:replace|swap(?:\s+out)?|change(?:\s+out)?)\s+(?:it|them|that|this|those)\b(?:\s+out)?", re.I)
+_PART = re.compile(r"\b(?:switch(?:es)?|fuses?|contactors?|contacts?|relays?|motors?|starters?|capacitors?|overloads?|breakers?|"
+                   r"coils?|transformers?|control\s+box|terminals?|wir(?:e|es|ing)|splices?|transducers?|vfd|drive|impeller|shaft|"
+                   r"sleeve|seal|bearings?|coupling|pump|timer|sensor|board)\b", re.I)
+# A visible leak or a low lake the tech reported outweighs a guess.
+_LEAK_DENIED = re.compile(r"\brules?\s+out\b[^.?!]{0,30}\bleak|\b(?:not|isn'?t|no)\s+(?:a\s+)?(?:\w+\s+)?leak\b|\bleak\b[^.?!]{0,30}\b(?:"
+                          r"upstream|check\s+valve|discharge\s+housing)\b|\bruled\s+out\b[^.?!]{0,30}\bleak", re.I)
+_WATER_DENIED = re.compile(r"\b(?:wouldn'?t|doesn'?t|does\s+not|would\s+not|can'?t)\s+(?:explain|cause|account)\b|"
+                           r"\b(?:isn'?t|is\s+not|not)\s+the\s+(?:cause|problem|issue|lake|water|intake)\b", re.I)
+_WATER_WORD = re.compile(r"\b(?:lake|pond|canal|water|level|intake|suction)\b", re.I)
+_HOLDS = re.compile(r"\b(?:pressure|gauge|psi)\b[^.?!]{0,25}\b(?:hold(?:s|ing)?|held|steady|stable|stay(?:s|ing|ed))\b", re.I)
+_DROPS = re.compile(r"\b(?:pressure|gauge|psi|needle)\b[^.?!]{0,50}\b(?:drop\w*|falls?|fell|falling|bleeds?|bled|goes\s+down|went\s+down)\b",
+                    re.I)
 _START_NOW = re.compile(r"^(?:go ahead and |now,? )?(?:start|restart|run|turn on|kick on)\b[^.?!]{0,30}\b(?:pump|it|motor)\b|"
                         r"\b(?:start|restart)\s+the\s+pump\s+(?:now|back up)\b", re.I)
 _FACT_CLAIM = re.compile(
@@ -190,6 +249,7 @@ class Context:
     said_before: str = ""        # every earlier reply on this visit (lines said once per visit stay said once)
     tech_lines: list = field(default_factory=list)  # the tech's earlier messages, oldest first
     pm_answered: bool = False    # Pump Manager's own answer is on the thread
+    argos_asked: bool = False    # an Argos action was asked for on this visit (those answers aren't on the thread)
     scada_missing: bool = False  # no SCADA reading for this site at all (no match, or no live readings)
 
 
@@ -277,8 +337,112 @@ def _cap(parts: list[str]) -> str:
     return text
 
 
+def _live_step(sentence: str) -> bool:
+    """A step or question that needs the power on: volts, amps, "check for power"."""
+    text = _PROVE_DEAD.sub(" ", sentence)
+    return bool(_LIVE_ASK.search(text)) or bool(_LIVE_TOKEN.search(text) and _STEP_VERB.search(text))
+
+
+_CLAUSE_END = re.compile(r"\s*(?:[,;:\u2014\u2013]|\s-\s|\band\b|\bthen\b|\bbefore\b)\s*", re.I)
+
+
+def _hands_clause(sentence: str) -> int:
+    """Where the hands-on part of a sentence with a live reading starts, or -1. A check verb shared with the reading
+    ("check the terminals for voltage") is the reading; opening, pulling or replacing something is hands-on."""
+    start = 0
+    for m in list(_CLAUSE_END.finditer(sentence)) + [None]:
+        clause = sentence[start:m.start() if m else len(sentence)]
+        if not _LIVE_TOKEN.search(clause) and _HANDS_ON.search(clause) and not _NOT_HANDS.search(clause):
+            rest = sentence[len(clause) + start:]
+            if re.match(r"\s*(?:" + _HANDS_VERB + r")\b", clause, re.I) or (_LIVE_TOKEN.search(rest) and _STEP_VERB.search(rest)) \
+                    or _LIVE_TOKEN.search(sentence[:start]):
+                return start
+        if m:
+            start = m.end()
+    return -1
+
+
+def _hands_on(sentence: str, before: str = "") -> bool:
+    """The tech has to touch, open or replace something. before: the sentence ahead of it ("replace it")."""
+    if sentence in (BREAKER_LINE, CONTACTOR_LINE, SUBMERSIBLE_SHAFT_LINE, LIVE_READING_LINE, LOCKOUT_LINE) or \
+            _NOT_HANDS.search(sentence):
+        return False
+    if _live_step(sentence):
+        return _hands_clause(sentence) >= 0
+    return bool(_HANDS_ON.search(sentence)) or bool(_REPLACE_IT.search(sentence) and _PART.search(before + " " + sentence))
+
+
+def _live_only(sentence: str) -> str | None:
+    """A live reading with lockout (or opening something) in front of it, said right: the reading alone, panel closed
+    or PPE. None: nothing wrong with it. "": wrong, and it can't be saved."""
+    if not _live_step(sentence) or sentence == LIVE_READING_LINE:
+        return None
+    blank = _PROVE_DEAD.sub(lambda m: "x" * len(m.group(0)), sentence)
+    live = list(_LIVE_TOKEN.finditer(blank))
+    if not live:
+        return None
+    locks = list(_LOCK_WORD.finditer(blank)) if _LOCK_CMD.search(blank) else []
+    hands = _hands_clause(sentence)
+    # Lockout, or something opened, ahead of the reading: keep the reading, from its own verb on.
+    target = next((m for m in live if any(k.end() <= m.start() for k in locks)), None)
+    if not target and hands >= 0:
+        target = next((m for m in live if m.start() >= hands), None)
+    if target:
+        after = max([k.end() for k in locks if k.end() <= target.start()], default=max(hands, 0))
+        steps = [m for m in _STEP_VERB.finditer(blank, after) if m.start() <= target.start()]
+        if not steps:
+            return "" if locks else None
+        rest = sentence[steps[-1].start():]
+        cut = _hands_clause(rest)
+        rest = _trim(rest[:cut] if cut > 0 else rest)
+        return _with_ppe(rest + ("" if rest[-1] in ".?!" else "."))
+    if locks:
+        last = locks[-1]
+        if last.group(0).lower().startswith("locked") or _LOCK_AFTER.search(blank[:last.start()]) or \
+                re.match(r"[^.?!]{0,40}\bfirst\b", blank[last.end():], re.I):
+            return ""  # "measure the amps while locked out"
+    elif hands > live[0].start():
+        return _trim(sentence[:hands]) + "."  # the reading now, opening it up later
+    return None
+
+
+def _with_ppe(step: str) -> str:
+    if re.search(r"\bPPE\b|\bpanel\s+closed\b", step, re.I):
+        return step[:1].upper() + step[1:]
+    return PPE + step[:1].lower() + step[1:]
+
+
+def _trim(text: str) -> str:
+    return re.sub(r"(?:\s*[,;:\u2014\u2013-]|\s+(?:and|then|before))+\s*$", "", text).strip()
+
+
+def _lock_only(sentence: str) -> bool:
+    """A sentence that only says to lock out."""
+    return bool(_LOCK_CMD.search(sentence)) and not _live_step(sentence) and not _HANDS_ON.search(sentence) and \
+        sentence not in (BREAKER_LINE, CONTACTOR_LINE, LIVE_READING_LINE, LOCKED_MEANS_OPEN) and "?" not in sentence
+
+
+def _plain_context(ctx: Context) -> Context:
+    return replace(ctx, question=straight(ctx.question), known=straight(ctx.known), tech_said=straight(ctx.tech_said),
+                   equipment=straight(ctx.equipment), previous_reply=straight(ctx.previous_reply),
+                   said_before=straight(ctx.said_before), tech_lines=[straight(x) for x in ctx.tech_lines])
+
+
+def tech_not_on_argos(lines: list[str]) -> bool:
+    """The tech said this site isn't on Argos."""
+    return any(_TECH_NO_ARGOS.search(straight(line)) for line in lines)
+
+
+def _age_unknown(sentence: str, said: str) -> str:
+    """"Stale" with no age to back it, said right: the reading stays, its age is unknown."""
+    head = _STALE_CLAUSE.sub("", sentence).strip(" ,;:\u2014\u2013-")
+    line = UNKNOWN_AGE_SHORT if UNKNOWN_AGE in said else UNKNOWN_AGE
+    return (head + ". " + line) if len(head.split()) >= 4 else line
+
+
 def guard(reply: str, ctx: Context | None = None) -> Guarded:
-    ctx = ctx or Context()
+    ctx = _plain_context(ctx or Context())
+    reply = straight(reply)
     fixes: list[str] = []
     handoff, text = split_handoff(reply)
     if handoff:
@@ -296,7 +460,13 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
     step_back = bool(checks and checks.nothing_abnormal)
     wrapup = bool(checks and checks.all_normal_wrapup)
     scada_refused = any("read-only" in line for line in ctx.lead)
-    scada_asked = scada_refused or any(asks_scada_write(line) or _SETPOINT_ASK.search(line) for line in ctx.tech_lines)
+    scada_asked = scada_refused or ctx.argos_asked or any(asks_scada_write(line) or _SETPOINT_ASK.search(line) for line in ctx.tech_lines)
+    heard = list(ctx.tech_lines) + [ctx.question]  # everything the tech said on this visit, the first message too
+    argos_done = tech_not_on_argos(heard) or bool(_ARGOS_ASK.search(said_before))
+    finding = checklog.find_cause(heard, ctx.equipment) if any(heard) else None
+    leak = bool(finding) and finding.short == "a leak in the mainline"
+    low_water = bool(finding) and finding.short == "the low lake level"
+    dropping = next((bool(_DROPS.search(x)) for x in reversed(heard) if _DROPS.search(x) or _HOLDS.search(x)), False)
     kept: list[str] = []
     need_read_only = False
 
@@ -305,12 +475,37 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         if line not in kept:
             kept.append(line)
 
-    dropped_last = False
+    before_it: dict[str, str] = {}  # each sentence and the one the model said ahead of it
+    dropped_last = lost_last = False    # dropped: nothing took its place; lost: its own words are gone
+    previous = ""
     for sentence in sentences_of(text):
         before = len(kept)
         if dropped_last and len(sentence.split()) <= 5 and re.search(r"\b(it|that|this|them|those)\b", sentence, re.I):
             fixes.append("fragment")  # "Replace it." after the sentence that said what "it" was was dropped
             continue
+        fixed_live = _live_only(sentence)
+        if fixed_live is None and _live_step(sentence) and kept and _lock_only(kept[-1]):
+            # "Lock out and verify dead. Then check for voltage." over two sentences
+            step = _THEN.sub("", sentence)
+            fixed_live = step if _LIVE_ASK.search(step) else _with_ppe(step)
+        if fixed_live:
+            fixes.append("live_reading_locked_out")
+            while kept and _lock_only(kept[-1]):
+                kept.pop()
+            sentence = fixed_live
+            before = len(kept)
+        elif lost_last and _LEANS.search(sentence):
+            fixes.append("dangling_condition")  # "If none, ..." after the sentence it depends on was dropped
+            dropped_last = True
+            continue
+        elif lost_last and not kept and _BARE_ASK.search(sentence):
+            fixes.append("fragment")  # "What's the reading?" of a check that was dropped
+            continue
+        elif lost_last and _THEN.search(sentence):
+            sentence = _THEN.sub("", sentence)
+            sentence = sentence[:1].upper() + sentence[1:]
+        before_it[sentence] = previous
+        previous = sentence
         if _BREAKER_FORCE.search(sentence):
             put(BREAKER_LINE, "breaker_force")
         elif _TAP_CONTACTOR.search(sentence):
@@ -328,7 +523,7 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             put(LOCKED_MEANS_OPEN, "closed_and_locked")
         elif _RUN_WHILE_LOCKED.search(sentence):
             put("Remove your lock and stand clear before you reset or start anything.", "run_while_locked")
-        elif _LIVE_MEASURE.search(sentence) and _WHILE_LOCKED.search(sentence):
+        elif fixed_live == "":
             if LIVE_READING_LINE in said_before:  # said once this visit: just drop the bad sentence
                 fixes.append("live_reading_locked_out")
             else:
@@ -355,7 +550,9 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             fixes.append("invented_history")
         elif _ASKED_OFFICE.search(sentence) and _ASKED_OFFICE.search(said_before):
             fixes.append("office_repeat")
-        elif _ARGOS_ASK.search(sentence) and _ARGOS_ASK.search(said_before):
+        elif _SAYS_NO_SCADA.search(sentence) and NO_SCADA_LINE in said_before:
+            fixes.append("no_scada_repeat")
+        elif argos_done and _ARGOS_ASK.search(sentence):
             if NO_SCADA_LINE in said_before:
                 fixes.append("argos_reask")
             else:
@@ -365,6 +562,17 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         elif fresh and _STALE.search(sentence):
             put(FRESH_MISMATCH if _SCADA_REF.search(sentence) or re.search(r"\breading\b", sentence, re.I)
                 else re.sub(r"\s{2,}", " ", _STALE.sub("", sentence)).strip(), "fresh_called_stale")
+        elif ctx.scada_age_minutes is None and _STALE.search(sentence) and (
+                _SCADA_REF.search(sentence) or re.search(r"\b(?:reading|data)\b", sentence, re.I)):
+            put(_age_unknown(sentence, said_before + " " + " ".join(kept)), "unknown_age_called_stale")
+        elif dropping and _HOLDS.search(sentence) and not _IF.search(sentence) and not re.search(
+                r"\b(?:if|whether|see|watch)\b", sentence, re.I):
+            fixes.append("contradicted_reading")  # "pressure holding at 65" when the tech watched it fall
+        elif leak and (_LEAK_DENIED.search(sentence) or (_CAUSE_CLAIM.search(sentence) and not re.search(
+                r"\b(?:leak\w*|break|broken|mainline|soggy)\b", sentence, re.I))) and not _IF.search(sentence):
+            _name_finding(finding, said_before, put, fixes, "visible_leak_dismissed")
+        elif low_water and _WATER_DENIED.search(sentence) and _WATER_WORD.search(sentence):
+            _name_finding(finding, said_before, put, fixes, "low_water_dismissed")
         elif (step_back or wrapup) and _CAUSE_CLAIM.search(sentence):
             fixes.append("invented_cause")  # every check is normal: no cause to name yet
         elif _made_up_fact(sentence, ctx):
@@ -374,6 +582,7 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         else:
             kept.append(sentence)
         dropped_last = len(kept) == before
+        lost_last = sentence not in kept
     if need_read_only and not any(re.search(r"read-only", s) for s in kept + list(ctx.lead)):
         kept.insert(0, READ_ONLY_AGAIN if READ_ONLY_LINE in said_before else READ_ONLY_LINE)
     if wrapup and WRAPUP_LINE not in said_before:
@@ -388,14 +597,32 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             fixes.append("nothing_abnormal")
         if len(kept) == 1:
             kept.append("If you're out of checks, I can put it to the office.")
-    # Lockout before the first hands-on step, unless the tech already said it's locked out.
-    hands = [i for i, s in enumerate(kept) if _HANDS_ON.search(s) and not _NOT_HANDS.search(s)
-             and s not in (BREAKER_LINE, CONTACTOR_LINE, SUBMERSIBLE_SHAFT_LINE)]
-    if hands and not _TECH_LOCKED.search(ctx.tech_said + " " + ctx.question):
-        first = hands[0]
-        if not any(_LOCKOUT.search(s) for s in kept[:first + 1]):
-            kept.insert(0, LOCKOUT_LINE)
-            fixes.append("lockout_added")
+    # No reply opens on half a thought, nor picks one up right after one of our own lines.
+    own = {LIVE_READING_LINE, NO_SCADA_LINE, READ_ONLY_LINE, READ_ONLY_AGAIN, BREAKER_LINE, CONTACTOR_LINE, NETBITER_LINE,
+           SAVED_LINE, NO_SCADA_READING, FRESH_MISMATCH}
+    whole: list[str] = []
+    cut = False
+    for sentence in kept:
+        if cut and not whole and _BARE_ASK.search(sentence):
+            continue  # "What's the reading?" of a check nobody heard
+        if _CUT_OFF.search(sentence) and (not whole or whole[-1] in own or whole[-1].startswith(NOTHING_ABNORMAL)):
+            fixes.append("dangling_condition")
+            cut = True
+            continue
+        whole.append(sentence)
+    kept = whole
+    # Lockout before the first hands-on step, unless the tech already said it's locked out. It goes right before that
+    # step, never in front of a live reading; a live reading after it waits for its own turn.
+    if not _TECH_LOCKED.search(ctx.tech_said + " " + ctx.question):
+        first = next((i for i, x in enumerate(kept) if _hands_on(x, before_it.get(x, ""))), None)
+        if first is not None:
+            if any(_live_step(x) for x in kept[first + 1:]):
+                kept = kept[:first + 1] + [x for x in kept[first + 1:] if not _live_step(x)]
+                fixes.append("live_reading_waits")
+            if not any(_LOCKOUT.search(x) for x in kept[:first + 1] if x != LIVE_READING_LINE):
+                live = [i for i, x in enumerate(kept[:first]) if _live_step(x)]
+                kept.insert(live[-1] + 1 if live else 0, LOCKOUT_LINE)
+                fixes.append("lockout_added")
     if ctx.black_photo and not any(re.search(r"\bblack\b|\bdark\b", s, re.I) for s in kept) \
             and "That photo came through black." not in said_before:  # said once per visit
         kept.insert(0, "That photo came through black.")
@@ -408,6 +635,13 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
         if quoted & set(ctx.scada_numbers) and not any(_AGE_WORDS.search(s) for s in kept):
             kept.append(f"That SCADA reading is {ctx.scada_age_minutes} minutes old.")
             fixes.append("scada_age")
+    elif ctx.scada_numbers and not ctx.scada_missing:
+        quoted = {_num(m.group(1)) for s in kept if _SCADA_REF.search(s) for m in _READING.finditer(s)}
+        if quoted & set(ctx.scada_numbers) and not any(re.search(r"\bage\b", s, re.I) for s in kept):
+            kept.append(UNKNOWN_AGE_SHORT if UNKNOWN_AGE in said_before else UNKNOWN_AGE)
+            fixes.append("scada_age")
+    if kept == [NO_SCADA_LINE]:  # it still diagnoses
+        kept.append(_ask_next(ctx, fixes, said_before))
     if not kept and text.strip():  # everything said was dropped: ask, don't go quiet
         kept = [_ask_next(ctx, fixes, said_before)]
     if ctx.lead:
@@ -424,6 +658,14 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
     if (ctx.previous_reply and _same(text, ctx.previous_reply)) or _said_already(text, ctx.said_before):
         fixes.append("repeat")
     return Guarded(text=text, fixes=fixes, handoff=handoff)
+
+
+def _name_finding(finding, said_before: str, put, fixes: list[str], fix: str) -> None:
+    """The plain cause the tech's own facts show, in place of a sentence that waved it away: once per visit."""
+    if finding.cause in said_before:
+        fixes.append(fix)
+    else:
+        put(finding.cause, fix)
 
 
 _ASKS = (ASK_FOR_READING, "What did that check show?", "Tell me what you're seeing there now.")
@@ -465,25 +707,59 @@ _ASKS_SCADA_WRITE = re.compile(
     r"disable|turn\s+(?:\w+\s+){0,3}?(?:on|off)|unplug|power[\s-]?cycle|reboot)\b[^.?!]{0,60}\b"
     + _SCADA_WORDS + r"\b|\b" + _SCADA_WORDS + r"\b[^.?!]{0,40}\b(?:reset|acknowledge|ack|clear|override|change|"
     r"start|stop|restart|turn|silence|unplug|reboot)\b", re.I)
-_AUDIO = re.compile(r"\b(?:can'?t hear|cannot hear|can'?t understand you|no sound|no audio|too quiet|"
-                    r"breaking up|cutting out|mic(?:rophone)?|air\s*pods?|earbuds?|headphones?|headset|bluetooth)\b",
-                    re.I)
+_AUDIO = re.compile(r"\b(?:can'?t (?:\w+ )?hear|cannot (?:\w+ )?hear|can'?t understand you|no sound|no audio|too quiet|"
+                    r"breaking up|cutting out|mic(?:rophone)?|bluetooth)\b", re.I)
+_EARPHONES = re.compile(r"\b(?:air\s*pods?|earbuds?|headphones?|headset)\b", re.I)
+# It's about us, the phone or the call; or about the equipment (then "no sound" is a finding).
+_ABOUT_US = re.compile(r"\b(?:hear|understand)\s+(?:you|what\s+you)\b|\byou(?:'re|\s+are|\s+keep)?\s+(?:\w+\s+)?(?:breaking|cutting|too\s+"
+                       r"quiet)|\b(?:your|my)\s+(?:end|voice|audio|sound|mic\w*|phone|volume|speaker|reply|answer)\b|"
+                       r"\b(?:from|out\s+of)\s+(?:you|the\s+(?:phone|app|speaker|assistant|call))\b|\b(?:call|phone|app|reply|assistant|"
+                       r"speaker)\b[^.?!]{0,25}\b(?:no\s+(?:sound|audio)|breaking\s+up|cutting\s+out|too\s+quiet)\b|"
+                       r"\b(?:no\s+(?:sound|audio)|breaking\s+up|cutting\s+out|too\s+quiet)\b[^.?!]{0,25}\b(?:call|phone|app|reply|"
+                       r"assistant|speaker)\b", re.I)
+_ABOUT_GEAR = re.compile(r"\b(?:pumps?|motors?|valves?|pip(?:e|es|ing)|water|relay|contactor|starter|vfd|drive|impeller|bearings?|tank|"
+                         r"switch|shaft|casing|shut\s*down|after\s+(?:it|the)|humm?\w*|click\w*|hiss\w*|leak\w*|breaker|station|"
+                         r"zones?|power|panel|it\s+keeps)\b", re.I)
+_AUDIO_FINE = re.compile(r"\b(?:audio|sound|volume|phone|mic\w*|air\s*pods?|headset)\s*(?:is|'s|are|works?|sounds?)?\s*(?:just\s+|all\s+|"
+                         r"totally\s+)?(?:fine|ok|okay|good|working)\b|\bi\s+(?:can\s+)?hear\s+you\s+(?:just\s+)?(?:fine|ok|okay|good|"
+                         r"clear\w*|loud)\b|\bnothing\s+wrong\s+with\s+(?:my|the)\s+(?:audio|sound|phone)\b", re.I)
 _JUST_SAID = re.compile(r"\b(?:i just (?:said|told you|gave you)|already (?:said|told you|gave you|checked)|"
                         r"i told you)\b", re.I)
 AUDIO_TIP = ("Sorry about the audio. Turn the phone volume up, or take the AirPods out and use the speaker; "
              "if the mic is bad, type your reply.")
 
 
+# Not a request: "to be clear", a site that isn't on Argos, or a story of what the tech already did.
+_NOT_A_WRITE = re.compile(r"\b(?:just\s+)?to\s+be\s+clear\b|\ball\s+clear\b|" + _TECH_NO_ARGOS.pattern, re.I)
+_DID_IT = re.compile(r"^\W*(?:ok(?:ay)?[,.]?\s+|so[,.]?\s+|yeah[,.]?\s+)?(?:i|we)\s+(?:just\s+|already\s+|then\s+)?(?:reset|set|shut|cut|"
+                     r"\w{3,}ed)\b", re.I)
+
+
 def asks_scada_write(question: str) -> bool:
-    return bool(_ASKS_SCADA_WRITE.search(question or ""))
+    """Each sentence on its own: a verb in one and "Argos" in the next is no request."""
+    return any(_ASKS_SCADA_WRITE.search(_NOT_A_WRITE.sub(" ", s)) and not _DID_IT.search(s)
+               for s in _SENT.split(straight(question)))
 
 
-def audio_trouble(question: str) -> bool:
-    return bool(_AUDIO.search(question or ""))
+def audio_trouble(question: str, earlier: list[str] | tuple = ()) -> bool:
+    """The tech can't hear us (or we can't hear them). "No sound from the check valve" is a finding, not that, and
+    once the tech says their audio is fine only a plain "I can't hear you" brings the tip back."""
+    text = straight(question)
+    if _AUDIO_FINE.search(text):
+        return False
+    fine_before = any(_AUDIO_FINE.search(straight(line)) for line in earlier)
+    for sentence in _SENT.split(text):
+        if _AUDIO.search(sentence):
+            if re.search(r"\bhear\s+you\b", sentence, re.I) or (not fine_before and (
+                    _ABOUT_US.search(sentence) or not _ABOUT_GEAR.search(sentence))):
+                return True
+        elif _EARPHONES.search(sentence) and not fine_before:
+            return True
+    return False
 
 
 def just_said(question: str) -> bool:
-    return bool(_JUST_SAID.search(question or ""))
+    return bool(_JUST_SAID.search(straight(question)))
 
 
 def tech_readings(lines: list[str], limit: int = 12) -> list[str]:
