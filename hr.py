@@ -9,7 +9,7 @@ Two sides, one page (/hr):
   * Admin side - HR admins only. Employee records (job, pay, manager, status), hiring and
     onboarding/offboarding checklists, time-off approvals and balances, documents and
     acknowledgements, certification expiry, performance notes and reviews, HR requests,
-    announcements, reports/CSV export and an audit trail.
+    announcements, company holidays, reports/CSV export and an audit trail.
 
 Who is an HR admin (see hr_admin()):
   * role 'admin', always;
@@ -49,6 +49,25 @@ LEAVE_STATUSES = ['Pending', 'Approved', 'Denied', 'Cancelled']
 EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Seasonal', 'Contractor']
 PAY_TYPES = ['Hourly', 'Salary']
 EMP_STATUSES = ['Active', 'On leave', 'Terminated']
+# Seeded once when hr_holidays has no rows for 2027. Admins can add or remove days after that.
+HOLIDAYS_2027 = [
+    ('2027-01-01', "New Year's Day"),
+    ('2027-05-31', 'Memorial Day'),
+    ('2027-07-05', 'Independence Day Observed'),
+    ('2027-09-06', 'Labor Day'),
+    ('2027-11-25', 'Thanksgiving'),
+    ('2027-11-26', 'Day After Thanksgiving'),
+    ('2027-12-24', 'Christmas Eve'),
+    ('2027-12-25', 'Christmas Day'),
+    ('2027-12-26', 'Company Holiday'),
+    ('2027-12-27', 'Company Holiday'),
+    ('2027-12-28', 'Company Holiday'),
+    ('2027-12-29', 'Company Holiday'),
+    ('2027-12-30', 'Company Holiday'),
+    ('2027-12-31', "New Year's Eve"),
+]
+PLACEHOLDER_USERNAMES = frozenset(f'tech{i}' for i in range(1, 6))
+PLACEHOLDER_NAMES = frozenset({'tech one', 'tech two', 'tech three', 'tech four', 'tech five'})
 DOC_CATEGORIES = ['Policy', 'Handbook', 'Benefits', 'Pay stub', 'Tax form', 'Contract', 'Certification',
                   'Review', 'Other']
 REQUEST_CATEGORIES = ['Question', 'Payroll', 'Benefits', 'Time off', 'Address or name change',
@@ -112,13 +131,20 @@ def _parse_date(v):
         return False
 
 
-def weekdays_between(start, end):
+def weekdays_between(start, end, holidays=None):
+    """Mon–Fri days from start to end, both inclusive, skipping company holidays."""
+    holidays = holidays or ()
     n, d = 0, start
     while d <= end:
-        if d.weekday() < 5:
+        if d.weekday() < 5 and d not in holidays:
             n += 1
         d += timedelta(days=1)
     return n
+
+
+def _is_placeholder_login(username, full_name=''):
+    return ((username or '').strip().lower() in PLACEHOLDER_USERNAMES
+            or (full_name or '').strip().lower() in PLACEHOLDER_NAMES)
 
 
 def init_db():
@@ -165,10 +191,49 @@ def init_db():
     CREATE TABLE IF NOT EXISTS hr_admins (username TEXT PRIMARY KEY, added_by TEXT, added_at TEXT);
     CREATE TABLE IF NOT EXISTS hr_audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, actor TEXT, action TEXT, detail TEXT);
+    CREATE TABLE IF NOT EXISTS hr_holidays (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL UNIQUE, name TEXT NOT NULL, year INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS hr_holidays_year ON hr_holidays(year);
     ''')
+    _seed_holidays(c)
     c.commit()
     c.close()
     os.makedirs(_files_dir(), exist_ok=True)
+
+
+def _seed_holidays(c):
+    """Preload 2027 company holidays when that year has none yet."""
+    if c.execute("SELECT COUNT(*) FROM hr_holidays WHERE year=2027").fetchone()[0]:
+        return
+    for d, name in HOLIDAYS_2027:
+        c.execute("INSERT OR IGNORE INTO hr_holidays (date, name, year) VALUES (?, ?, 2027)", (d, name))
+
+
+def _holiday_dates(c, start=None, end=None):
+    sql, args = "SELECT date FROM hr_holidays", []
+    if start and end:
+        sql += " WHERE date>=? AND date<=?"
+        args = [start.isoformat() if hasattr(start, 'isoformat') else str(start),
+                end.isoformat() if hasattr(end, 'isoformat') else str(end)]
+    out = set()
+    for (v,) in c.execute(sql, args):
+        d = _parse_date(v)
+        if d:
+            out.add(d)
+    return out
+
+
+def _leave_days_in_range(row, start, end, holidays):
+    """Work days of a leave request that fall between start and end (inclusive)."""
+    rs, re = _parse_date(row['start_date']), _parse_date(row['end_date'])
+    if not rs or not re:
+        return 0.0
+    s, e = max(rs, start), min(re, end)
+    if e < s:
+        return 0.0
+    if row['half_day'] and rs == re:
+        return 0.5 if start <= rs <= end and rs.weekday() < 5 and rs not in holidays else 0.0
+    return float(weekdays_between(s, e, holidays))
 
 
 def _files_dir():
@@ -311,13 +376,17 @@ def _employee_for_user(c, create=True):
 
 def _balances(c, emp, year=None):
     year = year or _today().year
-    rows = c.execute("""SELECT type, status, days FROM hr_leave WHERE employee_id=? AND status IN ('Approved','Pending')
-                        AND substr(start_date,1,4)=?""", (emp['id'], str(year))).fetchall()
+    jan1, dec31 = date(year, 1, 1), date(year, 12, 31)
+    holidays = _holiday_dates(c)
+    rows = c.execute("""SELECT type, status, days, start_date, end_date, half_day FROM hr_leave
+                        WHERE employee_id=? AND status IN ('Approved','Pending')
+                        AND start_date<=? AND end_date>=?""",
+                     (emp['id'], dec31.isoformat(), jan1.isoformat())).fetchall()
     used = {'pto': 0.0, 'sick': 0.0, 'other': 0.0}
     pending = {'pto': 0.0, 'sick': 0.0, 'other': 0.0}
     for r in rows:
         bucket = 'pto' if r['type'] in PTO_TYPES else 'sick' if r['type'] == 'Sick' else 'other'
-        (used if r['status'] == 'Approved' else pending)[bucket] += r['days'] or 0
+        (used if r['status'] == 'Approved' else pending)[bucket] += _leave_days_in_range(r, jan1, dec31, holidays)
     pto, sick = float(emp['pto_days'] or 0), float(emp['sick_days'] or 0)
     return {'year': year,
             'pto': {'allowed': pto, 'used': used['pto'], 'pending': pending['pto'], 'left': pto - used['pto']},
@@ -523,9 +592,15 @@ def _make_leave(c, emp, data, actor, admin=False):
     if not admin and end < _today() - timedelta(days=30) and typ != 'Sick':
         return None, 'That date is more than 30 days ago - ask HR to add it'
     half = 1 if data.get('half_day') and start == end else 0
-    days = 0.5 if half else float(weekdays_between(start, end))
-    if days == 0:
-        return None, 'Those dates fall on a weekend'
+    holidays = _holiday_dates(c, start, end)
+    if half:
+        if start.weekday() >= 5 or start in holidays:
+            return None, 'That date falls on a weekend or company holiday'
+        days = 0.5
+    else:
+        days = float(weekdays_between(start, end, holidays))
+        if days == 0:
+            return None, 'Those dates fall on a weekend or company holiday'
     clash = c.execute("""SELECT id FROM hr_leave WHERE employee_id=? AND status IN ('Pending','Approved')
                          AND start_date<=? AND end_date>=?""", (emp['id'], end.isoformat(), start.isoformat())).fetchone()
     if clash:
@@ -739,7 +814,7 @@ def api_admin_overview():
         return jsonify({
             'success': True,
             'headcount': len(active), 'by_dept': by_dept,
-            'new_hires_90': sum(1 for e in active if (_parse_date(e.get('hire_date')) or date.min) >= today - timedelta(days=90)),
+            'new_hires_90': sum(1 for e in active if (d := _parse_date(e.get('hire_date'))) and d >= today - timedelta(days=90)),
             'pending_leave': pending,
             'open_requests': c.execute("SELECT COUNT(*) FROM hr_requests WHERE status='Open'").fetchone()[0],
             'certs': certs, 'upcoming': upcoming, 'checklists': onboarding,
@@ -775,7 +850,7 @@ def api_admin_employees():
         unlinked = [dict(r) for r in c.execute(
             """SELECT username, full_name, role, email FROM users WHERE role IN ('office','admin','technician')
                AND LOWER(username) NOT IN (SELECT LOWER(username) FROM hr_employees WHERE username IS NOT NULL)
-               ORDER BY full_name""")]
+               ORDER BY full_name""") if not _is_placeholder_login(r['username'], r['full_name'])]
         return jsonify({'success': True, 'employees': rows, 'unlinked_logins': unlinked})
     finally:
         c.close()
@@ -806,7 +881,6 @@ def api_admin_employee_create():
         if errors:
             return _bad('; '.join(errors))
         upd.setdefault('status', 'Active')
-        upd.setdefault('hire_date', _today().isoformat())
         cols = ', '.join(upd)
         cur = c.execute(f"INSERT INTO hr_employees ({cols}, created_at, updated_at) VALUES "
                         f"({', '.join('?' * len(upd))}, ?, ?)", (*upd.values(), _now(), _now()))
@@ -955,15 +1029,38 @@ def api_admin_login(eid):
 
 @bp.route('/hr/api/admin/import-logins', methods=['POST'])
 def api_admin_import_logins():
-    """Give every staff login that has no employee record one, filled from the login."""
+    """Give staff logins that have no employee record one, filled from the login.
+
+    Placeholder technician accounts (tech1–tech5 / Tech One–Tech Five) are skipped.
+    Optional JSON/query filters: role=office|admin|technician, or office_only=true
+    (office and admin logins only).
+    """
     if (r := _admin_guard()):
         return r
+    data = request.get_json(silent=True) or {}
+    role = _clean(data.get('role') or request.args.get('role'), 40).lower()
+    office_only = data.get('office_only') in (True, 1, '1', 'true', 'on') or \
+        request.args.get('office_only') in ('1', 'true', 'on')
+    if office_only:
+        roles = ('office', 'admin')
+    elif role in STAFF_ROLES:
+        roles = (role,)
+    elif role in ('', 'all', 'staff'):
+        roles = STAFF_ROLES
+    else:
+        return _bad('Role must be office, admin or technician')
+    placeholders = ','.join('?' * len(roles))
     c = _conn()
     try:
-        rows = c.execute("""SELECT username, full_name, email, role, tech_type FROM users
-                            WHERE role IN ('office','admin','technician') AND LOWER(username) NOT IN
-                            (SELECT LOWER(username) FROM hr_employees WHERE username IS NOT NULL)""").fetchall()
+        rows = c.execute(f"""SELECT username, full_name, email, role, tech_type FROM users
+                            WHERE role IN ({placeholders}) AND LOWER(username) NOT IN
+                            (SELECT LOWER(username) FROM hr_employees WHERE username IS NOT NULL)""",
+                         roles).fetchall()
+        added, skipped = 0, 0
         for u in rows:
+            if _is_placeholder_login(u['username'], u['full_name']):
+                skipped += 1
+                continue
             first, last = _split_name(u['full_name'] or u['username'])
             if u['role'] == 'technician':
                 title = 'Install Technician' if u['tech_type'] == 'install' else 'Service Technician'
@@ -973,9 +1070,11 @@ def api_admin_import_logins():
             c.execute("""INSERT INTO hr_employees (username, first_name, last_name, email, job_title, department,
                          status, created_at, updated_at) VALUES (?,?,?,?,?,?,'Active',?,?)""",
                       (u['username'], first, last, u['email'] or '', title, dept, _now(), _now()))
-        _audit(c, 'employee.import', f"{len(rows)} from logins")
+            added += 1
+        _audit(c, 'employee.import', f"{added} from logins" + (f", skipped {skipped} placeholder" if skipped else '')
+               + (f" ({'office only' if office_only else role})" if (office_only or role) else ''))
         c.commit()
-        return jsonify({'success': True, 'added': len(rows)})
+        return jsonify({'success': True, 'added': added, 'skipped': skipped})
     finally:
         c.close()
 
@@ -989,8 +1088,8 @@ def api_admin_leave():
     status = request.args.get('status', '')
     year = request.args.get('year', str(_today().year))
     sql = """SELECT l.*, e.first_name, e.last_name, e.preferred_name FROM hr_leave l
-             JOIN hr_employees e ON e.id=l.employee_id WHERE substr(l.start_date,1,4)=?"""
-    args = [year]
+             JOIN hr_employees e ON e.id=l.employee_id WHERE l.start_date<=? AND l.end_date>=?"""
+    args = [f'{year}-12-31', f'{year}-01-01']
     if status in LEAVE_STATUSES:
         sql += " AND l.status=?"
         args.append(status)
@@ -1390,7 +1489,66 @@ def api_admin_request_reply(qid):
     return jsonify({'success': True})
 
 
-# settings: HR admins, audit, export
+# settings: holidays, HR admins, audit, export
+
+@bp.route('/hr/api/admin/holidays')
+def api_admin_holidays():
+    if (r := _admin_guard()):
+        return r
+    year = request.args.get('year', str(_today().year))
+    c = _conn()
+    try:
+        if year.isdigit():
+            rows = [dict(r) for r in c.execute(
+                "SELECT * FROM hr_holidays WHERE year=? ORDER BY date", (int(year),))]
+        else:
+            rows = [dict(r) for r in c.execute("SELECT * FROM hr_holidays ORDER BY date")]
+        years = [r[0] for r in c.execute("SELECT DISTINCT year FROM hr_holidays ORDER BY year")]
+        return jsonify({'success': True, 'holidays': rows, 'years': years, 'year': int(year) if year.isdigit() else None})
+    finally:
+        c.close()
+
+
+@bp.route('/hr/api/admin/holidays', methods=['POST'])
+def api_admin_holiday_add():
+    if (r := _admin_guard()):
+        return r
+    data = request.get_json(silent=True) or {}
+    d = _parse_date(data.get('date'))
+    name = _clean(data.get('name'), 200)
+    if not d:
+        return _bad('Pick a real date')
+    if not name:
+        return _bad('Name the holiday')
+    c = _conn()
+    try:
+        if c.execute("SELECT 1 FROM hr_holidays WHERE date=?", (d.isoformat(),)).fetchone():
+            return _bad('That date is already a company holiday')
+        cur = c.execute("INSERT INTO hr_holidays (date, name, year) VALUES (?, ?, ?)",
+                        (d.isoformat(), name, d.year))
+        _audit(c, 'holiday.add', f"{d.isoformat()} {name}")
+        c.commit()
+        return jsonify({'success': True, 'id': cur.lastrowid})
+    finally:
+        c.close()
+
+
+@bp.route('/hr/api/admin/holidays/<int:hid>/delete', methods=['POST'])
+def api_admin_holiday_delete(hid):
+    if (r := _admin_guard()):
+        return r
+    c = _conn()
+    try:
+        row = c.execute("SELECT * FROM hr_holidays WHERE id=?", (hid,)).fetchone()
+        if not row:
+            return _bad('Holiday not found', 404)
+        c.execute("DELETE FROM hr_holidays WHERE id=?", (hid,))
+        _audit(c, 'holiday.delete', f"{row['date']} {row['name']}")
+        c.commit()
+        return jsonify({'success': True})
+    finally:
+        c.close()
+
 
 @bp.route('/hr/api/admin/settings')
 def api_admin_settings():
