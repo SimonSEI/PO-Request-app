@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from pump_assistant.checklog import straight
+
 ACTION_LABELS = {"acknowledge_alarm": "alarm acknowledge", "reset": "reset", "start": "start", "stop": "stop"}
 
 _VERBS = (
@@ -76,7 +78,7 @@ def wants_setpoint_change(question: str) -> bool:
     """A setpoint / PID / pressure-setting / speed / override change, asked of us. These are always refused.
     A question about a setting ("what's the setpoint at Corsa?") or a report of one ("cut-in is set at 40 psi")
     is not a change."""
-    text = " ".join(str(question or "").split())
+    text = " ".join(straight(question).split())
     if not text or not _SETPOINT.search(text):
         return False
     if (_REPORT.search(text) or _SELF_DONE.search(text)) and not _REQUEST.search(text):
@@ -103,10 +105,24 @@ def _station(text: str) -> str:
     return ""
 
 
+# "Shut it off and listened", "Shut it off. Watched the gauge.": what they did, not a request ("shut" and "reset" read
+# the same in the past tense, so the rest of the message tells).
+_DID_NEXT = re.compile(
+    r"\b(?:and|then)\s+(?:then\s+|i\s+|we\s+|just\s+)?(?!proceed\b|exceed\b|speed\b)(?:\w{3,}ed|heard|saw|took|went|found|felt)\b|"
+    r"[.!;:,\u2014-]\s*(?:then\s+|i\s+|we\s+)?(?:listened|watched|waited|checked|looked|measured|clamped|opened|closed|noticed|"
+    r"heard|saw|took|found|felt)\b", re.I)
+_PLAINLY_ASKED = re.compile(r"\bplease\b|\b(?:can|could|would|will)\s+(?:you|we|someone|the\s+office)\b|\bi\s+(?:need|want)\s+"
+                            r"(?:you|the\s+office)\b", re.I)
+
+
+def reports_what_they_did(text: str) -> bool:
+    return bool(_DID_NEXT.search(text)) and not _PLAINLY_ASKED.search(text) and not _TO_OFFICE.search(text)
+
+
 def wants_argos_action(question: str) -> dict | None:
     """{"action", "station"} when the tech asks for an acknowledge/reset/start/stop at a station; else None.
     station is "" when none was named."""
-    text = " ".join(str(question or "").split())
+    text = " ".join(straight(question).split())
     if not text or len(text) > 400 or _SETPOINT.search(text):
         return None  # anything about setpoints, PID, pressure settings or overrides is never filed
     action = None
@@ -120,7 +136,7 @@ def wants_argos_action(question: str) -> dict | None:
         return None
     if _QUESTION_ABOUT_SELF.search(text) and not _TO_OFFICE.search(text):
         return None
-    if not (_ASK.search(text) or _TO_OFFICE.search(text)):
+    if not (_ASK.search(text) or _TO_OFFICE.search(text)) or reports_what_they_did(text):
         return None
     return {"action": action, "station": _station(text)}
 
@@ -129,11 +145,15 @@ def label(action: str) -> str:
     return ACTION_LABELS.get(action, action)
 
 
-def filed_reply(action: str, station: str, existing: bool) -> str:
-    """What the tech hears. Never says it was done, never gives an id."""
+def filed_reply(action: str, station: str, existing: bool, again: bool = False) -> str:
+    """What the tech hears. Never says it was done, never gives an id. again: another request was already filed on this
+    visit, so the read-only part isn't said a second time."""
     what = label(action)
     if existing:
         return f"That {what} at {station} is already waiting for office approval."
+    if again:
+        return (f"{what[0].upper() + what[1:]} at {station}: I've sent that to the office for approval too. Nothing changes "
+                "until Simon approves it.")
     return (f"SCADA is read-only from here, so I can't do it myself. {what[0].upper() + what[1:]} at {station}: "
             "I've sent that to the office for approval. Nothing changes until Simon approves it.")
 

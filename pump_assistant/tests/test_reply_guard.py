@@ -35,7 +35,8 @@ def test_never_force_a_tripping_breaker_or_tap_a_live_contactor():
 
 
 def test_no_live_reading_while_locked_out_and_locked_out_means_open():
-    assert g.LIVE_READING_LINE in say("While it's locked out, check the voltage on all three legs.").text
+    out = say("While it's locked out, check the voltage on all three legs.").text
+    assert out == g.PPE + "check the voltage on all three legs."
     assert g.LOCKED_MEANS_OPEN in say("Leave the disconnect closed and locked out.").text
 
 
@@ -222,7 +223,7 @@ def test_fresh_scada_is_never_called_stale_but_old_scada_still_is():
     fresh = say(reply, scada_age_minutes=12)
     assert "stale" not in fresh.text and g.FRESH_MISMATCH in fresh.text and "fresh_called_stale" in fresh.fixes
     assert "stale" in say(reply, scada_age_minutes=240).text
-    assert "stale" in say(reply).text  # age unknown
+    assert say(reply).text == g.UNKNOWN_AGE  # no age at all: unknown, never "stale" (round 3, 5.4)
 
 
 def test_argos_name_is_asked_once_then_it_works_without_scada():

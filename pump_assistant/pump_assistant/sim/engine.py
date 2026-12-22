@@ -171,6 +171,7 @@ class SimEngine:
         turn.flags = [f.get("kind") for f in job.flags[flags_before:]]
         self._add(live, turn)
         return {"reply": turn.reply, "outcome": turn.outcome, "latency_ms": turn.latency_ms,
+                "fixes": list(data.get("fixes") or []),  # which reply rules changed or dropped something
                 "tts": {"provider": turn.tts, "ms": turn.tts_ms}, "screen": _screen(turn.outcome, data),
                 "turn": len([t for t in live.turns if t.kind == "ask"])}
 

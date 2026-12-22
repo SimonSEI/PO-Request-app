@@ -47,6 +47,7 @@ class Job:
     job_id: int
     scenario: Scenario
     messages: list[dict] = field(default_factory=list)
+    read_at: int = 0  # order of the last job read, to tell same-named sites apart
     reviews: list[dict] = field(default_factory=list)  # newest first, as the Office returns them
     photos: dict[int, dict] = field(default_factory=dict)
     calls: list[dict] = field(default_factory=list)
@@ -121,6 +122,7 @@ class FakeOffice:
         if re.fullmatch(r"/pumps/api/agent/jobs/\d+", path):
             if not job:
                 return _json(404, {"success": False, "error": "job not found"})
+            job.read_at = self._next()
             if self.faults.on("jobber_sync_error"):
                 return _json(500, {"success": False, "error": NONE_SUBSCRIPT})
             return _json(200, {"success": True, "job": job_card(job)})
@@ -142,7 +144,11 @@ class FakeOffice:
             return _json(200, {"success": True, "jobs": listed[:20]})
         if path == "/pumps/api/agent/scada":
             rows = []
-            for j in self.jobs.values():
+            # One site, one set of rows. Many scenarios share a site name; without this, two open visits at the "same"
+            # site saw each other's SCADA (and two matches with no single age). The visit read last is the one asking.
+            current = {str(j.scenario.site.get("name") or ""): j
+                       for j in sorted(self.jobs.values(), key=lambda j: j.read_at)}
+            for j in current.values():
                 rows.extend(scada_rows(j.scenario))
             return _json(200, {"success": True, "scada": rows + [snapshot_row(r) for r in DECOY_ROWS]})
         if path == "/pumps/api/agent/lessons":
