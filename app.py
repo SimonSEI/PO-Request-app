@@ -3763,7 +3763,7 @@ def manage_jobs():
     if 'username' not in session or session['role'] != 'office':
         return redirect(url_for('login'))
 
-    return render_template_string(JOB_MANAGEMENT_TEMPLATE,
+    return render_template_string(JOB_MANAGEMENT_TEMPLATE, backups_ok=hr_admin(),
                                  username=session['username'])
 
 @app.route('/tech_dashboard')
@@ -5521,8 +5521,8 @@ def delete_job():
 @app.route('/backup_database', methods=['POST'])
 def backup_database():
     """Create a timestamped backup of the database"""
-    if 'username' not in session or session['role'] != 'office':
-        return jsonify({'success': False, 'error': 'Unauthorized'})
+    if not hr_admin():
+        return jsonify({'success': False, 'error': 'Only HR admins can use database backups'}), 403
 
     try:
         import shutil
@@ -5557,7 +5557,7 @@ def backup_database():
 @app.route('/list_backups', methods=['GET'])
 def list_backups():
     """List all available backups"""
-    if 'username' not in session or session['role'] != 'office':
+    if not hr_admin():
         return jsonify({'error': 'Unauthorized'}), 401
 
     try:
@@ -5585,11 +5585,8 @@ def list_backups():
 @app.route('/download_backup/<filename>', methods=['GET'])
 def download_backup(filename):
     """Download a backup file"""
-    if 'username' not in session or session['role'] != 'office':
-        return 'Unauthorized', 401
-    # A backup is the whole database, company cash included: once Cash Flow
-    # is limited to named people, so are full backups.
-    if CASHFLOW_USERS and session['username'].lower() not in CASHFLOW_USERS:
+    # A backup is the whole database, everyone's HR records and pay included.
+    if not hr_admin():
         return 'Unauthorized', 401
 
     try:
@@ -9096,6 +9093,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
         </div>
     </div>
 
+    {% if backups_ok %}
     <div class="card" style="background: #f0f8ff; border-left: 4px solid #28a745;">
         <h2 style="color: #28a745; margin-bottom: 15px;">💾 Database Backups</h2>
         <p style="color: #666; margin-bottom: 15px;">The database and uploaded files are copied to off-site storage every few minutes. See every copy, download one, or restore on the Backups page.</p>
@@ -9112,6 +9110,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
         </div>
         <div id="backup-status" style="margin-top: 15px; display: none; padding: 15px; border-radius: 5px; background: #d4edda; color: #155724; border: 1px solid #c3e6cb;"></div>
     </div>
+    {% endif %}
 
     <script>
         function createBackup() {
@@ -39900,10 +39899,9 @@ init_hr(app, csrf, DB_PATH, data_dir=DATA_DIR, website_url=OFFICE_APP_URL,
         enable_login=_hr_enable_login)
 
 # Off-site backups (database every few minutes + uploaded files) live in backups.py.
-# Same people as full backup downloads: office, and only Cash Flow users once that list is set.
+# A backup holds everyone's HR records and pay, so only HR admins may see, download or restore one.
 init_backups(app, csrf, DB_PATH, data_dir=DATA_DIR,
-             allowed=lambda: session.get('role') == 'office' and (
-                 not CASHFLOW_USERS or session.get('username', '').lower() in CASHFLOW_USERS),
+             allowed=hr_admin,
              scheduler_cls=BackgroundScheduler if SCHEDULER_AVAILABLE else None)
 
 # Set up background scheduler for automatic email checking
