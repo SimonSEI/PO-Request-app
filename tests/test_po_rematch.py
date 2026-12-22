@@ -26,6 +26,7 @@ import httpx  # noqa: E402
 from reportlab.pdfgen import canvas  # noqa: E402
 
 import app as A  # noqa: E402
+import vendor_invoices as V  # noqa: E402
 
 
 def pdf(*pages):
@@ -69,19 +70,23 @@ class PoRematchTest(unittest.TestCase):
         shutil.rmtree(TMP, ignore_errors=True)
 
     def setUp(self):
-        saved = (A.ANTHROPIC_API_KEY, A.anthropic.Anthropic, A.send_notification_email)
+        saved = (A.ANTHROPIC_API_KEY, A.anthropic.Anthropic, V.send_mail)
         self.addCleanup(lambda: (setattr(A, 'ANTHROPIC_API_KEY', saved[0]), setattr(A.anthropic, 'Anthropic', saved[1]),
-                                 setattr(A, 'send_notification_email', saved[2])))
+                                 setattr(V, 'send_mail', saved[2])))
         self.emails = []
         A.ANTHROPIC_API_KEY, A.anthropic.Anthropic = 'k', FakeClaude
-        A.send_notification_email = lambda *a: self.emails.append(a)
+        V.send_mail = lambda *a: self.emails.append(a)
         FakeClaude.error, FakeClaude.answers, FakeClaude.calls = no_credit(), {}, 0
         for f in os.listdir(A.app.config['UPLOAD_FOLDER']):
             if f.endswith('.pdf'):
                 os.remove(os.path.join(A.app.config['UPLOAD_FOLDER'], f))
+        since = A.PO_ALERT_SINCE
+        self.addCleanup(setattr, A, 'PO_ALERT_SINCE', since)
+        A.PO_ALERT_SINCE = '2000-01-01'   # whatever the clock says here
         conn = sqlite3.connect(A.DB_PATH)
         conn.execute('CREATE TABLE IF NOT EXISTS po_rematch (filename TEXT PRIMARY KEY, result TEXT, at TEXT)')
-        for t in ('po_requests', 'invoices', 'claude_api_log', 'po_rematch', 'jobs', 'activity_log', 'email_processing_log'):
+        for t in ('po_requests', 'invoices', 'claude_api_log', 'po_rematch', 'jobs', 'activity_log', 'email_processing_log',
+                  'invoice_notifications', 'vib_email_log', 'vib_received'):
             conn.execute(f'DELETE FROM {t}')
         conn.execute("INSERT INTO jobs (job_name, active) VALUES ('Osprey Point', 1)")
         conn.commit()
@@ -166,6 +171,88 @@ class PoRematchTest(unittest.TestCase):
         FakeClaude.error, FakeClaude.answers = None, {'AB902': (7001, 'high')}
         self.assertEqual(A.rematch_after_outage(), {'tried': 2, 'matched': 1})
         self.assertEqual(len(self.q('SELECT 1 FROM invoices WHERE po_id=7001')), 1)
+
+    # ── the "No Matching PO" alert ──
+
+    def alerts(self, status='pending'):
+        return [r[0] for r in self.q('SELECT invoice_number FROM invoice_notifications WHERE status=? ORDER BY id', status)]
+
+    def lands(self, *pages, uid='m1', sender=None):
+        """Arrives, and Vendor Invoices has looked at the email too."""
+        self.arrives(*pages, uid=uid)
+        if sender:
+            self.q('UPDATE email_processing_log SET email_sender=? WHERE email_uid=?', sender, uid)
+        self.q('INSERT OR IGNORE INTO vib_email_log (email_uid) VALUES (?)', uid)
+
+    def test_alert_waits_for_claudes_retry(self):
+        self.lands(self.INV)
+        self.assertEqual(A.alert_unmatched_invoices(), {'added': 0, 'waiting': 1})
+        A.rematch_after_outage()   # still out of credit
+        self.assertEqual(A.alert_unmatched_invoices(), {'added': 0, 'waiting': 1})
+        FakeClaude.error = None    # back, and it finds no PO
+        A.rematch_after_outage()
+        self.assertEqual(A.alert_unmatched_invoices(), {'added': 1, 'waiting': 0})
+        self.assertEqual(A.alert_unmatched_invoices(), {'added': 0, 'waiting': 0})
+        row = self.q('SELECT invoice_number, invoice_cost, invoice_filename FROM invoice_notifications')[0]
+        self.assertEqual(row[:2], ('AB90210', 125.5))
+        self.assertTrue(os.path.exists(os.path.join(A.app.config['UPLOAD_FOLDER'], row[2])))
+        self.assertEqual(self.emails, [], 'no address set, no email')
+
+    def test_no_alert_when_the_retry_finds_the_po(self):
+        self.lands(self.INV)
+        FakeClaude.error, FakeClaude.answers = None, {'AB90210': (7001, 'high')}
+        A.rematch_after_outage()
+        self.assertEqual(A.alert_unmatched_invoices(), {'added': 0, 'waiting': 0})
+
+    def test_alert_right_away_when_claude_answered_and_once_per_invoice(self):
+        FakeClaude.error = None
+        self.lands(self.INV, self.INV)
+        self.lands(self.INV, uid='m2')
+        A.alert_unmatched_invoices()
+        self.assertEqual(self.alerts(), ['AB90210'])
+        self.q("UPDATE invoice_notifications SET status='dismissed'")
+        self.assertEqual(A.alert_unmatched_invoices()['added'], 0, 'dismissed stays dismissed')
+
+    def test_alert_closes_itself_once_the_invoice_is_on_a_po(self):
+        FakeClaude.error = None
+        self.lands(self.INV)
+        A.alert_unmatched_invoices()
+        self.q("INSERT INTO invoices (po_id, invoice_number) VALUES (7001, 'AB90210')")
+        A.alert_unmatched_invoices()
+        self.assertEqual((self.alerts(), self.alerts('matched')), ([], ['AB90210']))
+
+    def test_no_alert_for_bills_other_apps_handle(self):
+        FakeClaude.error = None
+        self.lands([x.replace('AB90210', 'AB90301') for x in self.INV], uid='p1', sender='office@wettec.biz')
+        self.lands([x.replace('AB90210', 'AB90302') for x in self.INV], uid='p2', sender='Sub <ap@sub.example>')
+        self.q("INSERT INTO vib_received (sender, inv_no, status) VALUES ('ap@sub.example', 'AB90302', 'received')")
+        self.arrives([x.replace('AB90210', 'AB90303') for x in self.INV], uid='p3')   # Vendor Invoices hasn't looked yet
+        self.assertEqual(A.alert_unmatched_invoices()['added'], 0)
+        self.q("UPDATE email_processing_log SET processed_at=? WHERE email_uid='p3'",
+               (datetime.now() - timedelta(hours=4)).strftime('%Y-%m-%d %H:%M:%S'))
+        A.alert_unmatched_invoices()
+        self.assertEqual(self.alerts(), ['AB90303'])
+
+    def test_one_email_when_an_address_is_set(self):
+        FakeClaude.error = None
+        os.environ['NOTIFICATION_EMAIL'] = 'office@example.com'
+        self.addCleanup(os.environ.pop, 'NOTIFICATION_EMAIL', None)
+        self.lands(self.INV)
+        self.lands([x.replace('AB90210', 'AB90211') for x in self.INV], uid='m2')
+        A.alert_unmatched_invoices()
+        A.alert_unmatched_invoices()
+        self.assertEqual([(e[0], e[1]) for e in self.emails],
+                         [(['office@example.com'], '2 invoices in PO@ with no matching PO')])
+
+    def test_the_page_lists_them(self):
+        c = A.app.test_client()
+        with c.session_transaction() as s:
+            s['username'], s['role'] = 'office1', 'office'
+        self.assertIn('id="notifications-btn"', c.get('/office_dashboard').get_data(as_text=True))
+        FakeClaude.error = None
+        self.lands(self.INV)
+        A.alert_unmatched_invoices()
+        self.assertEqual(c.get('/get_notifications').get_json()['count'], 1)
 
     def test_runs_with_the_hourly_check_even_without_new_mail(self):
         self.arrives(self.INV)
