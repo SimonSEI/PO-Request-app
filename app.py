@@ -567,8 +567,7 @@ Return ONLY valid JSON, no explanation:
             print(f"  ⚠ Claude extraction failed, falling back to regex: {e}")
             note_po_claude_problem(e, 'reading vendor invoices')
             # Claude itself is unavailable (no credit, key, busy), or only this document can't be read?
-            result['claude_down'] = isinstance(e, anthropic.APIError) and not (
-                isinstance(e, anthropic.BadRequestError) and 'credit' not in str(e).lower())
+            result['claude_down'] = claude_unavailable(e)
     else:
         result['claude_down'] = True
     result['read_by'] = 'basic'
@@ -1409,7 +1408,134 @@ def auto_check_po_emails():
             fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
+REMATCH_DAYS = 45
+REMATCH_LIMIT = 25
+
+
+def rematch_after_outage():
+    """Try again the invoices that found no PO because Claude could not be asked (Dec 2026: the account was out of
+    credit for days). Those pages were saved as ERROR_NO_PO_*.pdf, and claude_api_log holds the start of the text of
+    every call that failed, so only invoices that really missed Claude are tried, once each (po_rematch).
+
+    Only Claude's answer counts, at high or medium confidence, and only a PO that is still waiting for an invoice and
+    was requested before the invoice came in. An invoice number already on a PO is left alone. Nothing is emailed.
+    Stops at once while Claude is still unavailable. Returns how many were tried and matched."""
+    out = {'tried': 0, 'matched': 0}
+    if not is_claude_matching_enabled():
+        return out
+    import PyPDF2
+    import pdfplumber
+    squash = lambda t: ' '.join((t or '').split())
+    cutoff = datetime.now() - timedelta(days=REMATCH_DAYS)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        conn.execute('CREATE TABLE IF NOT EXISTS po_rematch (filename TEXT PRIMARY KEY, result TEXT, at TEXT)')
+        conn.commit()
+        missed = {squash(r[0]) for r in conn.execute(
+            "SELECT invoice_text_preview FROM claude_api_log WHERE success=0 AND input_tokens=0 AND output_tokens=0 "
+            "AND timestamp >= ?", (cutoff.strftime('%Y-%m-%d %H:%M:%S'),))} - {''}
+        done = {r[0] for r in conn.execute('SELECT filename FROM po_rematch')}
+        if not missed:
+            return out
+
+        def record(names, result):
+            conn.executemany('INSERT OR REPLACE INTO po_rematch (filename, result, at) VALUES (?,?,?)',
+                             [(n, result, datetime.now().strftime('%Y-%m-%d %H:%M:%S')) for n in names])
+            conn.commit()
+
+        # The pages of one invoice belong together: same upload time, same invoice number.
+        groups = {}
+        for name in os.listdir(app.config['UPLOAD_FOLDER']):
+            m = re.match(r'ERROR_NO_PO_(\d{8}_\d{6})_page(\d+)_(.+)\.pdf$', name)
+            if not m or name in done:
+                continue
+            try:
+                came = datetime.strptime(m.group(1), '%Y%m%d_%H%M%S')
+            except ValueError:
+                continue
+            if came >= cutoff:
+                groups.setdefault((came, m.group(3)), []).append((int(m.group(2)), name))
+
+        for (came, inv_num), pages in sorted(groups.items(), reverse=True):
+            if out['tried'] >= REMATCH_LIMIT:
+                break
+            names = [n for _, n in sorted(pages)]
+            texts = []
+            try:
+                for n in names:
+                    path = os.path.join(app.config['UPLOAD_FOLDER'], n)
+                    with pdfplumber.open(path) as pdf:
+                        text = pdf.pages[0].extract_text() or ''
+                    if not text.strip() and OCR_SUPPORT:
+                        text = extract_text_with_ocr(path, 1)
+                    texts.append(text)
+            except Exception as e:
+                print(f"⚠ Re-match: could not open a saved invoice page: {e}")
+                record(names, 'unreadable')
+                continue
+            if not any(squash(t[:200]) in missed for t in texts):
+                record(names, 'claude had answered')
+                continue
+            if conn.execute("SELECT 1 FROM invoices WHERE UPPER(TRIM(invoice_number))=UPPER(?) UNION ALL "
+                            "SELECT 1 FROM po_requests WHERE UPPER(TRIM(invoice_number))=UPPER(?) UNION ALL "
+                            "SELECT 1 FROM invoice_notifications WHERE UPPER(TRIM(invoice_number))=UPPER(?) "
+                            "AND status='matched'", (inv_num,) * 3).fetchone():
+                record(names, 'already on a PO')
+                continue
+            po_map = {r[0]: {'id': r[0], 'job_name': r[1]} for r in conn.execute(
+                "SELECT id, job_name FROM po_requests WHERE status IN ('awaiting_invoice','approved') "
+                "AND COALESCE(invoice_filename,'')='' AND COALESCE(request_date,'') <= ?",
+                (came.strftime('%Y-%m-%d %H:%M:%S'),))}
+            jobs = get_active_job_names()
+            if not po_map or not jobs:
+                break
+            out['tried'] += 1
+            try:
+                po_id, job, confidence = match_invoice_with_claude('\n'.join(texts), jobs, po_map, raise_errors=True)
+            except Exception as e:
+                if claude_unavailable(e):
+                    out['tried'] -= 1
+                    break   # still down: everything left waits for the next check
+                record(names, 'unreadable')
+                continue
+            if not po_id or confidence < 0.8:
+                record(names, 'no match')
+                continue
+            # Saved the same way as any other match, with the PO already decided.
+            stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            merged = os.path.join(app.config['BULK_UPLOAD_FOLDER'], f'rematch_{stamp}_{po_id}.pdf')
+            writer = PyPDF2.PdfWriter()
+            for n in names:
+                writer.add_page(PyPDF2.PdfReader(os.path.join(app.config['UPLOAD_FOLDER'], n)).pages[0])
+            with open(merged, 'wb') as fh:
+                writer.write(fh)
+            try:
+                res = process_bulk_pdf(merged, stamp, known_po=po_id)
+            finally:
+                os.remove(merged)
+            if res.get('matched'):
+                out['matched'] += 1
+                record(names, f'matched PO {po_id}')
+                log_activity('Claude re-match', 'match_invoice', 'po', po_id,
+                             f'Invoice {inv_num} matched to PO {po_id}: Claude was unavailable when it came in')
+            else:
+                record(names, 'not saved: ' + str(res.get('error') or (res['errors'] or [{}])[0].get('message') or '')[:200])
+    finally:
+        conn.close()
+    if out['tried']:
+        print(f"🔁 Invoices that missed Claude: {out['tried']} tried again, {out['matched']} matched to a PO")
+    return out
+
+
 def _auto_check_po_emails_run():
+    _check_new_po_emails()
+    try:
+        rematch_after_outage()
+    except Exception as e:
+        print(f"⚠ Re-matching invoices that missed Claude: {e}")
+
+
+def _check_new_po_emails():
     try:
         print(f"\n{'='*60}")
         print(f"📧 AUTO EMAIL CHECK - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -2707,6 +2833,12 @@ def note_po_claude_problem(problem, where=''):
         pass
 
 
+def claude_unavailable(e):
+    """Claude itself can't be used (no credit, key, busy), as opposed to one document it can't read."""
+    return isinstance(e, anthropic.APIError) and not (
+        isinstance(e, anthropic.BadRequestError) and 'credit' not in str(e).lower())
+
+
 def is_claude_matching_enabled():
     """Check if Claude API matching is enabled"""
     if not ANTHROPIC_AVAILABLE or not ANTHROPIC_API_KEY:
@@ -2880,7 +3012,7 @@ def match_packing_slip_to_po(text, po_map):
     return (None, order_number, vendor)
 
 
-def match_invoice_with_claude(invoice_text, active_jobs, po_map):
+def match_invoice_with_claude(invoice_text, active_jobs, po_map, raise_errors=False):
     """
     Use Claude API to intelligently match invoice text to a job name and PO number.
 
@@ -2890,7 +3022,8 @@ def match_invoice_with_claude(invoice_text, active_jobs, po_map):
     - Spacing issues (e.g., "HERONSGLEN" or "HER ONS GLEN")
     - Abbreviations and variations
 
-    Returns: (po_number, job_name, confidence) or (None, None, 0) if no match
+    Returns: (po_number, job_name, confidence) or (None, None, 0) if no match.
+    A failed call also returns no match, unless raise_errors is set.
     """
     # Check if Claude matching is enabled (checks both env vars and DB setting)
     if not is_claude_matching_enabled():
@@ -2952,6 +3085,7 @@ REASONING: [brief explanation of how you matched it]"""
             ]
         )
 
+        note_po_claude_problem('')   # it answered, whether or not it finds a match
         response_text = message.content[0].text
         print(f"  🤖 Claude response:\n{response_text}")
 
@@ -2998,7 +3132,6 @@ REASONING: [brief explanation of how you matched it]"""
 
         # Log successful match
         log_claude_api_usage(invoice_text, po_number, job_name, confidence_score, input_tokens, output_tokens, True)
-        note_po_claude_problem('')
 
         return (po_number, job_name, confidence_score)
 
@@ -3006,11 +3139,15 @@ REASONING: [brief explanation of how you matched it]"""
         print(f"  ❌ Claude API error: {e}")
         log_claude_api_usage(invoice_text, None, None, 0, 0, 0, False)
         note_po_claude_problem(e, 'matching vendor invoices to POs')
+        if raise_errors:
+            raise
         return (None, None, 0)
     except Exception as e:
         print(f"  ❌ Error calling Claude API: {e}")
         log_claude_api_usage(invoice_text, None, None, 0, 0, 0, False)
         note_po_claude_problem(e, 'matching vendor invoices to POs')
+        if raise_errors:
+            raise
         return (None, None, 0)
 
 
@@ -6024,9 +6161,10 @@ def email_processing_logs():
         })
 
 
-def process_bulk_pdf(pdf_path, timestamp):
+def process_bulk_pdf(pdf_path, timestamp, known_po=None):
     """
-    Improved PDF processing with better error handling and reporting
+    Improved PDF processing with better error handling and reporting.
+    known_po: every page is an invoice for this PO (rematch_after_outage already asked Claude).
     """
     results = {
         'success': True,
@@ -6061,6 +6199,13 @@ def process_bulk_pdf(pdf_path, timestamp):
                 'client_name': row[4]
             }  # ← Fixed closing brace
 
+        if known_po is not None:
+            po_map = {k: v for k, v in po_map.items() if k == known_po}
+            if not po_map:   # got an invoice in the meantime
+                conn.close()
+                results['errors'].append({'message': f'PO {known_po} is no longer waiting for an invoice'})
+                return results
+
         print(f"\n📋 Found {len(po_map)} approved POs without invoices: {sorted(po_map.keys())}")
 
         # Debug: Show all POs for troubleshooting
@@ -6091,7 +6236,7 @@ def process_bulk_pdf(pdf_path, timestamp):
                     text = extract_text_with_ocr(pdf_path, page_num)
 
                 # Check if this is a statement BEFORE trying invoice matching
-                if detect_statement(text):
+                if known_po is None and detect_statement(text):
                     print(f"  🗒 STATEMENT detected on page {page_num} — skipping invoice matching")
                     results['unmatched'].append({
                         'page': page_num,
@@ -6101,7 +6246,7 @@ def process_bulk_pdf(pdf_path, timestamp):
                     continue  # Skip — statements are not invoices
 
                 # Check if this is a packing slip BEFORE trying invoice matching
-                if detect_packing_slip(text):
+                if known_po is None and detect_packing_slip(text):
                     print(f"  📦 PACKING SLIP detected on page {page_num}")
                     po_id, order_number, vendor = match_packing_slip_to_po(text, po_map)
 
@@ -6162,7 +6307,7 @@ def process_bulk_pdf(pdf_path, timestamp):
                     continue  # Skip regular invoice processing for packing slips
 
                 # FIRST: Try to extract multiple invoices from table format
-                multiple_invoices = extract_multiple_invoices_from_table(text, po_map)
+                multiple_invoices = extract_multiple_invoices_from_table(text, po_map) if known_po is None else None
 
                 if multiple_invoices:
                     # Process each invoice from the table
@@ -6185,7 +6330,7 @@ def process_bulk_pdf(pdf_path, timestamp):
 
                 else:
                     # FALLBACK: Try single invoice extraction
-                    invoice_data = extract_invoice_data(text, po_map)
+                    invoice_data = extract_invoice_data(text, po_map, known_po=known_po)
 
                     if invoice_data and not invoice_data.get('error'):
                         # Valid invoice with PO match
@@ -6696,7 +6841,7 @@ def extract_multiple_invoices_from_table(text, po_map):
     return invoices
 
 
-def extract_invoice_data(text, po_map):
+def extract_invoice_data(text, po_map, known_po=None):
     """
     Enhanced invoice data extraction with table column handling
     """
@@ -6792,7 +6937,9 @@ def extract_invoice_data(text, po_map):
     match_method = None  # Track which method successfully matched
 
     # PRIMARY METHOD: Claude AI (when enabled) - Most accurate, handles misspellings/OCR errors
-    if po_map and is_claude_matching_enabled():
+    if known_po is not None:
+        po_number, match_method = known_po, "Claude AI (re-matched)"
+    elif po_map and is_claude_matching_enabled():
         print("\n  🤖 PRIMARY: Claude AI intelligent matching")
         active_jobs = get_active_job_names()
 
