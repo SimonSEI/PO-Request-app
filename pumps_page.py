@@ -7,13 +7,11 @@ PUMPS_PAGE = r'''<!DOCTYPE html>
 <title>Pumps</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="{{ csrf_token() }}">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--brand:#1D4ED8;--brand-d:#1E40AF;--lime:#2563EB;--navy:#172554;--navy-2:#1E3A8A;--brand-soft:#EFF6FF;--brand-ring:rgba(29,78,216,.22);
-      --border:#E2E8F0;--border-2:#CBD5E1;--bg:#F1F5F9;--card:#fff;--text:#0F172A;--muted:#64748B;--faint:#94A3B8;
-      --sheet-head:#DBEAFE;--green:#3F8F29;--green-bg:#E6F2DC;--amber:#8A5A00;--amber-bg:#FFF1CC;--red:#B3261E;
-      --red-bg:#FCE6E3;--violet:#5B3FB0;--violet-bg:#EEEAFB;--slate-bg:#EEF2F6;--blue-bg:#E1EDF7;--blue:#1F5E8C;
+:root{--brand:#1F3FBF;--brand-d:#18329B;--lime:#1F3FBF;--navy:#101828;--navy-2:#13186F;--brand-soft:#EEF2FD;--brand-ring:rgba(31,63,191,.18);
+      --border:#E4E7EC;--border-2:#D0D5DD;--bg:#F7F8FA;--card:#fff;--text:#101828;--muted:#475467;--faint:#667085;
+      --sheet-head:#EEF2FD;--green:#067647;--green-bg:#ECFDF3;--amber:#B54708;--amber-bg:#FFFAEB;--red:#B42318;
+      --red-bg:#FEF3F2;--violet:#5B3FB0;--violet-bg:#EEEAFB;--slate-bg:#EEF2F6;--blue-bg:#E1EDF7;--blue:#1F5E8C;
       --radius:8px;--shadow-sm:0 1px 2px rgba(15,23,42,.06);--shadow:0 1px 3px rgba(15,23,42,.08);--shadow-lg:0 16px 40px rgba(15,23,42,.22);}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
 body{font-family:'Inter',system-ui,sans-serif;color:var(--text);font-size:14px;min-height:100vh;-webkit-font-smoothing:antialiased;background:var(--bg);}
@@ -21,20 +19,8 @@ a{color:var(--brand);font-weight:500;}
 ::selection{background:#DBEAFE;}
 *{scrollbar-width:thin;scrollbar-color:#CBD5E1 transparent;}
 h2,h3{font-weight:700;letter-spacing:-.2px;}
-/* header: Jobber's navy bar */
-.top{background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:space-between;
-     padding:0 24px;height:60px;position:sticky;top:0;z-index:40;gap:12px;box-shadow:0 1px 0 rgba(0,0,0,.2);}
-.top .t{font-weight:700;font-size:18px;letter-spacing:-.2px;display:flex;align-items:center;gap:12px;}
-.top .t .logo{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;background:var(--lime);}
-.top .t small{display:block;font-size:11.5px;font-weight:500;color:#A5B4D4;letter-spacing:0;margin-top:1px;}
-.top .r{display:flex;gap:8px;align-items:center;font-size:13px;color:#C7D2EA;}
-.top .who{display:inline-flex;align-items:center;gap:8px;padding:0 8px 0 4px;font-weight:500;color:#fff;}
-.top .who::before{content:attr(data-i);width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
-     font-size:12px;font-weight:700;color:var(--navy);background:#fff;}
-.top .btn{background:transparent;border-color:rgba(255,255,255,.28);color:#fff;box-shadow:none;}
-.top .btn:hover{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.45);}
-.top .btn.p{background:var(--lime);border-color:var(--lime);color:#fff;}
-.top .btn.p:hover{background:#3B82F6;border-color:#3B82F6;}
+/* the top bar comes from office_theme.py; these are its Pumps parts */
+.sx-top .sx-acts{flex:1;}
 /* buttons */
 .btn{padding:7px 14px;border-radius:8px;border:1px solid var(--border-2);background:#fff;cursor:pointer;font:inherit;
      font-size:13px;font-weight:600;color:var(--navy);text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;
@@ -66,9 +52,9 @@ h2,h3{font-weight:700;letter-spacing:-.2px;}
 .flash{margin:14px 24px 0;padding:11px 16px;border-radius:8px;background:var(--amber-bg);color:var(--amber);font-size:13px;border-left:4px solid #E0A100;}
 /* layout */
 .layout{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);align-items:start;gap:20px;padding:20px 24px 32px;}
-.gsearch{position:relative;}
-.gsearch input{width:330px;max-width:40vw;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.28);color:#fff;border-radius:8px;padding:7px 10px;font:inherit;}
-.gsearch input::placeholder{color:#C7D2EA;}
+.gsearch{position:relative;margin-right:auto;}
+.gsearch input{width:330px;max-width:100%;background:#fff;border:1px solid var(--border-2);color:var(--text);border-radius:8px;padding:7px 12px;font:inherit;}
+.gsearch input::placeholder{color:#7A8499;}
 .gsearch #searchResults{position:absolute;top:40px;left:0;width:min(560px,90vw);max-height:70vh;color:var(--text);z-index:50;box-shadow:var(--shadow-lg);}
 .sec{font-size:15px;margin:22px 0 10px;padding-top:14px;border-top:1px solid var(--border);}
 .panel>.sec:first-child{margin-top:0;padding-top:0;border-top:none;}
@@ -317,7 +303,7 @@ table.sheet{border-collapse:collapse;width:100%;font-size:12.5px;min-width:1350p
 .pl .wk .w{color:var(--muted);font-size:12px;}
 .pl .ev{display:flex;gap:8px;align-items:baseline;} .pl .ev .dt{color:var(--muted);font-size:12px;width:52px;flex:none;font-variant-numeric:tabular-nums;}
 .pl .ev .ln{display:inline-block;width:10px;height:3px;border-radius:2px;flex:none;transform:translateY(-3px);}
-@media (max-width:640px){.fields{grid-template-columns:1fr;}.money{grid-template-columns:1fr;}.top{padding:0 12px;gap:8px;}.top .t>div,.top .r .who{display:none;}.top .r{gap:6px;min-width:0;overflow-x:auto;}.top .r .btn{padding:6px 10px;}
+@media (max-width:640px){.fields{grid-template-columns:1fr;}.money{grid-template-columns:1fr;}.sx-top .sx-acts{flex:1 0 100%;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;order:3;}.sx-top .gsearch{display:contents;}.sx-top .gsearch input{order:-2;width:190px;flex-shrink:0;}.sx-top .sx-acts .btn{flex-shrink:0;}.sx-top .btn.p{order:-1;}
   .strip{padding:10px 16px;}.layout{padding:12px 12px 20px;gap:12px;}.panel{padding:12px;}.tabs{padding:0 8px;}.drawer .bd{padding:14px 12px 30px;}}
 details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 details.fold > summary::-webkit-details-marker { display: none; }
@@ -406,19 +392,14 @@ details.fold[open] > summary h4::before { content: '▾ '; }
 </script>
 </head>
 <body>
-<nav class="top">
-  <div class="t"><span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7c3.6 4.3 6 7.7 6 10.8a6 6 0 0 1-12 0c0-3.1 2.4-6.5 6-10.8z"/><path d="M9.2 14.2a2.9 2.9 0 0 0 2.8 2.6"/></svg></span><div>Pumps<small>Pumps, lakes &amp; SCADA</small></div></div>
-  <div class="r">
+{% call topbar('Pumps', back=url_for('dashboard'), cls='ptop') %}
     <div class="gsearch"><input type="search" id="caseSearch" placeholder="Search jobs, accounts, PO, quote or invoice #…" oninput="searchCases(this.value)" onkeydown="if(event.key==='Escape'){this.value='';searchCases('')}"><div id="searchResults" class="side hide"></div></div>
-    <button class="btn" onclick="uploadBox()" title="Add vendor quotes, bills or reports - or drop files anywhere on the page">⬆ Upload</button>
-    <button class="btn p" onclick="newMenu()">＋ New</button>
-    {% if assistant %}<button class="btn" id="pmBtn" title="Ask Pump Manager, our assistant - answers take a minute or two" onclick="pmToggle()">💬 Ask Pump Manager</button>{% endif %}
-    <span class="who" data-i="{{ (full_name or '?')[:1]|upper }}">{{ full_name }}</span>
-    <button class="btn" onclick="showUndo()" title="Undo a recent change (Ctrl+Z / ⌘Z undoes your last one)">↶ Undo</button>
-    <a class="btn" href="/pumps/improvements" title="What the Pump Assistant learned, where it struggled, and fixes to approve">✦ Improvements</a>
-    <a class="btn" href="{{ url_for('dashboard') }}">← Dashboard</a>
-  </div>
-</nav>
+    <button class="btn" onclick="showUndo()" title="Undo a recent change (Ctrl+Z / ⌘Z undoes your last one)">Undo</button>
+    <a class="btn" href="/pumps/improvements" title="What the Pump Assistant learned, where it struggled, and fixes to approve">Improvements</a>
+    {% if assistant %}<button class="btn" id="pmBtn" title="Ask Pump Manager, our assistant - answers take a minute or two" onclick="pmToggle()">Ask Pump Manager</button>{% endif %}
+    <button class="btn" onclick="uploadBox()" title="Add vendor quotes, bills or reports - or drop files anywhere on the page">Upload</button>
+    <button class="btn p" onclick="newMenu()">New</button>
+{% endcall %}
 <details class="status" id="statusBox"><summary id="statusSum"><span class="sdot"></span> Checking…</summary>
 <div class="strip">
   <div>PO@ mailbox: {% if email %}<b class="ok">connected</b> · <span id="scanInfo">…</span>
@@ -437,7 +418,7 @@ details.fold[open] > summary h4::before { content: '▾ '; }
 <select id="uploadKind" class="hide"><option value=""></option><option value="quote"></option><option value="bill"></option><option value="report"></option></select>
 <input type="file" id="fileIn" multiple accept=".pdf,.docx,.doc" class="hide" onchange="uploadFiles(this.files)">
 <aside class="side" id="side">
-  <div class="hd"><h2>✅ To do <span class="chip" id="sideCount"></span><span class="sp" style="flex:1"></span><span class="note" id="sideOpen" style="font-weight:500"></span></h2></div>
+  <div class="hd"><h2>To do <span class="chip" id="sideCount"></span><span class="sp" style="flex:1"></span><span class="note" id="sideOpen" style="font-weight:500"></span></h2></div>
   <div id="todoList"><div class="empty">Loading…</div></div>
 </aside>
 <div class="mainc">
@@ -469,21 +450,21 @@ details.fold[open] > summary h4::before { content: '▾ '; }
     <div class="sp"></div><span id="msInfo" class="note"></span>
     <button class="btn p" id="msMarkW" title="Tick the accounts, then record that Justin (Wettech) was told about their pump visits" onclick="maintNotifiedAskMany('Wettech')">✓ Justin told</button>
     <button class="btn p" id="msMarkG" title="Tick the accounts, then record that Jordan (Gulfshore) was told about their lake visits" onclick="maintNotifiedAskMany('Gulfshore')">✓ Jordan told</button>
-    <button class="btn" id="msEmail" onclick="emailWettechList()">✉️ Email Tom the pump list</button>
+    <button class="btn" id="msEmail" onclick="emailWettechList()">Email Tom the pump list</button>
   </div>
   <div class="note" style="margin-bottom:8px">Every pump (Wettech) and lake (Gulfshore) maintenance visit due in the month from the Accounts tab, and whether the subcontractor has been told. Lakes count as told once the month's diver list is emailed.</div>
   <div class="scroll" style="max-height:45vh"><table class="t"><thead><tr><th style="width:28px"><input type="checkbox" id="msAll" title="Select every account shown that isn't fully told yet" onchange="msSelectAll(this.checked)"></th><th>Account</th><th>Client approved</th><th>Justin<div class="note" style="font-weight:400">Wettech pumps</div></th><th>Jordan<div class="note" style="font-weight:400">Gulfshore diving</div></th></tr></thead><tbody id="msBody"></tbody></table></div>
   <h3 class="sec" id="sec-diver">Jordan's diver list</h3>
   <div class="toolbar"><span id="diveInfo" class="note"></span><div class="sp"></div>
     <button class="btn" onclick="diverTodo(diveMonth())">Email ready to copy</button>
-    <a class="btn" id="diveDocx" href="#">⬇ Word list</a>
+    <a class="btn" id="diveDocx" href="#">Word list</a>
     <button class="btn" onclick="sendDiveEmail()" title="Send it from the PO mailbox">Send from PO@…</button></div>
   <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Email settings - who it goes to, cc, signature, sending on the 1st</summary><div class="fields" id="diveSettings" style="margin-top:8px"></div></details>
   <div class="scroll" style="max-height:30vh;margin-top:10px"><table class="t"><thead><tr><th>Month</th><th>Sent</th><th>By</th><th>To</th><th class="num">Sites</th><th>Result</th></tr></thead><tbody id="diveSent"></tbody></table></div>
   <h3 class="sec" id="sec-scada">SCADA renewals</h3>
   <div class="toolbar"><div class="note">The SCADA sheet: <b>Renewal date</b> is when the next renewal is due; each year holds our invoice # or a note. When one's renewed, <b>Renewed…</b> records it and moves the date on a year. Due within {{ scada_days }} days: a to-do to draft the client's quote (Draft quote makes it in Jobber at their price; a renewal quote already in Jobber counts; complimentary ones are just a reminder). <b>Renewal quote</b> shows this renewal's quote and where it stands; only this year's column shows - <b>all years</b> opens the rest. Each Jobber sync fills in the year's invoice # from the SCADA renewal invoices it finds.</div><div class="sp"></div>
     <select id="scShow" onchange="loadScada()"><option value="active">On SCADA</option><option value="all">All, incl. stopped</option></select>
-    <button class="btn" onclick="scadaEdit(0)">＋ Add client</button></div>
+    <button class="btn" onclick="scadaEdit(0)">Add client</button></div>
   <div class="scroll"><table class="t" id="scadaTable"></table></div>
 </div>
 <!-- PAPERWORK: everything vendors send - one list, one filter -->
@@ -491,7 +472,7 @@ details.fold[open] > summary h4::before { content: '▾ '; }
   <div class="seg" id="paperSeg"><button data-v="bills" onclick="paperShow('bills')">Bills to pay <span class="n" id="n-bills"></span></button><button data-v="vinvoices" onclick="paperShow('vinvoices')">Vendor invoices</button><button data-v="vquotes" onclick="paperShow('vquotes')">Vendor quotes <span class="n" id="n-vquotes"></span></button><button data-v="reports" onclick="paperShow('reports')">Service reports</button></div>
   <div id="pp-bills">
   <div class="toolbar">
-    <button class="btn p" id="billsGo" onclick="billsEmail()">✉ Email Christian</button>
+    <button class="btn p" id="billsGo" onclick="billsEmail()">Email Christian</button>
     <button class="btn" id="billsPaid" onclick="billsMarkPaid()">✓ Mark selected paid</button>
     <button class="btn s" onclick="billsAll(null, null, true)">Select all</button><button class="btn s" onclick="billsAll(null, null, false)">Select none</button>
     <span class="note">Shift-click to tick a run of bills</span>
@@ -533,7 +514,7 @@ details.fold[open] > summary h4::before { content: '▾ '; }
     <select id="repYear" onchange="loadReports()"></select>
     <input type="text" id="repSearch" placeholder="Find a site…" oninput="clearTimeout(window._rq);window._rq=setTimeout(loadReports,300)" style="width:200px">
     <div class="sp"></div><span class="note" id="repInfo"></span>
-    <a class="btn s" href="/pumps/api/reports/archive.zip" title="Every pump report ever, in one zip: a folder per month, plus a spreadsheet index">⬇ Download all reports</a>
+    <a class="btn s" href="/pumps/api/reports/archive.zip" title="Every pump report ever, in one zip: a folder per month, plus a spreadsheet index">Download all reports</a>
   </div>
   <div class="note" style="margin-bottom:10px">Every service report from Wettech, rebranded (our letterhead, no Wettech details, no technician, not "Stahlman England" as the customer), by month. Each one goes on the site's pump job in Jobber as "&lt;Month&gt; Pump Report" with the PDF, named as Wettech sent it.</div>
   <div id="repBody"></div>
@@ -546,18 +527,18 @@ details.fold[open] > summary h4::before { content: '▾ '; }
     <input type="text" id="acSearch" placeholder="Find an account…" oninput="drawAccounts()" style="width:180px">
     <select id="acShow" onchange="drawAccounts()"><option value="active">Active</option><option value="due">Due this month</option><option value="pump">Has pump maintenance</option><option value="lake">Has filter cleaning</option><option value="scada">Has SCADA</option><option value="no_pump">No pump maintenance</option><option value="no_filter">No filter cleaning</option><option value="no_scada">No SCADA</option><option value="no_irrigation">We don't manage irrigation</option><option value="contract">Has a maintenance contract</option><option value="former">Former</option><option value="">All</option></select>
     <select id="acSort" onchange="try{localStorage.setItem('acSort', this.value)}catch(e){};drawAccounts()" title="Sort the accounts"><option value="name">Sort: Name A-Z</option><option value="type">Sort: Contract type</option><option value="amount">Sort: Contract $ (high to low)</option></select>
-    <button class="btn" onclick="maintEdit(0)">＋ Pump account</button>
-    <button class="btn" onclick="editDiveSite()">＋ Lake site</button>
+    <button class="btn" onclick="maintEdit(0)">Pump account</button>
+    <button class="btn" onclick="editDiveSite()">Lake site</button>
     <details class="more"><summary class="btn" title="More - these also run by themselves once a day">…</summary><div class="menu">
       <button class="btn" title="Look in Jobber for each account's irrigation maintenance job (it's also checked once a day)" onclick="irrigationCheck()">↻ Check Jobber for irrigation</button>
       <button class="btn" title="Read each site's Guardhouse/Gate code from its Jobber property for the diver's schedule (also once a day; nothing changes in Jobber)" onclick="gateCodes(this)">↻ Gate codes from Jobber</button>
-      <button class="btn" title="An Excel sheet of the accounts shown - the filter, Show chips, search and sort you have now" onclick="accountsSheet()">⬇ Download sheet</button></div></details>
+      <button class="btn" title="An Excel sheet of the accounts shown - the filter, Show chips, search and sort you have now" onclick="accountsSheet()">Download sheet</button></div></details>
   </div>
   <div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b class="note">Show:</b><span id="svcPicks"></span>
-    <span class="note">click to show only accounts with what's ticked &nbsp;·&nbsp; in the list, <span class="svc on" style="cursor:default">green</span> = they have it, <span class="svc off" style="cursor:default">＋ grey</span> = they don't - click it to draft a quote in Jobber</span></div>
+    <span class="note">click to show only accounts with what's ticked &nbsp;·&nbsp; in the list, <span class="svc on" style="cursor:default">green</span> = they have it, <span class="svc off" style="cursor:default">grey</span> = they don't - click it to draft a quote in Jobber</span></div>
   <div class="scroll"><table class="t"><thead><tr><th>Account</th><th>Pump · Filter · SCADA · Irrigation</th><th>Next due</th><th>Where</th></tr></thead><tbody id="acBody"></tbody></table></div>
   <details style="margin-top:14px"><summary style="cursor:pointer;font-size:14px;font-weight:600">Site names (how vendors write a site)</summary>
-  <div class="toolbar"><button class="btn" onclick="siteNameAdd()">＋ Site name</button></div>
+  <div class="toolbar"><button class="btn" onclick="siteNameAdd()">Site name</button></div>
   <div class="note" style="margin-bottom:8px">How a site is written on the vendors' paperwork, so quotes and reports go to the right Jobber client and job - e.g. "Carlisle" is on the Greenscapes account. Add one from <b>Draft quote</b> (tick "Remember").</div>
   <div class="scroll" style="max-height:40vh"><table class="t"><thead><tr><th>Written as</th><th>Area</th><th>Jobber client</th><th>Property</th><th>Note</th><th></th></tr></thead><tbody id="siteNamesBody"></tbody></table></div>
   </details>
@@ -713,15 +694,15 @@ function caseRow(c, extra){
 function todoRow(t){
   return `<div class="row"><div class="main"><div class="tt"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" onclick="event.preventDefault();askDone(event, () => todoDone(${t.id}, true, event))" style="margin-top:3px"><span>${esc(t.title)}</span></label></div>
       ${t.detail || (t.kind === 'manual' && t.due_on) ? `<div class="sub" style="margin-left:24px">${t.kind === 'manual' && t.due_on ? `<b class="${t.due_on < todayIso() ? 'bad' : 'warn'}">due ${esc(niceDay(t.due_on))}</b>${t.detail ? ' · ' : ''}` : ''}${esc(t.detail || '')}</div>` : ''}
-      ${t.kind === 'approved_quote' ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap">${t.link.case_id ? `<button class="btn s p" title="Signs it and downloads it - send it yourself, then click I already sent it" onclick="signedQuote(${t.link.case_id}, true)">⬇ Download signed quote</button><button class="btn s" title="The email to send with it - to copy into Outlook" onclick="signedQuoteMessage(${t.link.case_id})">✉ Message to ${esc((t.title.match(/send it to (\S+)/) || [])[1] || 'the vendor')}</button><button class="btn s" title="Opens the quote already signed" onclick="signedQuote(${t.link.case_id}, false)">See it signed</button><button class="btn s" onclick="quoteSent(${t.link.case_id})">I already sent it</button>` : t.link.doc_id ? `<a class="btn s" href="/pumps/api/docs/${t.link.doc_id}/file?version=original" target="_blank" rel="noopener">View quote</a>` : ''}${t.link.case_id ? `<button class="btn s" onclick="openCase(${t.link.case_id})">Open job</button>` : ''}</div>` : ''}
+      ${t.kind === 'approved_quote' ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap">${t.link.case_id ? `<button class="btn s p" title="Signs it and downloads it - send it yourself, then click I already sent it" onclick="signedQuote(${t.link.case_id}, true)">Download signed quote</button><button class="btn s" title="The email to send with it - to copy into Outlook" onclick="signedQuoteMessage(${t.link.case_id})">Message to ${esc((t.title.match(/send it to (\S+)/) || [])[1] || 'the vendor')}</button><button class="btn s" title="Opens the quote already signed" onclick="signedQuote(${t.link.case_id}, false)">See it signed</button><button class="btn s" onclick="quoteSent(${t.link.case_id})">I already sent it</button>` : t.link.doc_id ? `<a class="btn s" href="/pumps/api/docs/${t.link.doc_id}/file?version=original" target="_blank" rel="noopener">View quote</a>` : ''}${t.link.case_id ? `<button class="btn s" onclick="openCase(${t.link.case_id})">Open job</button>` : ''}</div>` : ''}
       ${t.kind !== 'approved_quote' && (t.link.uri || t.link.case_id) ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap">${(t.link.uris || []).length > 1 ? t.link.uris.map(u => `<a class="btn s" href="${esc(u.uri)}" target="_blank" rel="noopener">Open ${esc(u.label)} ↗</a>`).join('') + `<button class="btn s" onclick='openAll(${JSON.stringify(t.link.uris.map(u => u.uri)).replace(/'/g, "&#39;")})'>Open both ↗</button>` : t.link.uri ? `<a class="btn s" href="${esc(t.link.uri)}" target="_blank" rel="noopener">${esc(t.link.label || 'Open in Jobber')} ↗</a>` : ''}${t.link.case_id ? `<button class="btn s" onclick="openCase(${t.link.case_id})">Open job</button>` : ''}${t.link.scada_id ? `<button class="btn s" onclick="showTab('scada')">SCADA</button>` : ''}</div>` : ''}
       ${t.link.close_job ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" onclick="closeJobberJob('${esc(t.link.close_job)}', this)">Close job in Jobber</button></div>` : ''}
       ${t.link.tab && !t.link.uri && !t.link.case_id ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s" onclick="showTab('${esc(t.link.tab)}')">Open ${esc(t.link.label || t.link.tab)}</button></div>` : ''}
-      ${(t.key || '').startsWith('maint-check:') && t.link.mailto ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" title="The email, ready to copy or open in Outlook - nothing is sent from here" onclick='askForInvoices(${JSON.stringify(t.link.mailto).replace(/'/g, "&#39;")}, ${JSON.stringify(t.link.ask || 'Ask for the invoices').replace(/'/g, "&#39;")})'>✉ ${esc(t.link.ask || 'Ask for the invoices')}</button></div>` : ''}
+      ${(t.key || '').startsWith('maint-check:') && t.link.mailto ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" title="The email, ready to copy or open in Outlook - nothing is sent from here" onclick='askForInvoices(${JSON.stringify(t.link.mailto).replace(/'/g, "&#39;")}, ${JSON.stringify(t.link.ask || 'Ask for the invoices').replace(/'/g, "&#39;")})'>${esc(t.link.ask || 'Ask for the invoices')}</button></div>` : ''}
       ${(t.key || '').startsWith('maint-check:') && (t.link.accounts || []).length ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><span class="note" style="align-self:center">Invoice in already?</span>${t.link.accounts.map(a => `<button class="btn s" title="Its invoice is in (or nothing is owed) - it drops off this list" onclick='maintDone(${JSON.stringify(t.link.month)}, ${JSON.stringify(t.link.vendor)}, ${JSON.stringify(a).replace(/'/g, "&#39;")}, true)'>✓ ${esc(a)}</button>`).join('')}</div><div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><span class="note" style="align-self:center">Skipped this month?</span>${t.link.accounts.map(a => `<button class="btn s" title="No visit this month on purpose - off this list, not counted as a visit" onclick='maintDone(${JSON.stringify(t.link.month)}, ${JSON.stringify(t.link.vendor)}, ${JSON.stringify(a).replace(/'/g, "&#39;")}, true, true)'>⏭ ${esc(a)}</button>`).join('')}</div>` : ''}
       ${t.link.draft_scada ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" onclick="draftScadaQuote(${t.link.scada_id}, this)">Draft quote in Jobber</button></div>` : ''}
-      ${(t.key || '').startsWith('gulfshore-unbilled:') && t.link.case_id ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" title="Billed already - type our Jobber invoice number" onclick="linkInvoice(${t.link.case_id})">🔗 Link our invoice</button><button class="btn s" title="Billed through a contract - no invoice to link" onclick="billsPayOk([${t.link.case_id}])">OK to pay now</button></div>` : ''}
-      ${t.kind === 'diver_email' ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" onclick="diverTodo('${esc(t.link.month || '')}')">Email ready - copy &amp; attach</button><a class="btn s" href="/pumps/api/dives/docx?month=${encodeURIComponent(t.link.month || '')}">⬇ Word list</a></div>` : ''}</div>
+      ${(t.key || '').startsWith('gulfshore-unbilled:') && t.link.case_id ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" title="Billed already - type our Jobber invoice number" onclick="linkInvoice(${t.link.case_id})">Link our invoice</button><button class="btn s" title="Billed through a contract - no invoice to link" onclick="billsPayOk([${t.link.case_id}])">OK to pay now</button></div>` : ''}
+      ${t.kind === 'diver_email' ? `<div style="margin:6px 0 0 24px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn s p" onclick="diverTodo('${esc(t.link.month || '')}')">Email ready - copy &amp; attach</button><a class="btn s" href="/pumps/api/dives/docx?month=${encodeURIComponent(t.link.month || '')}">Word list</a></div>` : ''}</div>
       <button class="btn s" title="Edit" onclick='todoEdit(${JSON.stringify({id: t.id, title: t.title, detail: t.detail || "", due_on: t.due_on || ""}).replace(/'/g, "&#39;")})'>✎</button>
       ${t.kind === 'manual' ? `<button class="btn s" title="Delete from my to do list" onclick="todoDelete(${t.id})">✕</button>` : `<button class="btn s" title="Delete from my to do list" onclick="todoHide('${esc(t.todo_key)}')">✕</button>`}</div>`;
 }
@@ -925,7 +906,7 @@ function niceDay(iso){ return iso ? new Date(iso + 'T12:00:00').toLocaleDateStri
 function chaseLine(c){
   const ch = c.chase; if (!ch) return '';
   const late = ch.expect_by && ch.expect_by < todayIso();
-  return `<br>📞 ${ch.state === 'follow_up' ? `<b class="${late ? 'bad' : 'warn'}">Follow up</b> - ` : ''}${esc(ch.reason.replace(/(\d{4}-\d{2}-\d{2})/g, d => niceDay(d)))}`
+  return `<br>${ch.state === 'follow_up' ? `<b class="${late ? 'bad' : 'warn'}">Follow up</b> - ` : ''}${esc(ch.reason.replace(/(\d{4}-\d{2}-\d{2})/g, d => niceDay(d)))}`
     + (ch.said ? ` · <i>"${esc(ch.said)}"</i>` : '') + (ch.state === 'follow_up' ? '' : ` · <span class="ok">no follow-up needed until ${esc(niceDay(ch.check_on))}</span>`);
 }
 // Days since anything was done on a job, and what it was; amber after a week.
@@ -953,7 +934,7 @@ function caseTitle(c){ return `<span title="${esc(c.title || '')}">${esc(c.short
 // The latest status update on a job ("Parts ordered · 2 weeks out · parts due Oct 27").
 function statusLine(c){ const st = c.job_status || {}; if (!st.kind) return ''; const waiting = ['waiting_quote', 'quote_received', 'waiting_approval'].includes(st.kind);
   const fu = waiting && !st.on && c.chase && c.chase.check_on ? c.chase.check_on : st.on;
-  return `<span style="font-weight:700" title="${esc((st.by || '') + ' ' + (st.at || ''))}">📌 <b>${esc(st.label)}</b>${st.text ? ' - ' + esc(st.text) : ''}${waiting ? ' · since ' + esc(niceDay(d10(st.at))) : ''}${fu ? ' · ' + ({parts_ordered: 'parts due', waiting_vendor: 'expected', scheduled: 'for', waiting_quote: 'follow up', quote_received: 'follow up', waiting_approval: 'follow up'}[st.kind] || 'on') + ' ' + esc(niceDay(fu)) : ''}${waiting ? '' : ` <span class="note">(${esc(niceDay(d10(st.at)))})</span>`}</span>`; }
+  return `<span style="font-weight:700" title="${esc((st.by || '') + ' ' + (st.at || ''))}"><b>${esc(st.label)}</b>${st.text ? ' - ' + esc(st.text) : ''}${waiting ? ' · since ' + esc(niceDay(d10(st.at))) : ''}${fu ? ' · ' + ({parts_ordered: 'parts due', waiting_vendor: 'expected', scheduled: 'for', waiting_quote: 'follow up', quote_received: 'follow up', waiting_approval: 'follow up'}[st.kind] || 'on') + ' ' + esc(niceDay(fu)) : ''}${waiting ? '' : ` <span class="note">(${esc(niceDay(d10(st.at)))})</span>`}</span>`; }
 function caseSub(c, extra){ return esc([c.client_name, c.site].filter(Boolean).join(' · ')) + (c.po_number ? ' · PO ' + esc(c.po_number) : '') + jobberNo(c) + (extra ? ' · ' + extra : '') + (c.idle_days >= 7 ? ` · <b class="warn">${c.idle_days}d idle</b>` : '') + (statusLine(c) ? '<br>' + statusLine(c) : ''); }
 async function loadToday(){
   const [j, cs] = await Promise.all([api('/summary'), api('/cases?status=open')]);
@@ -987,7 +968,7 @@ async function loadToday(){
   // One to-do for every bill that can be paid (Oct 2026): preview the one email to Christian from here.
   if (q.bills_to_pay_count) urgent.push(todoItem('Pay vendors', 'r', `${q.bills_to_pay_count} vendor bill${q.bills_to_pay_count > 1 ? 's' : ''} can be paid`,
     'Sent to Christian automatically weekdays at 8am (and marked paid) - or preview and send now', "showTab('bills')",
-    `<button class="btn s p" onclick="billsEmail([])">✉ Preview email to Christian</button><button class="btn s" onclick="showTab('bills')">See the bills</button>`));
+    `<button class="btn s p" onclick="billsEmail([])">Preview email to Christian</button><button class="btn s" onclick="showTab('bills')">See the bills</button>`));
   q.scada_attention.filter(s => s.state === 'overdue').forEach(s => urgent.push(todoItem('SCADA overdue', 'r', esc(s.client_name) + (s.site ? ' · ' + esc(s.site) : ''), 'Renewal overdue since ' + esc(s.next_due_on) + (s.state_note ? ' · ' + esc(s.state_note) : '') + followUp(s.follow_up), "showTab('scada')", '', s.todo_key)));
   q.bills_to_draft.forEach(d => { const ip = (d.jobber || {}).invoice_pending || {}; todo.push(todoItem('Draft invoice', 'a', esc(d.client_name || d.file_name), `${d.account_note ? '<b class="warn">📌 ' + esc(d.account_note) + '</b><br>' : ''}${esc(d.vendor)} bill #${esc(d.doc_number)} · ${money(d.total)}${d.bill_kind ? ' · <b>' + esc(d.bill_kind) + '</b>' : ''}${ip.reason ? ' · <b class="warn">' + esc(ip.reason) + '</b>' : ''}`, `openCase(${d.case_id})`,
     `<button class="btn s p" onclick="draftInvoice(${d.id})">Draft invoice</button>${d.case_id ? `<button class="btn s" title="Already drafted in Jobber - tick it on the job" onclick="askDone(event, () => stepDone(${d.case_id}, 'invoice_drafted', event))">✓ Done</button>` : ''}<a class="btn s" target="_blank" rel="noopener" href="/pumps/api/docs/${d.id}/file?version=original">See vendor invoice</a>${(ip.possible_duplicate || {}).uri ? `<a class="btn s" target="_blank" rel="noopener" href="${esc(ip.possible_duplicate.uri)}">Open #${esc(ip.possible_duplicate.number)} ↗</a>` : ''}`, d.todo_key)); });
@@ -998,16 +979,16 @@ async function loadToday(){
     todo.push(todoItem('Approved - not tracked', 'v', esc((it.number ? '#' + it.number + ' ' : '') + (it.title || it.client_name || what)),
       `${what} · ${esc([it.client_name, it.property_label].filter(Boolean).join(' · '))}${it.total != null ? ' · ' + money(it.total) : ''}`,
       `window.open('${esc(it.web_uri || '')}', '_blank')`,
-      `<button class="btn s p" onclick="jobberAct('${esc(it.jobber_id)}', 'track')">＋ Track</button><button class="btn s" title="Not pump work - don't show it again" onclick="jobberAct('${esc(it.jobber_id)}', 'ignore')">Not ours</button>`, it.todo_key)); });
+      `<button class="btn s p" onclick="jobberAct('${esc(it.jobber_id)}', 'track')">Track</button><button class="btn s" title="Not pump work - don't show it again" onclick="jobberAct('${esc(it.jobber_id)}', 'ignore')">Not ours</button>`, it.todo_key)); });
   q.quotes_to_draft.forEach(d => todo.push(todoItem('Draft quote', 'a', esc(d.client_name || d.file_name), `${esc(d.vendor)} quote ${d.doc_number ? '#' + esc(d.doc_number) + ' ' : ''}· ${money(d.subtotal ?? d.total)}${((d.jobber || {}).quote_pending || {}).reason ? ' · <b class="warn">' + esc(d.jobber.quote_pending.reason) + '</b>' : ''}`, `openCase(${d.case_id})`,
     `<button class="btn s p" onclick="draftQuote(${d.id})">Draft quote</button>${(((d.jobber || {}).quote_pending || {}).possible_duplicate || {}).number ? `<button class="btn s" onclick="linkQuoteNumber(${d.case_id}, '${esc(d.jobber.quote_pending.possible_duplicate.number)}')">Link #${esc(d.jobber.quote_pending.possible_duplicate.number)}</button>` : ''}`, d.todo_key)));
   q.to_quote_client.forEach(c => todo.push(todoItem('Send quote', 'a', caseTitle(c), caseSub(c, 'send our quote to the client in Jobber - this goes away by itself once Jobber shows it sent') + followUp(c.follow_up), open(c), quoteLink(c) + stepBtn(c, 'client_quote'), c.todo_key)));
   q.needs_scheduling.forEach(c => todo.push(todoItem('Schedule', 'a', caseTitle(c), caseSub(c, 'client approved - get it on ' + esc(c.vendor || 'Wettech') + "'s calendar" + (c.scheduled_for ? ' · for ' + esc(c.scheduled_for) : '')) + chaseLine(c), open(c),
-    (c.chase ? `<button class="btn s p" onclick="event.stopPropagation();logFollow(${c.id})">📞 Log follow-up</button>` : '') + `<button class="btn s" title="Postpone - back on the list next working day" onclick="event.stopPropagation();followUpTomorrow(${c.id})">⏭ Tomorrow</button>` + stepBtn(c, 'scheduled'), c.todo_key)));
+    (c.chase ? `<button class="btn s p" onclick="event.stopPropagation();logFollow(${c.id})">Log follow-up</button>` : '') + `<button class="btn s" title="Postpone - back on the list next working day" onclick="event.stopPropagation();followUpTomorrow(${c.id})">⏭ Tomorrow</button>` + stepBtn(c, 'scheduled'), c.todo_key)));
   // Chase the vendor: jobs to get scheduled / done, and quotes, where nobody has heard back.
   (q.vendor_follow_ups || []).forEach(c => { const ch = c.chase, late = ch.expect_by && ch.expect_by < todayIso();
     todo.push(todoItem('Follow up · ' + (ch.parts_wait ? 'parts' : ch.phase === 'job' ? 'job' : 'quote'), late ? 'r' : 'a', nextBox(c) + caseTitle(c), caseSub(c, esc(stageText(c))) + chaseLine(c),
-      open(c), `<button class="btn s p" onclick="event.stopPropagation();logFollow(${c.id})">📞 Log follow-up</button><button class="btn s" onclick="event.stopPropagation();vendorEmail(${c.id})">✉ Email</button><button class="btn s" title="Postpone - back on the list next working day" onclick="event.stopPropagation();followUpTomorrow(${c.id})">⏭ Tomorrow</button>` + nextBtn(c) + `<button class="btn s" title="No follow-up needed at this step - off the list until the job moves on" onclick="event.stopPropagation();followUpOff(${c.id})">Not needed</button>`, c.todo_key)); });
+      open(c), `<button class="btn s p" onclick="event.stopPropagation();logFollow(${c.id})">Log follow-up</button><button class="btn s" onclick="event.stopPropagation();vendorEmail(${c.id})">Email</button><button class="btn s" title="Postpone - back on the list next working day" onclick="event.stopPropagation();followUpTomorrow(${c.id})">⏭ Tomorrow</button>` + nextBtn(c) + `<button class="btn s" title="No follow-up needed at this step - off the list until the job moves on" onclick="event.stopPropagation();followUpOff(${c.id})">Not needed</button>`, c.todo_key)); });
   q.ready_to_close.forEach(c => todo.push(todoItem('Send invoice', 'a', caseTitle(c), caseSub(c, 'send the invoice from Jobber' + (c.sei_invoice_number ? ' · #' + esc(c.sei_invoice_number) : '')) + followUp(c.follow_up), open(c), invoiceLink(c) + stepBtn(c, 'closed'), c.todo_key)));
   if (q.reports_to_log.length > 1) todo.push(todoItem('Log reports', 'b', `${q.reports_to_log.length} reports to log in Jobber`,
     'Each goes on its pump job when the job is clear - the rest stay below with the reason', '',
@@ -1077,7 +1058,7 @@ function vendorDocsHtml(c){
   const docs = (c.docs || []).filter(d => ['bill', 'quote'].includes(d.kind) && d.status !== 'dismissed');
   if (!docs.length) return '';   // the cards below already say none is in
   const btn = d => { const who = d.vendor || c.vendor || 'the vendor';
-    return `<a class="btn ${d.kind === 'bill' ? 'p' : ''}" target="_blank" href="/pumps/api/docs/${d.id}/file">📄 See ${esc(who)}'s ${d.kind === 'bill' ? 'invoice' : 'quote'}${d.doc_number ? ' #' + esc(d.doc_number) : ''}</a>`; };
+    return `<a class="btn ${d.kind === 'bill' ? 'p' : ''}" target="_blank" href="/pumps/api/docs/${d.id}/file">See ${esc(who)}'s ${d.kind === 'bill' ? 'invoice' : 'quote'}${d.doc_number ? ' #' + esc(d.doc_number) : ''}</a>`; };
   // Invoices first, then quotes.
   const inv = (c.jobber || {}).invoice || {}, bills = docs.some(d => d.kind === 'bill');
   const ours = bills ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px"><span class="note">Our Jobber invoice #</span>${inv.number ? `<b>${inv.uri ? `<a target="_blank" href="${esc(inv.uri)}">#${esc(inv.number)} ↗</a>` : '#' + esc(inv.number)}</b>` : ''}
@@ -1089,7 +1070,7 @@ function pmMatchHtml(d){
   const pm = (d.jobber || {}).pm_match; if (!pm) return '';
   const m = pm.match || {}, what = m.type ? `Jobber ${esc(m.type)} #${esc(m.number)}` : '';
   const why = m.reason ? `<div class="note">${esc(m.reason)}</div>` : '';
-  const head = `🤖 Pump Manager${d.doc_number ? ' · invoice #' + esc(d.doc_number) : ''}: `;
+  const head = `Pump Manager${d.doc_number ? ' · invoice #' + esc(d.doc_number) : ''}: `;
   let body;
   if (pm.state === 'linked') body = `<b class="ok">Linked</b> to ${what}${m.confidence ? ' (' + esc(m.confidence) + ' confidence)' : ''}${pm.by ? ' - accepted by ' + esc(pm.by) : ''}${why}`;
   else if (pm.state === 'suggested') body = `<b>Suggested match:</b> ${what} (${esc(m.confidence)} confidence)${why}${pm.error ? `<div class="note bad">${esc(pm.error)}</div>` : ''}
@@ -1222,10 +1203,10 @@ function renderCase(){
       <span style="flex:1"></span>
       <a class="btn s" href="/pumps/api/docs/${d.id}/file" target="_blank">Open</a>
       ${['bill', 'report', 'quote'].includes(d.kind) && !(d.jobber||{}).invoice_id && !(d.jobber||{}).quote_id ? `<button class="btn s" title="Not for this job - take it off and file it again" onclick="refileDoc(${d.id})">Wrong job</button>` : ''}
-      ${d.has_branded ? `<a class="btn s" target="_blank" href="/pumps/api/docs/${d.id}/file?version=branded_pdf">SE report PDF</a> <a class="btn s" href="/pumps/api/docs/${d.id}/file?version=branded&download=1">⬇ Word</a>` : ''}
+      ${d.has_branded ? `<a class="btn s" target="_blank" href="/pumps/api/docs/${d.id}/file?version=branded_pdf">SE report PDF</a> <a class="btn s" href="/pumps/api/docs/${d.id}/file?version=branded&download=1">Word</a>` : ''}
       ${d.kind === 'quote' && !(d.jobber||{}).quote_id ? `<button class="btn s p" onclick="draftQuote(${d.id})">Draft quote in Jobber</button>` : ''}
       ${d.kind === 'quote' && (d.jobber||{}).quote_id ? `<a class="chip g" target="_blank" href="${esc(d.jobber.quote_uri||'#')}">Jobber quote #${esc(d.jobber.quote_number)}</a>` : ''}
-      ${d.kind === 'quote' && (d.jobber||{}).approved_at ? `<a class="btn s" href="/pumps/api/docs/${d.id}/file?version=approved&download=1">⬇ Signed quote</a>${d.jobber.signed_sent_at ? ` <span class="chip g" title="${esc(d.jobber.signed_sent_to || '')}">sent ${esc(d.jobber.signed_sent_at.slice(0, 10))}</span>` : ''}` : ''}
+      ${d.kind === 'quote' && (d.jobber||{}).approved_at ? `<a class="btn s" href="/pumps/api/docs/${d.id}/file?version=approved&download=1">Signed quote</a>${d.jobber.signed_sent_at ? ` <span class="chip g" title="${esc(d.jobber.signed_sent_to || '')}">sent ${esc(d.jobber.signed_sent_at.slice(0, 10))}</span>` : ''}` : ''}
       ${d.kind === 'quote' && !(d.jobber||{}).signed_sent_at && ((c.steps || {}).client_approved || {}).at ? `<button class="btn s p" onclick="signQuote(${c.id})">✍ Sign quote</button>` : ''}
       ${d.kind === 'bill' && !(d.jobber||{}).invoice_id && !c.diver ? `<button class="btn s p" onclick="draftInvoice(${d.id})">Draft invoice in Jobber</button>` : ''}
       ${d.kind === 'bill' && c.diver && !(d.jobber||{}).invoice_id && !(J.invoice||{}).id ? `<button class="btn s p" title="Gulfshore is billed on the month's pump invoice - never one of its own" onclick="linkInvoice(${c.id})">Link the pump invoice</button>${c.billed_inside ? `<button class="btn s" title="Billed inside a larger invoice" onclick="billsPayOk([${c.id}]).then(() => openCase(${c.id}))">OK to pay now</button>` : ''}` : ''}
@@ -1241,19 +1222,19 @@ function renderCase(){
     <div style="display:flex;gap:6px;align-items:flex-start"><button class="btn" onclick="closeDrawer()">✕</button></div></div>
   <div class="bd">
     ${vendorDocsHtml(c)}
-    ${c.vendor_pay.state === 'due' ? `<div class="sec"><div class="issue">💸 Our client has paid the Jobber invoice - ${esc(v)}'s bill needs to be paid.<button class="btn s p" onclick="markVendorPaid(${c.id})">Mark ${esc(v)} paid</button></div></div>` : ''}
-    ${c.account && c.account.notes ? `<div class="sec"><div class="note" style="background:var(--violet-bg);color:var(--violet);padding:8px 12px;border-radius:10px;white-space:pre-line"><b>📋 ${esc(c.account.name)}:</b> ${c.account.repairs_by ? 'repairs by <b>' + esc(c.account.repairs_by) + '</b> · ' : ''}${esc(c.account.notes)}</div></div>` : ''}
+    ${c.vendor_pay.state === 'due' ? `<div class="sec"><div class="issue">Our client has paid the Jobber invoice - ${esc(v)}'s bill needs to be paid.<button class="btn s p" onclick="markVendorPaid(${c.id})">Mark ${esc(v)} paid</button></div></div>` : ''}
+    ${c.account && c.account.notes ? `<div class="sec"><div class="note" style="background:var(--violet-bg);color:var(--violet);padding:8px 12px;border-radius:10px;white-space:pre-line"><b>${esc(c.account.name)}:</b> ${c.account.repairs_by ? 'repairs by <b>' + esc(c.account.repairs_by) + '</b> · ' : ''}${esc(c.account.notes)}</div></div>` : ''}
     ${issues ? `<div class="sec"><h4>Issues</h4><div style="display:flex;flex-direction:column;gap:8px">${issues}</div></div>` : ''}
     ${glanceHtml(c)}
     ${notesHtml(c)}
     <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn ${['assessment','vendor_quote','scheduled','vendor_bill'].includes(c.stage) ? 'p' : ''}" onclick="vendorEmail(${c.id})">✉️ ${esc(({assessment: 'Ask ' + v + ' to assess', vendor_quote: 'Ask ' + v + ' for the quote', scheduled: 'Ask ' + v + ' to schedule', vendor_bill: 'Ask ' + v + ' for the invoice'})[c.stage] || 'Email ' + v)}</button>
-      ${c.chase ? `<button class="btn ${c.chase.state === 'follow_up' ? 'p' : ''}" onclick="logFollow(${c.id})">📞 Log follow-up</button>` : ''}
-      ${c.chase && c.chase.parts_wait && !c.chase.last_at ? `<button class="btn" onclick="quoteSent(${c.id})">📤 Approved quote sent to ${esc(c.chase.who || c.vendor || 'the vendor')}</button>` : ''}
-      ${c.stage === 'vendor_quote' && !((c.steps || {}).assessment && !c.steps.assessment.na) && c.flow !== 'service_followup' ? `<button class="btn" onclick="needsVisit()">🔍 ${esc(v)} needs to visit first</button>` : ''}
-      ${c.status === 'open' && (c.steps || {}).vendor_quote && c.steps.vendor_quote.na && c.flow !== 'service_followup' ? `<button class="btn" title="The service call is done and ${esc(v)} has to quote more work - the job waits on their quote, then the client's approval, then the return visit" onclick="needsQuote(${c.id})">🧾 Needs quote / follow-up work</button>` : ''}
-      <select class="btn" onchange="linkMenu(${c.id}, this)" title="Tie a Jobber quote, invoice or job to this item"><option value="">🔗 Link Jobber…</option><option value="quote">${J.quote ? 'A different Jobber quote' : 'A Jobber quote'}</option><option value="invoice">${J.invoice ? 'A different Jobber invoice' : 'A Jobber invoice'}</option><option value="request">${J.request ? 'A different Jobber request' : 'A Jobber request (service call)'}</option><option value="job">${J.job ? 'A different Jobber job' : 'A Jobber job'}</option>${J.invoice || c.sei_invoice_number ? `<option value="unlink_invoice">Unlink invoice #${esc((J.invoice || {}).number || c.sei_invoice_number)} (wrong one)</option>` : ''}</select>
-      <button class="btn" onclick="uploadForCase()">⬆ Add document</button>
+      <button class="btn ${['assessment','vendor_quote','scheduled','vendor_bill'].includes(c.stage) ? 'p' : ''}" onclick="vendorEmail(${c.id})">${esc(({assessment: 'Ask ' + v + ' to assess', vendor_quote: 'Ask ' + v + ' for the quote', scheduled: 'Ask ' + v + ' to schedule', vendor_bill: 'Ask ' + v + ' for the invoice'})[c.stage] || 'Email ' + v)}</button>
+      ${c.chase ? `<button class="btn ${c.chase.state === 'follow_up' ? 'p' : ''}" onclick="logFollow(${c.id})">Log follow-up</button>` : ''}
+      ${c.chase && c.chase.parts_wait && !c.chase.last_at ? `<button class="btn" onclick="quoteSent(${c.id})">Approved quote sent to ${esc(c.chase.who || c.vendor || 'the vendor')}</button>` : ''}
+      ${c.stage === 'vendor_quote' && !((c.steps || {}).assessment && !c.steps.assessment.na) && c.flow !== 'service_followup' ? `<button class="btn" onclick="needsVisit()">${esc(v)} needs to visit first</button>` : ''}
+      ${c.status === 'open' && (c.steps || {}).vendor_quote && c.steps.vendor_quote.na && c.flow !== 'service_followup' ? `<button class="btn" title="The service call is done and ${esc(v)} has to quote more work - the job waits on their quote, then the client's approval, then the return visit" onclick="needsQuote(${c.id})">Needs quote / follow-up work</button>` : ''}
+      <select class="btn" onchange="linkMenu(${c.id}, this)" title="Tie a Jobber quote, invoice or job to this item"><option value="">Link Jobber…</option><option value="quote">${J.quote ? 'A different Jobber quote' : 'A Jobber quote'}</option><option value="invoice">${J.invoice ? 'A different Jobber invoice' : 'A Jobber invoice'}</option><option value="request">${J.request ? 'A different Jobber request' : 'A Jobber request (service call)'}</option><option value="job">${J.job ? 'A different Jobber job' : 'A Jobber job'}</option>${J.invoice || c.sei_invoice_number ? `<option value="unlink_invoice">Unlink invoice #${esc((J.invoice || {}).number || c.sei_invoice_number)} (wrong one)</option>` : ''}</select>
+      <button class="btn" onclick="uploadForCase()">Add document</button>
       <button class="btn" onclick="addNote()">✎ Add note</button>
       ${c.status === 'open' ? `<button class="btn p" onclick="caseDone(${c.id})">✓ Mark done</button><button class="btn danger" onclick="caseRemove(${c.id})">✕ Remove</button><button class="btn" title="Our own work or irrigation - take it off Pumps and don't track its Jobber records again" onclick="caseUntrack(${c.id})">Not a Wettech job - don't track</button>` : c.status === 'cancelled' ? `<button class="btn p" onclick="caseRestore(${c.id})">↺ Restore</button>` : `<button class="btn" onclick="caseReopen(${c.id})">↺ Reopen</button>`}
     </div></div>
@@ -1324,7 +1305,7 @@ async function vendorEmail(id){
     <label class="note">To<input type="text" id="vmTo" value="${esc(e.to)}" style="width:100%"></label>
     <label class="note">Subject<input type="text" id="vmSubject" value="${esc(e.subject)}" style="width:100%"></label>
     <textarea id="vmBody" style="width:100%;min-height:240px;font:inherit">${esc(e.body)}</textarea>`,
-    `<button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('vmBody').value);toast('Email copied - paste it into Outlook')">Copy email</button><button class="btn p" id="vmSend" onclick="sendVendorEmail(${id})">✉ Send email</button>`);
+    `<button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('vmBody').value);toast('Email copied - paste it into Outlook')">Copy email</button><button class="btn p" id="vmSend" onclick="sendVendorEmail(${id})">Send email</button>`);
 }
 // Follow up with the client on our quote that's waiting on their approval.
 async function clientEmail(id){
@@ -1336,12 +1317,12 @@ async function clientEmail(id){
     <label class="note">To<input type="text" id="cmTo" value="${esc(e.to)}" style="width:100%"></label>
     <label class="note">Subject<input type="text" id="cmSubject" value="${esc(e.subject)}" style="width:100%"></label>
     <textarea id="cmBody" style="width:100%;min-height:240px;font:inherit">${esc(e.body)}</textarea>`,
-    `<button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('cmBody').value);toast('Email copied - paste it into Outlook')">Copy email</button><button class="btn p" id="cmSend" onclick="sendClientEmail(${id})">✉ Send email</button>`);
+    `<button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('cmBody').value);toast('Email copied - paste it into Outlook')">Copy email</button><button class="btn p" id="cmSend" onclick="sendClientEmail(${id})">Send email</button>`);
 }
 async function sendClientEmail(id){
   const btn = document.getElementById('cmSend'); btn.disabled = true; btn.textContent = 'Sending…';
   const j = await api('/cases/' + id + '/client_email/send', {method:'POST', body:{to: document.getElementById('cmTo').value, subject: document.getElementById('cmSubject').value, body: document.getElementById('cmBody').value}});
-  btn.disabled = false; btn.textContent = '✉ Send email';
+  btn.disabled = false; btn.textContent = 'Send email';
   if (!j.success) { toast(j.error, true); return; }
   toast('Sent to ' + j.sent.to); closeModal();
   if (curTab === 'jobs') loadJobs();
@@ -1350,7 +1331,7 @@ async function sendClientEmail(id){
 async function sendVendorEmail(id){
   const btn = document.getElementById('vmSend'); btn.disabled = true; btn.textContent = 'Sending…';
   const j = await api('/cases/' + id + '/vendor_email/send', {method:'POST', body:{to: document.getElementById('vmTo').value, subject: document.getElementById('vmSubject').value, body: document.getElementById('vmBody').value}});
-  btn.disabled = false; btn.textContent = '✉ Send email';
+  btn.disabled = false; btn.textContent = 'Send email';
   if (!j.success) { toast(j.error, true); return; }
   toast('Sent to ' + j.sent.to); closeModal();
   if (curCase && curCase.id === id) openCase(id);
@@ -1364,14 +1345,14 @@ async function payEmail(id){
     <div class="note">${e.to ? `<b>Send email</b> sends it from the PO mailbox${e.bill_doc_id ? ' with the vendor\'s invoice attached' : ''} - edit it first if you like. Or copy` : 'Copy'} it into Outlook yourself. Press <b>Mark paid</b> once it's paid.</div>
     <div class="note">To <b>${esc(e.to || 'Christian (no email address saved)')}</b> ${e.to ? `<a href="#" onclick="event.preventDefault();navigator.clipboard.writeText(_payMail.to);toast('Address copied')">copy</a>` : ''} · Subject <b>${esc(e.subject)}</b> <a href="#" onclick="event.preventDefault();navigator.clipboard.writeText(_payMail.subject);toast('Subject copied')">copy</a></div>
     <textarea id="payMailBody" style="width:100%;min-height:220px;font:inherit">${esc(e.body)}</textarea>
-    ${e.bill_doc_id ? `<div><a class="btn s" target="_blank" href="/pumps/api/docs/${e.bill_doc_id}/file">⬇ ${esc(e.bill_file || 'Vendor invoice')}</a></div>` : ''}`,
-    `<button class="btn" onclick="closeModal()">Close</button>${e.to ? `<a class="btn" href="mailto:${encodeURIComponent(e.to)}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}">Open in email</a>` : ''}<button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('payMailBody').value);toast('Email copied - paste it into Outlook')">Copy email</button>${e.to ? `<button class="btn p" onclick="sendPayEmail(${id}, this)">✉ Send email</button>` : ''}`);
+    ${e.bill_doc_id ? `<div><a class="btn s" target="_blank" href="/pumps/api/docs/${e.bill_doc_id}/file">${esc(e.bill_file || 'Vendor invoice')}</a></div>` : ''}`,
+    `<button class="btn" onclick="closeModal()">Close</button>${e.to ? `<a class="btn" href="mailto:${encodeURIComponent(e.to)}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}">Open in email</a>` : ''}<button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('payMailBody').value);toast('Email copied - paste it into Outlook')">Copy email</button>${e.to ? `<button class="btn p" onclick="sendPayEmail(${id}, this)">Send email</button>` : ''}`);
 }
 async function sendPayEmail(id, btn){
   if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
   const edited = document.getElementById('payMailBody');
   const j = await api('/cases/' + id + '/pay_email/send', {method:'POST', body:{body: edited && !document.getElementById('modalWrap').classList.contains('hide') ? edited.value : ''}});
-  if (btn) { btn.disabled = false; btn.textContent = '✉ Send email'; }
+  if (btn) { btn.disabled = false; btn.textContent = 'Send email'; }
   if (!j.success) { toast(j.error, true); loadToday(); return; }
   toast('Sent to ' + j.sent.to);
   closeModal(); loadToday();
@@ -1411,7 +1392,7 @@ function billsPaidRender(paid, q){
       <td>${esc(b.vendor)}</td>
       <td>${b.bill_doc_id ? `<a target="_blank" href="/pumps/api/docs/${b.bill_doc_id}/file">#${esc(b.bill_number || '?')}</a>` : '#' + esc(b.bill_number || '?')}</td>
       <td class="num">${b.amount != null ? money(b.amount) : '?'}</td>
-      <td>${esc(b.paid_on)}${b.emailed_at ? `<div class="note">✉ emailed Christian ${esc(b.emailed_at)}</div>` : b.paid_by ? `<div class="note">by ${esc(b.paid_by)}</div>` : ''}</td>
+      <td>${esc(b.paid_on)}${b.emailed_at ? `<div class="note">emailed Christian ${esc(b.emailed_at)}</div>` : b.paid_by ? `<div class="note">by ${esc(b.paid_by)}</div>` : ''}</td>
       <td><button class="btn s" title="Marked paid by mistake? Put it back on the list" onclick="billsUnpaid([${b.case_id}])">↶ Undo paid</button></td></tr>`).join('')}
     </tbody></table>` : '<div class="note">No paid bill matches.</div>'}</details>`;
   const inp = document.getElementById('billsPaidQ');
@@ -1486,7 +1467,7 @@ async function loadBills(){
       <td><a href="#" onclick="event.preventDefault();openCase(${b.case_id})">${esc(b.client_name || b.title)}</a><div class="note">${esc(b.title)}</div></td>
       <td>${b.bill_doc_id ? `<a target="_blank" href="/pumps/api/docs/${b.bill_doc_id}/file">#${esc(b.bill_number || '?')}</a>` : '#' + esc(b.bill_number || '?')}<div class="note">${esc(b.bill_date)}</div></td>
       <td class="num">${b.amount != null ? money(b.amount) : '?'}</td>
-      <td>${b.ready ? '<b class="ok">✓ Yes</b> - ' : 'Not yet - '}${b.payable && !b.ready ? `ready to pay ${esc(niceDay(b.email_on))} (5 business days after we got the invoice ${esc(niceDay(b.received))}) - ` : ''}${esc(b.why)}${b.asked_at ? `<div class="note">✉ Emailed Christian ${esc(b.asked_at.slice(0, 10))}</div>` : ''}</td>
+      <td>${b.ready ? '<b class="ok">✓ Yes</b> - ' : 'Not yet - '}${b.payable && !b.ready ? `ready to pay ${esc(niceDay(b.email_on))} (5 business days after we got the invoice ${esc(niceDay(b.received))}) - ` : ''}${esc(b.why)}${b.asked_at ? `<div class="note">Emailed Christian ${esc(b.asked_at.slice(0, 10))}</div>` : ''}</td>
       <td>${b.held ? `<button class="btn s" title="Lift the hold - it can be paid again once nothing else stops it" onclick="billsHold([${b.case_id}], true)">↶ Lift hold</button> ` : b.payable ? (b.pay_ok ? `<button class="btn s" title="Back to waiting" onclick="billsPayOk([${b.case_id}], true)">↶ Not yet</button> ` : `<button class="btn s" title="Something's wrong with this one - don't pay it until the hold is lifted" onclick="billsHold([${b.case_id}])">Not OK to pay yet</button> `) : `<button class="btn s p" title="Billed through a monthly contract, or otherwise fine to pay - pay it now" onclick="billsPayOk([${b.case_id}])">OK to pay now</button> <button class="btn s" title="Invoiced straight in Jobber? Tie that invoice to this job" onclick="linkInvoice(${b.case_id}).then(loadBills)">Link invoice</button> `}<button class="btn s" onclick="markVendorPaid(${b.case_id}).then(loadBills)">Mark paid</button></td></tr>`; }).join('')}
     </tbody></table>`).join('') || '<div class="empty">No vendor bills waiting to be paid. 🎉</div>';
   billsPaidRender(j.paid || [], '');
@@ -1831,8 +1812,8 @@ function quoteMatchHtml(c){
   const gone = g && c.status === 'open' ? `<div class="cmp over" style="margin-top:8px">⚠ ${g.why === 'archived' ? `Quote archived - pick replacement <span class="note">(#${esc(g.number)} was archived in Jobber)</span>`
       : g.why === 'wrong client' ? `Quote #${esc(g.number)} went to the wrong client - taken off${g.replaced_by ? `. Resent as #${esc(g.replaced_by)}` + (g.on_case && g.on_case !== c.id ? ` (on <a href="#case-${g.on_case}" onclick="openCase(${g.on_case});return false">job #${g.on_case}</a>)` : '') : ''}`
       : `Quote #${esc(g.number)} was moved to another client/property in Jobber - pick replacement`}
-      ${sug.length ? '' : ` <button class="btn s" onclick="linkQuote(${c.id})">🔗 Pick the quote</button>`}</div>` : '';
-  const rows = sug.map(q => `<div class="row" style="cursor:default;align-items:center;margin-top:6px"><div style="flex:1;min-width:0"><b>Suggested match:</b> Jobber quote ${q.uri ? `<a target="_blank" href="${esc(q.uri)}">#${esc(q.number)} ↗</a>` : '#' + esc(q.number)} - ${esc(q.title || '')} ${q.total != null ? '· ' + money(q.total) : ''} · ${esc((q.status || '').replace(/_/g, ' '))}<div class="note">${q.others.length ? `Same client and property as this job and ${q.others.length} other${q.others.length > 1 ? 's' : ''} (${q.others.map(o => '#' + o).join(', ')}) - not linked on its own` : "Same client and property as this job - not linked on its own: Jobber didn't say whether it's the vendor's work or our crew's"}</div></div><button class="btn s p" onclick="linkSuggested(${c.id}, '${esc(q.jobber_id)}', '${esc(q.number)}')">🔗 Link</button></div>`).join('');
+      ${sug.length ? '' : ` <button class="btn s" onclick="linkQuote(${c.id})">Pick the quote</button>`}</div>` : '';
+  const rows = sug.map(q => `<div class="row" style="cursor:default;align-items:center;margin-top:6px"><div style="flex:1;min-width:0"><b>Suggested match:</b> Jobber quote ${q.uri ? `<a target="_blank" href="${esc(q.uri)}">#${esc(q.number)} ↗</a>` : '#' + esc(q.number)} - ${esc(q.title || '')} ${q.total != null ? '· ' + money(q.total) : ''} · ${esc((q.status || '').replace(/_/g, ' '))}<div class="note">${q.others.length ? `Same client and property as this job and ${q.others.length} other${q.others.length > 1 ? 's' : ''} (${q.others.map(o => '#' + o).join(', ')}) - not linked on its own` : "Same client and property as this job - not linked on its own: Jobber didn't say whether it's the vendor's work or our crew's"}</div></div><button class="btn s p" onclick="linkSuggested(${c.id}, '${esc(q.jobber_id)}', '${esc(q.number)}')">Link</button></div>`).join('');
   return gone + rows;
 }
 async function linkSuggested(id, jid, num){
@@ -1867,7 +1848,7 @@ function statusSec(c){
       <input type="date" id="js_on" value="${todayIso()}" title="The day - today unless you change it (when the parts are due / the day it is scheduled)">
       <span id="js_weeks" style="display:none;gap:4px">${[1, 2, 3, 4].map(w => `<button class="btn s" onclick="jsWeeks(${w})">${w} wk${w > 1 ? 's' : ''}</button>`).join('')}</span>
       <input type="text" id="js_text" placeholder="Note - e.g. motor ordered from Wettech, client told by email" style="flex:1;min-width:200px">
-      <button class="btn p" onclick="jsAdd(${c.id})">＋ Add update</button></div>
+      <button class="btn p" onclick="jsAdd(${c.id})">Add update</button></div>
     ${hist.length ? `<div style="margin-top:8px">${hist.map(e => `<div class="note">${esc(niceDay(d10(e.at)))} · ${esc(e.actor || '')} · ${esc(e.detail)}</div>`).join('')}</div>` : ''}</details>`;
 }
 // The job at a glance: where it stands, and the vendor's quote and invoice, our
@@ -2094,7 +2075,7 @@ async function openDoc(id){
   const bi = d.branded_info || {};
   openModal(`${d.kind === 'other' ? 'Document' : d.kind[0].toUpperCase() + d.kind.slice(1)} - ${esc(d.file_name)}`, `
     ${d.review_reason ? `<div class="issue">${esc(d.review_reason)}</div>` : ''}
-    ${(d.site_invoices_left || []).length ? `<div class="issue">🧾 This bill covers more than one pump station - each has its own job and its own invoice. Still to draft: <b>${esc(d.site_invoices_left.map(x => x.location).join(', '))}</b> <button class="btn s p" onclick="siteInvoices(${d.id})">Draft ${d.site_invoices_left.length > 1 ? 'them' : 'it'}</button></div>` : ''}
+    ${(d.site_invoices_left || []).length ? `<div class="issue">This bill covers more than one pump station - each has its own job and its own invoice. Still to draft: <b>${esc(d.site_invoices_left.map(x => x.location).join(', '))}</b> <button class="btn s p" onclick="siteInvoices(${d.id})">Draft ${d.site_invoices_left.length > 1 ? 'them' : 'it'}</button></div>` : ''}
     ${((d.jobber || {}).site_invoices || []).length ? `<div class="note">Invoiced per station: ${[d.jobber].concat(d.jobber.site_invoices).map(x => `<a class="chip g" target="_blank" href="${esc(x.invoice_uri || '#')}">${esc(x.site || 'first')} #${esc(x.invoice_number)}</a>`).join(' ')}</div>` : ''}
     ${(d.sections || []).length > 1 ? `<div class="note">One page per pump station - each goes on its own job: ${d.sections.map(x => `<b>${esc(x.location)}</b> ${x.logged ? '✓ logged' : '(not logged yet)'}`).join(' · ')}</div>` : ''}
     <div class="note">From ${esc(d.email_from || d.source)} ${d.email_subject ? '· "' + esc(d.email_subject) + '"' : ''} · read by ${esc(d.extracted_by || '—')}</div>
@@ -2108,7 +2089,7 @@ async function openDoc(id){
     ${li ? `<table class="t"><thead><tr><th>Line</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th></th></tr></thead><tbody>${li}</tbody></table>` : ''}
     ${d.kind === 'report' ? `<div class="note">Rebranded: ${d.has_branded ? `header removed (${esc(bi.header_removed_by)}), technicians removed: ${esc((bi.technicians_removed||[]).join(', ') || 'none found')}, Wettech mentions replaced: ${esc(bi.vendor_mentions_replaced ?? 0)}${(bi.leftovers||[]).length ? ' - <b class="bad">still mentions ' + esc(bi.leftovers.join(', ')) + '</b>' : ''}` : 'not yet'}</div>` : ''}`,
     `<a class="btn" href="/pumps/api/docs/${d.id}/file" target="_blank">Open original</a>
-     ${d.has_branded ? `<a class="btn" href="/pumps/api/docs/${d.id}/file?version=branded&download=1">⬇ SE report (.docx)</a><a class="btn" href="/pumps/api/docs/${d.id}/pdf" target="_blank">PDF</a>` : ''}
+     ${d.has_branded ? `<a class="btn" href="/pumps/api/docs/${d.id}/file?version=branded&download=1">SE report (.docx)</a><a class="btn" href="/pumps/api/docs/${d.id}/pdf" target="_blank">PDF</a>` : ''}
      ${d.kind === 'report' && d.file_name.toLowerCase().endsWith('.docx') ? `<button class="btn" onclick="rebrand(${d.id})">Rebrand again…</button>` : ''}
      ${!d.case_id && d.extracted_by === 'regex' && d.status !== 'dismissed' ? `<button class="btn" onclick="rereadDoc(${d.id})">Read again with Claude</button>` : ''}
      ${(d.kind === 'quote' || d.kind === 'bill') && d.status !== 'dismissed' ? `<button class="btn" title="Read the file again with today's reader (e.g. two prices read as one)" onclick="readAgain(${d.id})">↻ Read again</button>` : ''}
@@ -2171,7 +2152,7 @@ async function draftInvoice(docId){
   if (s.from_quote) setTimeout(() => { const n = document.querySelector('#modal .note'); if (n) n.insertAdjacentHTML('afterbegin', `<b>Lines copied from our Jobber quote #${esc(String(s.from_quote))}</b> - the bill matches ${esc(d.vendor)}'s quote, so the client is invoiced what they were quoted. `); }, 0);
   openModal('Draft invoice in Jobber', `
     <div class="safe">This creates a DRAFT invoice in Jobber. Nothing is sent to the client - review it in Jobber and send it from there.</div>
-    ${d.account_note ? `<div class="issue">📌 <b>${esc(d.account_name || 'Account')}:</b> ${esc(d.account_note)}</div>` : ''}
+    ${d.account_note ? `<div class="issue"><b>${esc(d.account_name || 'Account')}:</b> ${esc(d.account_note)}</div>` : ''}
     ${(d.case_issues || []).map(i => `<div class="issue">⚠️ ${esc(i.message)}</div>`).join('')}
     ${s.note ? `<div class="issue">ℹ️ ${esc(s.note)}</div>` : ''}
     <div class="note">From ${esc(d.vendor)} bill #${esc(d.doc_number)} - ${money(d.subtotal)} before tax, ${money(d.total)} total. One Service Proposal Amount line: the bill before tax${s.markup_pct ? ' plus ' + s.markup_pct + '%' : ''}; Jobber adds the client's tax.</div>
@@ -2180,7 +2161,7 @@ async function draftInvoice(docId){
     <div class="note">The client you pick is remembered for "${esc(d.client_name)}", so next time it's filled in by itself.</div>
     <label class="note">Invoice subject<input type="text" id="invSubject" value="${esc(inv.subject)}" style="width:100%"></label>
     <div><b>Line items</b> <span class="note">(edit before creating)</span><table class="t" style="margin-top:6px"><thead><tr><th>Name</th><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th>Tax</th><th></th></tr></thead><tbody id="invLines"></tbody></table>
-      <button class="btn s" style="margin-top:6px" onclick="inv.lines.push({name:'',description:'',quantity:1,unit_price:0,taxable:true});drawLines()">＋ Line</button>
+      <button class="btn s" style="margin-top:6px" onclick="inv.lines.push({name:'',description:'',quantity:1,unit_price:0,taxable:true});drawLines()">Line</button>
       <div class="foot"><span id="invTotal"></span></div></div>
     ${(d.other_bills || []).length ? `<div style="margin-top:10px"><b>Bill on this invoice too</b> <span class="note">- ${esc(d.client_name)}'s other bills not invoiced yet; ticked ones go on this one invoice (and job), their lines added</span>
       ${d.other_bills.map((o, i) => `<label class="cand" style="cursor:pointer"><input type="checkbox" onchange="invAlso(${i}, this.checked)"><div style="flex:1"><b>${esc(o.vendor)} #${esc(o.doc_number || '?')}</b> · ${money(o.total)} · ${esc(o.doc_date)}<div class="note">${esc(o.description)}</div></div></label>`).join('')}</div>` : ''}`,
@@ -2309,7 +2290,7 @@ async function draftQuote(docId){
   openModal('Draft quote in Jobber', `
     <div class="safe">This creates a DRAFT quote for the client in Jobber. Nothing is sent to the client - review it in Jobber and send it from there.</div>
     <div class="note">From ${esc(d.vendor)} quote #${esc(d.doc_number)} - ${money(d.subtotal)} before tax, ${money(d.total)} total. The vendor's sales tax line and name are left off: Jobber adds the client's tax to taxable lines.${s.markup_pct ? ' Prices include ' + s.markup_pct + '% markup.' : ''}${d.subtotal == null && d.total != null && s.line_items.length && s.line_items.every(l => !l.taxable) ? " <b>The vendor's price already includes sales tax</b>, so its lines are set not taxable - change that if this client should be taxed on top." : ''}</div>
-    ${(s.corrections || []).length ? `<div class="note">✏ Typos in ${esc(d.vendor || 'the vendor')}'s quote corrected for the client: ${s.corrections.map(esc).join(', ')}</div>` : ''}
+    ${(s.corrections || []).length ? `<div class="note">Typos in ${esc(d.vendor || 'the vendor')}'s quote corrected for the client: ${s.corrections.map(esc).join(', ')}</div>` : ''}
     <div><b>Jobber client</b><div class="toolbar" style="margin:6px 0"><input type="text" id="cq" oninput="liveSearch(findClients)" onkeydown="if(event.key==='Enter'){event.preventDefault();clearTimeout(window._lsT);findClients()}" value="${esc(d.client_name)}" style="flex:1"><button class="btn" onclick="findClients()">Search</button></div><div id="cands"><div class="note">Searching…</div></div></div>
     <div><b>Property</b><div id="qprops" class="note">Choose the client first.</div></div>
     <div id="qHow" class="note"></div>
@@ -2317,7 +2298,7 @@ async function draftQuote(docId){
     <label class="note">Quote title<input type="text" id="qTitle" value="${esc(s.title)}" style="width:100%"></label>
     <label class="note">Message to the client (optional)<textarea id="qMsg" style="width:100%;min-height:44px"></textarea></label>
     <div><b>Line items</b> <span class="note">(edit before creating)</span><table class="t" style="margin-top:6px"><thead><tr><th>Name</th><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th>Tax</th><th title="Optional: the client can pick it in Jobber - not in the total unless they do">Optional</th><th></th></tr></thead><tbody id="invLines"></tbody></table>
-      <button class="btn s" style="margin-top:6px" onclick="inv.lines.push({name:'',description:'',quantity:1,unit_price:0,taxable:true});drawLines()">＋ Line</button>
+      <button class="btn s" style="margin-top:6px" onclick="inv.lines.push({name:'',description:'',quantity:1,unit_price:0,taxable:true});drawLines()">Line</button>
       <div class="foot"><span id="invTotal"></span></div></div>`,
     `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" id="qGo" onclick="createQuote()">Create draft quote in Jobber</button>`);
   drawLines();
@@ -2554,7 +2535,7 @@ function drawMaint(){
   const act = MT.accounts.filter(a => a.active);
   document.getElementById('mtInfo').innerHTML = `${act.length} active accounts · <b>${act.filter(a => a.due_this_month).length} due in ${MSHORT[MT.month - 1]}</b> · ${MT.accounts.length - act.length} former`;
   document.getElementById('mtBody').innerHTML = rows.map(a => `<tr>
-    <td><b>${esc(a.name)}</b>${a.repairs_by ? ` <span class="chip v">repairs: ${esc(a.repairs_by)}</span>` : ''}${a.follow_up ? `<div class="note">🔔 Before each service: ${esc(a.follow_up)}</div>` : ''}${a.notes ? `<div class="note">${esc(a.notes)}</div>` : ''}${!a.active ? ' <span class="chip">former</span>' : ''}</td>
+    <td><b>${esc(a.name)}</b>${a.repairs_by ? ` <span class="chip v">repairs: ${esc(a.repairs_by)}</span>` : ''}${a.follow_up ? `<div class="note">Before each service: ${esc(a.follow_up)}</div>` : ''}${a.notes ? `<div class="note">${esc(a.notes)}</div>` : ''}${!a.active ? ' <span class="chip">former</span>' : ''}</td>
     <td>${esc(a.kind)}</td><td class="note">${esc(a.equipment)}</td><td class="note">${esc(a.address)}</td>
     <td style="white-space:nowrap">${a.due_this_month ? '<b>' + esc(schedText(a)) + '</b> <span class="chip b">due now</span>' : esc(schedText(a))}</td>
     <td class="num">${esc(a.vendor_cost)}</td><td class="num">${esc(a.naples_electric)}</td><td>${esc(a.our_bill)}</td><td class="note">${esc(a.joined)}</td>
@@ -2685,7 +2666,7 @@ function svcBadges(a){
       return `<span class="svc on" title="${esc(tip)}">${label}${k === 'scada' && a.scada.complimentary ? ' (incl.)' : ''}</span>`;
     }
     const why = k === 'irrigation' && !(a.irrigation || {}).checked_at ? 'Not checked in Jobber yet' : 'No ' + label.toLowerCase();
-    return a.active ? `<span class="svc off" title="${esc(why)} - click to draft a quote in Jobber" onclick="event.stopPropagation();serviceQuote(${nm}, '${k}')">＋ ${label}</span>` : `<span class="svc none">${label}</span>`;
+    return a.active ? `<span class="svc off" title="${esc(why)} - click to draft a quote in Jobber" onclick="event.stopPropagation();serviceQuote(${nm}, '${k}')">${label}</span>` : `<span class="svc none">${label}</span>`;
   }).join(' ');
 }
 // Draft a quote for a service the account doesn't have - worded like the office's past Jobber quotes.
@@ -3024,7 +3005,7 @@ async function loadJobs(){
     <td>${grp ? `<div class="acct" style="font-size:14px" title="${esc(c.title || c.client_name)}">${esc(jobOnly(c, true))}</div>` : `<div class="acct">${esc(c.account_name || c.client_name || '')}</div>${jobOnly(c) ? `<div class="jobt" title="${esc(c.title || c.client_name)}">${esc(jobOnly(c))}</div>` : ''}`}${c.site && !(grp && grp.site) ? `<div class="acct-addr">${esc(c.site)}</div>` : ''}${c.po_number || jobberNo(c) ? `<div class="note">${(c.po_number ? 'PO ' + esc(c.po_number) : '') + (c.po_number ? jobberNo(c) : jobberNo(c).replace(/^ · /, ''))}</div>` : ''}</td>
     <td>${stepDots(c)}</td>
     <td>${c.urgent && isQuote(c) ? '<span class="chip r">urgent</span> ' : ''}${c.status === 'open' ? ownerChip(c) : ''}${stageChip(c)}${statusLine(c) ? `<div class="note">${statusLine(c)}</div>` : ''}${c.status === 'open' ? lastAction(c) : ''}</td>
-    <td style="white-space:nowrap">${isQuote(c) ? (c.urgent ? `<button class="btn s" title="Back to Quotes - not urgent" onclick="event.stopPropagation();setUrgent(${c.id}, false)">⬇ Not urgent</button> ` : `<button class="btn s" title="Move it up with the jobs" onclick="event.stopPropagation();setUrgent(${c.id}, true)">⬆ Urgent</button> `) : ''}${jb.job && jb.job.uri ? `<a class="btn s" href="${esc(jb.job.uri)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Jobber ↗</a> ` : ''}${c.status === 'open' && c.stage === 'client_approved' ? `<button class="btn s p" title="Email the client a follow-up on our quote" onclick="event.stopPropagation();clientEmail(${c.id})">✉ Follow up</button> ` : ''}${c.status === 'open' ? `<button class="btn s" title="Mark done" onclick="event.stopPropagation();caseDone(${c.id})">✓ Done</button> <button class="btn s" title="Remove" onclick="event.stopPropagation();caseRemove(${c.id})">✕</button>` : `<button class="btn s" onclick="event.stopPropagation();caseReopen(${c.id})">↺ Reopen</button>`}</td></tr>`; };
+    <td style="white-space:nowrap">${isQuote(c) ? (c.urgent ? `<button class="btn s" title="Back to Quotes - not urgent" onclick="event.stopPropagation();setUrgent(${c.id}, false)">Not urgent</button> ` : `<button class="btn s" title="Move it up with the jobs" onclick="event.stopPropagation();setUrgent(${c.id}, true)">Urgent</button> `) : ''}${jb.job && jb.job.uri ? `<a class="btn s" href="${esc(jb.job.uri)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Jobber ↗</a> ` : ''}${c.status === 'open' && c.stage === 'client_approved' ? `<button class="btn s p" title="Email the client a follow-up on our quote" onclick="event.stopPropagation();clientEmail(${c.id})">Follow up</button> ` : ''}${c.status === 'open' ? `<button class="btn s" title="Mark done" onclick="event.stopPropagation();caseDone(${c.id})">✓ Done</button> <button class="btn s" title="Remove" onclick="event.stopPropagation();caseRemove(${c.id})">✕</button>` : `<button class="btn s" onclick="event.stopPropagation();caseReopen(${c.id})">↺ Reopen</button>`}</td></tr>`; };
   // A-Z by Jobber account; an account with several jobs gets its name as a heading over them.
   const acct = c => c.account_name || c.client_name || c.title || '', jobName = c => c.short_title || c.title || c.client_name || '';
   // Sorted by the name itself: "INC ANA'S PLACE HOMEOWNER'S ASSOCIATION" goes under A, not I.
@@ -3082,7 +3063,7 @@ async function signedQuoteMessage(caseId){
     <label class="note">To</label><div style="display:flex;gap:6px;margin-bottom:6px"><input type="text" id="sm_to" value="${esc(e.to || '')}" readonly style="flex:1">${cp('sm_to', 'Email address')}</div>
     <label class="note">Subject</label><div style="display:flex;gap:6px;margin-bottom:6px"><input type="text" id="sm_subject" value="${esc(e.subject)}" readonly style="flex:1">${cp('sm_subject', 'Subject')}</div>
     <label class="note">Message</label><textarea id="sm_body" rows="10" style="width:100%">${esc(e.body)}</textarea>`,
-    `<button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="signedQuote(${caseId}, true)">⬇ Download signed quote</button><button class="btn p" onclick="navigator.clipboard.writeText(document.getElementById('sm_body').value);toast('Message copied - paste it into Outlook')">Copy message</button>`);
+    `<button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="signedQuote(${caseId}, true)">Download signed quote</button><button class="btn p" onclick="navigator.clipboard.writeText(document.getElementById('sm_body').value);toast('Message copied - paste it into Outlook')">Copy message</button>`);
 }
 // The approved quote signed (saved on the job and the Jobber quote, not emailed): downloaded, or opened to look at.
 async function signedQuote(caseId, download){
@@ -3242,17 +3223,17 @@ function renderAccount(){
   const row = (label, val) => val ? `<div class="note"><span style="display:inline-block;min-width:110px">${label}</span> <b style="font-weight:600;color:var(--text)">${esc(val)}</b></div>` : '';
   const card = (title, body, btns) => `<div style="flex:1;min-width:220px;border:1px solid var(--border);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px"><b>${title}</b><span style="display:flex;gap:4px">${btns}</span></div>${body}</div>`;
   const setup = [
-    p ? card('Pump - Wettech' + (!p.active ? ' <span class="chip">former</span>' : ''), (p.report_only ? '<div class="note" style="color:var(--amber);font-weight:600;margin-bottom:4px">No separate pump job - billed in the monthly maintenance</div>' : '') + row('Type', p.kind) + row('Equipment', p.equipment) + row('Visits', schedText(p) + (p.due_this_month ? ' (due this month)' : '')) + row('Wettech / visit', p.vendor_cost) + row('Naples Electric', p.naples_electric) + row('We bill', p.our_bill) + row('Maintenance by', p.vendor || 'Wettech') + row('Repairs by', p.repairs_by || 'Wettech') + row('Joined', p.joined) + row('Before service', p.follow_up) + row('Notes', p.notes) + (p.jobber_client_id ? row('Jobber', [p.jobber_client_name, p.jobber_property_label, p.jobber_job_label].filter(Boolean).join(' · ')) : `<div class="note warn" style="margin-top:4px">Not linked to Jobber. <button class="btn s" onclick="acEdit('pump', ${p.id})">🔗 Link to Jobber</button></div>`), `<button class="btn s" onclick="acEdit('pump', ${p.id})">Edit</button>`)
-      : card('Pump - Wettech', '<div class="note">No pump maintenance.</div>', `<button class="btn s" onclick="acEdit('pump', 0)">＋ Add</button>`),
+    p ? card('Pump - Wettech' + (!p.active ? ' <span class="chip">former</span>' : ''), (p.report_only ? '<div class="note" style="color:var(--amber);font-weight:600;margin-bottom:4px">No separate pump job - billed in the monthly maintenance</div>' : '') + row('Type', p.kind) + row('Equipment', p.equipment) + row('Visits', schedText(p) + (p.due_this_month ? ' (due this month)' : '')) + row('Wettech / visit', p.vendor_cost) + row('Naples Electric', p.naples_electric) + row('We bill', p.our_bill) + row('Maintenance by', p.vendor || 'Wettech') + row('Repairs by', p.repairs_by || 'Wettech') + row('Joined', p.joined) + row('Before service', p.follow_up) + row('Notes', p.notes) + (p.jobber_client_id ? row('Jobber', [p.jobber_client_name, p.jobber_property_label, p.jobber_job_label].filter(Boolean).join(' · ')) : `<div class="note warn" style="margin-top:4px">Not linked to Jobber. <button class="btn s" onclick="acEdit('pump', ${p.id})">Link to Jobber</button></div>`), `<button class="btn s" onclick="acEdit('pump', ${p.id})">Edit</button>`)
+      : card('Pump - Wettech', '<div class="note">No pump maintenance.</div>', `<button class="btn s" onclick="acEdit('pump', 0)">Add</button>`),
     l ? card('Lake - Gulfshore' + (l.active === 0 ? ' <span class="chip">former</span>' : ''), row('Equipment', l.equipment) + row('Diver', l.needs_dive ? (l.months ? lakeSched(l) : 'Every month') + (l.status === 'hold' ? ' - on hold' : '') : 'No diving') + row('Gate code', l.gate_code ? l.gate_code + (l.gate_code_from === 'jobber' ? ' (from Jobber)' : '') : '') + row('Gulfshore', l.diver_cost) + row('We bill', l.our_bill) + row('Diver notes', l.diver_notes) + row('Status', l.status_note), `<button class="btn s" onclick="acEdit('lake', ${l.id})">Edit</button>`)
-      : card('Lake - Gulfshore', '<div class="note">No lake or diver work.</div>', `<button class="btn s" onclick="acEdit('lake', 0)">＋ Add</button>`),
+      : card('Lake - Gulfshore', '<div class="note">No lake or diver work.</div>', `<button class="btn s" onclick="acEdit('lake', 0)">Add</button>`),
     s ? card('SCADA', row('Status', s.complimentary ? 'complimentary' : (s.state || '').replace('_', ' ')) + row('Next renewal', s.active ? s.next_due_on : 'off SCADA') + row('Wettech', s.vendor_cost) + row('We bill', s.our_bill) + row('Notes', s.notes), `<button class="btn s" onclick="acEdit('scada', ${s.id})">Edit</button>`)
-      : card('SCADA', '<div class="note">Not on SCADA.</div>', `<button class="btn s" onclick="acEdit('scada', 0)">＋ Add</button>`)].join('');
+      : card('SCADA', '<div class="note">Not on SCADA.</div>', `<button class="btn s" onclick="acEdit('scada', 0)">Add</button>`)].join('');
   const where = (p && p.address) || (l && l.address) || '';
   const links = [jb.client && jb.client.uri ? `<a class="btn s" href="${esc(jb.client.uri)}" target="_blank" rel="noopener">${esc(jb.client.name)} in Jobber ↗</a>` : '',
     ...(jb.recurring || []).filter(r => r.uri).map(r => `<a class="btn s" href="${esc(r.uri)}" target="_blank" rel="noopener">Job #${esc(r.number)} ${esc(r.title || '')} ↗</a>`)].filter(Boolean).join(' ');
   const docs = (a.docs || []).filter(d => d.kind !== 'bill').map(d => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border)">${kindChip(d.kind)} <span style="flex:1;min-width:160px"><b>${esc(d.file_name)}</b> <span class="note">${d.doc_number ? '#' + esc(d.doc_number) + ' · ' : ''}${d.total != null ? money(d.total) + ' · ' : ''}${esc(d.doc_date || d10(d.created_at))}${d.signed_sent_at ? ' · signed &amp; sent ' + esc(d10(d.signed_sent_at)) : d.signed_at ? ' · signed ' + esc(d10(d.signed_at)) : ''}</span></span>
-      <a class="btn s" href="/pumps/api/docs/${d.id}/file" target="_blank">Open</a>${d.has_branded ? ` <a class="btn s" target="_blank" href="/pumps/api/docs/${d.id}/file?version=branded_pdf">SE report PDF</a>` : ''}${d.signed_at ? ` <a class="btn s" href="/pumps/api/docs/${d.id}/file?version=approved&download=1">⬇ Signed</a>` : ''}${d.case_id ? ` <a href="#" onclick="event.preventDefault();openCase(${d.case_id})">job ↗</a>` : ''}</div>`).join('');
+      <a class="btn s" href="/pumps/api/docs/${d.id}/file" target="_blank">Open</a>${d.has_branded ? ` <a class="btn s" target="_blank" href="/pumps/api/docs/${d.id}/file?version=branded_pdf">SE report PDF</a>` : ''}${d.signed_at ? ` <a class="btn s" href="/pumps/api/docs/${d.id}/file?version=approved&download=1">Signed</a>` : ''}${d.case_id ? ` <a href="#" onclick="event.preventDefault();openCase(${d.case_id})">job ↗</a>` : ''}</div>`).join('');
   const vis = (AC && AC.accounts.find(x => x.name === a.name) || {}).visit;
   document.getElementById('drawer').dataset.account = a.name;
   document.getElementById('drawer').innerHTML = `
@@ -3272,7 +3253,7 @@ function renderAccount(){
     <div class="sec"><h4>Add a to-do for ${esc(a.name)}</h4><div style="display:flex;gap:6px;flex-wrap:wrap">
       <input type="text" id="acTodoTitle" placeholder="What needs doing" style="flex:1;min-width:180px">
       <input type="date" id="acTodoDue" title="Due (optional)">
-      <button class="btn p" onclick="accountTodoAdd(${q(a.name)})">＋ Add</button></div></div>
+      <button class="btn p" onclick="accountTodoAdd(${q(a.name)})">Add</button></div></div>
     <div class="sec"><h4>To do (${open.length})</h4><div style="display:flex;flex-direction:column;gap:8px">${open.map(todo).join('') || '<div class="note">Nothing open.</div>'}</div></div>
     <div class="sec"><h4>Done (${done.length})</h4><div style="display:flex;flex-direction:column;gap:8px">${done.map(todo).join('') || '<div class="note">Nothing done yet.</div>'}</div></div>
     <div class="sec"><h4>Items followed here (${a.jobs.length})</h4>${jobs || '<div class="note">None.</div>'}</div>
@@ -3430,12 +3411,12 @@ document.addEventListener('drop', e => { const f = (e.dataTransfer || {}).files;
 </script>
 {% if assistant %}
 <aside class="pm hide" id="pm" aria-label="Pump Manager">
-  <div class="hd"><b>💬 Pump Manager</b><button class="btn s" title="Start a new conversation" onclick="pmNew()">New chat</button><button class="btn s" onclick="pmMinimize()" title="Minimize - keeps the conversation, answers still come in">–</button><button class="btn s" onclick="pmToggle(false)" title="Close">✕</button></div>
+  <div class="hd"><b>Pump Manager</b><button class="btn s" title="Start a new conversation" onclick="pmNew()">New chat</button><button class="btn s" onclick="pmMinimize()" title="Minimize - keeps the conversation, answers still come in">–</button><button class="btn s" onclick="pmToggle(false)" title="Close">✕</button></div>
   <div class="msgs" id="pmMsgs"><div class="note">Ask anything about our pump accounts and jobs. Answers usually take a minute or two.</div></div>
   <div class="ft"><textarea id="pmQ" rows="2" placeholder="Ask Pump Manager…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();pmAsk()}"></textarea>
     <button class="btn p" id="pmSend" onclick="pmAsk()">Send</button></div>
 </aside>
-<button class="pmmini hide" id="pmMini" onclick="pmToggle(true)" title="Open Pump Manager">💬 Pump Manager<span id="pmMiniState"></span></button>
+<button class="pmmini hide" id="pmMini" onclick="pmToggle(true)" title="Open Pump Manager">Pump Manager<span id="pmMiniState"></span></button>
 <script>
 // Pump Manager: questions go out through the server; answers land 1-2 minutes later and are polled for.
 let pmData = {messages: []}, pmTimer = null, pmSeen = 0;

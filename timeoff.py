@@ -717,10 +717,10 @@ TIMEOFF_TEMPLATE = r'''<!DOCTYPE html>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <style>
   :root {
-    --brand:#2563EB; --brand-dark:#1D4ED8; --brand-light:#EFF6FF;
-    --ink:#0F172A; --ink2:#475569; --ink3:#94A3B8;
-    --bg:#F8FAFC; --card:#FFFFFF; --line:#E2E8F0; --line2:#F1F5F9;
-    --good:#059669; --good-bg:#ECFDF5; --warn:#B45309; --warn-bg:#FFFBEB; --bad:#DC2626; --bad-bg:#FEF2F2;
+    --brand:#1F3FBF; --brand-dark:#18329B; --brand-light:#EEF2FD;
+    --ink:#101828; --ink2:#475467; --ink3:#667085;
+    --bg:#F7F8FA; --card:#FFFFFF; --line:#E4E7EC; --line2:#F1F5F9;
+    --good:#059669; --good-bg:#ECFDF5; --warn:#B54708; --warn-bg:#FFFAEB; --bad:#B42318; --bad-bg:#FEF3F2;
     --shadow:0 1px 3px rgba(15,23,42,.06),0 1px 2px rgba(15,23,42,.04);
   }
   *,*::before,*::after { box-sizing:border-box; }
@@ -811,11 +811,7 @@ TIMEOFF_TEMPLATE = r'''<!DOCTYPE html>
 </head>
 <body>
 <header class="top">
-  <div class="top-in">
-    <a class="back" href="/dashboard">← Office App</a><span class="sep"></span>
-    <h1>Time-Off Log</h1>
-    <span class="me">{{ full_name }}</span>
-  </div>
+  {% call topbar('Time-Off Log') %}<span class="sx-who">{{ full_name }}</span>{% endcall %}
   <nav class="tabs">
     <a href="#requests" data-go="requests">Requests<span class="badge" id="pendingBadge" hidden></span></a>
     <a href="#calendar" data-go="calendar">Calendar</a>

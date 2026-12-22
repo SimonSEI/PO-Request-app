@@ -27,6 +27,7 @@ import backups
 import pumps
 import pumps_link
 import shared_mail
+from office_theme import init_theme
 
 try:
     import apscheduler  # noqa: F401
@@ -46,6 +47,7 @@ app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
 app.config['WTF_CSRF_TIME_LIMIT'] = 43200  # 12 hour token lifetime
 app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken', 'X-CSRF-Token']
 csrf = CSRFProtect(app)
+init_theme(app)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get('DATA_DIR', BASE_DIR)

@@ -8,13 +8,13 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
 <title>Vendor Invoices — Stahlman-England</title>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <style>
-  :root { --brand:#0E7490; --brand-dark:#155E75; --ink:#0F172A; --ink2:#475569; --ink3:#94A3B8; --bg:#F8FAFC;
-          --card:#FFF; --line:#E2E8F0; --warn:#B45309; --warn-bg:#FFFBEB; --bad:#DC2626; --bad-bg:#FEF2F2;
-          --ok:#047857; --ok-bg:#ECFDF5; --blue:#2563EB; --xl-grid:#D4D4D4; --xl-head:#F3F3F3; --xl-sel:#217346; }
+  :root { --brand:#1F3FBF; --brand-dark:#18329B; --ink:#101828; --ink2:#475467; --ink3:#667085; --bg:#F7F8FA;
+          --card:#FFF; --line:#E4E7EC; --warn:#B54708; --warn-bg:#FFFAEB; --bad:#B42318; --bad-bg:#FEF3F2;
+          --ok:#047857; --ok-bg:#ECFDF5; --blue:#1F3FBF; --xl-grid:#D4D4D4; --xl-head:#F3F3F3; --xl-sel:#217346; }
   *,*::before,*::after { box-sizing:border-box; }
   body { margin:0; font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background:var(--bg);
          color:var(--ink); font-size:14px; line-height:1.45; }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; align-items:center;
+  header.old { background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; align-items:center;
            gap:10px; flex-wrap:wrap; }
   header .brand { font-weight:700; font-size:17px; }
   header .spacer { flex:1; }
@@ -99,7 +99,7 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
   .jchip.paid { color:var(--ok); background:var(--ok-bg); border-color:#A7F3D0; }
   .jchip.open { color:var(--blue); background:#EFF6FF; border-color:#BFDBFE; }
   .jlink { color:var(--ink3); cursor:pointer; border:1px dashed #CBD5E1; border-radius:6px; padding:0 6px; background:#fff; font-size:12px; }
-  .jlink.sug { color:var(--brand-dark); border-color:#99F6E4; background:#F0FDFA; }
+  .jlink.sug { color:var(--brand-dark); border-color:#C7D3F7; background:#EEF2FD; }
   .tabs-bar { display:flex; align-items:stretch; background:var(--xl-head); border:1px solid var(--line); border-top:none;
               border-radius:0 0 10px 10px; overflow-x:auto; position:sticky; bottom:0; }
   .tabs-bar .add { border:none; border-right:1px solid var(--line); border-radius:0; background:transparent; font-size:18px; padding:2px 12px; color:var(--xl-sel); }
@@ -125,18 +125,15 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header>
-  <a class="back" href="/dashboard">← Office App</a>
-  <span class="brand">Vendor Invoices</span>
+{% call topbar('Vendor Invoices') %}
   <span class="soon">Coming soon</span>
-  <span class="spacer"></span>
   <input id="search" type="search" placeholder="Search every month: vendor, invoice #, proposal, notes…" style="width:340px;max-width:100%">
   <button id="btn-scan" title="Read new mail in PO@ now">Check PO@</button>
   <button id="btn-jobber" title="Ask Jobber whether linked invoices are paid">Check Jobber</button>
   <a href="/vendor-invoices/api/export"><button>Download .xlsx</button></a>
   <button id="btn-upload">Upload workbook</button>
   <button id="btn-settings">Settings</button>
-</header>
+{% endcall %}
 <main>
   <div class="status" id="status"></div>
 
