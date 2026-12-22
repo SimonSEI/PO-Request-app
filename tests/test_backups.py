@@ -29,6 +29,7 @@ for _k in [k for k in os.environ if k.startswith(('BACKUP_S3_', 'BACKUP_OFFSITE_
 from moto import mock_aws  # noqa: E402
 
 import app as A  # noqa: E402
+import hr as H  # noqa: E402
 import backups as B  # noqa: E402
 
 A.app.config['TESTING'] = True
@@ -77,8 +78,11 @@ class BackupTests(unittest.TestCase):
         # Restores kick off a background backup and a worker reload; keep tests synchronous.
         self.bg = mock.patch.object(B, '_scheduled', lambda: None)
         self.bg.start()
+        self.hr = mock.patch.object(H, 'HR_ADMINS_ENV', {'simon'})      # only HR admins may use backups
+        self.hr.start()
 
     def tearDown(self):
+        self.hr.stop()
         self.bg.stop()
         self.env.stop()
         self.aws.stop()
@@ -264,8 +268,21 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn(b'Working', r.data)
         self.assertIn(self.keys('db/')[0].encode(), r.data)
-        with mock.patch.object(A, 'CASHFLOW_USERS', {'beatriz'}):
-            self.assertEqual(self.client.get('/backups').status_code, 302)
+        self.assertIn(b'Database Backups', self.client.get('/manage_jobs').data)
+
+    def test_only_hr_admins_reach_any_backup(self):
+        self.login()
+        name = self.client.post('/backup_database').get_json()['backup_file']
+        self.assertEqual([self.client.get(u).status_code for u in ('/list_backups', f'/download_backup/{name}')], [200, 200])
+        for role, username in (('office', 'other'), ('admin', 'root'), ('office', 'cash')):
+            with mock.patch.object(A, 'CASHFLOW_USERS', {'cash'}):
+                self.login(role=role, username=username)
+                self.assertEqual(self.client.get('/backups').status_code, 302)
+                self.assertEqual(self.client.get('/backups/download?key=db/x').status_code, 403)
+                self.assertEqual(self.client.post('/backup_database').status_code, 403)
+                self.assertEqual(self.client.get('/list_backups').status_code, 401)
+                self.assertEqual(self.client.get(f'/download_backup/{name}').status_code, 401)
+                self.assertNotIn(b'Database Backups', self.client.get('/manage_jobs').data)
 
     def test_page_says_when_not_set_up(self):
         self.login()

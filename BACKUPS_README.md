@@ -13,8 +13,9 @@ files (invoices, photos, receipts, pump reports, HR files) are stored alongside 
 
 If backups fail for 30 minutes, an alert goes to the Telegram chat (`TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_CHAT_ID`). A second message is sent when they recover.
-Status, every copy and the restore buttons are on **/backups** (office logins; once
-`CASHFLOW_USERS` is set, only those people, the same rule as for full-backup downloads).
+Status, every copy and the restore buttons are on **/backups**. Only HR admins
+(`HR_ADMINS`, or named in HR → Settings) can open it or make, download or restore a backup, because
+a copy holds everyone's HR records and pay.
 
 ## Where it goes
 
