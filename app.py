@@ -9570,112 +9570,142 @@ LOGIN_TEMPLATE = '''
 </html>
 '''
 DASHBOARD_MENU_TEMPLATE = '''
+{%- set icons = {
+  'clip':'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a1.500 1.500 0 0 1 1.500-1.500h3A1.500 1.500 0 0 1 15 4v1.500H9zM9 11h6M9 15.500h4"/>',
+  'mic':'<rect x="9" y="2.500" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.500"/>',
+  'homes':'<path d="m3 11 7-6 7 6v9H3zM8 20v-5h4v5M17 20h4v-8l-4.500-3.800"/>',
+  'build':'<path d="M3 21h18M6 21V4h9v17M15 10h4v11M9.500 8h2M9.500 12h2M9.500 16h2"/>',
+  'pump':'<path d="M12 3s6 6.500 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11z"/><path d="M9.500 14.500A2.500 2.500 0 0 0 12 17"/>',
+  'chart':'<path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/>',
+  'sun':'<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/>',
+  'users':'<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.500 2.900-5.500 6.500-5.500s6.500 2 6.500 5.500M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.900c2.100.7 3.500 2.400 3.500 5.100"/>',
+  'user':'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.600-6.500 8-6.500s8 2.500 8 6.500"/>',
+  'gear':'<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
+  'lock':'<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',
+  'data':'<ellipse cx="12" cy="5.500" rx="7.500" ry="3"/><path d="M4.500 5.500v13c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3v-13M4.500 12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3"/>',
+  'tool':'<path d="M14.500 6.500a4.500 4.500 0 0 1 5.800-1.200l-3 3 .2 2 2 .2 2-2A4.500 4.500 0 0 1 15 13l-7 7.500a2.500 2.500 0 0 1-3.500-3.500L12 10a4.500 4.500 0 0 1 2.500-3.500z"/>',
+  'bill':'<path d="M5 3v18l2.500-1.500L10 21l2-1.500 2 1.500 2.500-1.500L19 21V3zM9 8h6M9 12h6"/>',
+  'cal':'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9.500h18M8 2v4M16 2v4"/>',
+  'find':'<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
+  'out':'<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
+  'clock':'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/>',
+  'down':'<path d="m6 9 6 6 6-6"/>'} -%}
+{%- macro I(n, cls='') -%}<svg class="i {{ cls }}" viewBox="0 0 24 24" aria-hidden="true">{{ icons[n]|safe }}</svg>{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <title>The Office App — Stahlman-England</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
-        :root{
-            --brand:#1F3FBF;--brand-d:#18329B;--brand-l:#EEF2FD;--navy:#0E1250;--navy2:#13186F;
-            --ink:#101828;--ink2:#475467;--mute:#667085;--bg:#F7F8FA;--card:#fff;--line:#E4E7EC;
-            --sh:0 1px 2px rgba(16,24,40,.05);--sh-h:0 8px 20px -6px rgba(16,24,40,.16);
-        }
+        /* Same look as HR (hr_page.py): keep the colours, type and card styles in step. */
+        :root{--brand:#1F3FBF;--brand-d:#18329B;--brand-l:#EEF2FD;--ink:#101828;--ink2:#475467;--mute:#667085;
+            --bg:#F7F8FA;--card:#fff;--line:#E4E7EC;--ctl:#D0D5DD;--sh:0 1px 2px rgba(16,24,40,.05);}
         *,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
-        body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;flex-direction:column;}
+        body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.5;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;}
+        :focus-visible{outline:2px solid var(--brand);outline-offset:2px;}
+        .i{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;}
 
         /* top bar */
-        .topnav{background:#fff;border-bottom:1px solid var(--line);height:64px;padding:0 28px;display:flex;align-items:center;gap:18px;position:sticky;top:0;z-index:100;}
-        .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink);flex-shrink:0;}
-        .nav-logo{display:block;}
-        .brand-mark{display:none;width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#2563EB,#6366F1);color:#fff;align-items:center;justify-content:center;font-weight:800;font-size:14px;}
-        .brand-sep{width:1px;height:26px;background:var(--line);}
-        .brand-name{font-size:15px;font-weight:600;letter-spacing:-.1px;}
-        .search{flex:1;max-width:440px;margin:0 auto;position:relative;}
-        .search input{width:100%;height:40px;border:1px solid var(--line);background:#F9FAFB;border-radius:10px;padding:0 14px 0 38px;font:inherit;font-size:14px;color:var(--ink);}
-        .search input:focus{outline:none;border-color:var(--brand);background:#fff;box-shadow:0 0 0 3px rgba(31,63,191,.12);}
-        .search .ico{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--mute);font-size:14px;pointer-events:none;}
-        .search kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);font:inherit;font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:5px;padding:1px 6px;background:#fff;}
-        .nav-right{display:flex;align-items:center;gap:10px;flex-shrink:0;}
-        .lang-btn{height:36px;padding:0 12px;background:#fff;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;color:var(--ink2);}
-        .lang-btn:hover{background:#F9FAFB;}
-        .lang-btn.es-active{background:#1F3FBF;color:#fff;border-color:#1F3FBF;}
+        .topnav{background:#fff;border-bottom:1px solid var(--line);height:64px;padding:0 28px;display:flex;align-items:center;gap:20px;position:sticky;top:0;z-index:100;}
+        .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink);flex:1;min-width:0;}
+        .nav-logo{flex-shrink:0;}
+        .brand-name{font-size:15px;font-weight:600;letter-spacing:-.1px;white-space:nowrap;}
+        .search{flex:0 1 400px;position:relative;}
+        .search input{width:100%;height:40px;border:1px solid var(--ctl);background:#fff;border-radius:8px;padding:0 40px 0 38px;font:inherit;color:var(--ink);box-shadow:var(--sh);appearance:none;}
+        .search input::placeholder{color:#7A8499;}
+        .search input::-webkit-search-cancel-button{display:none;}
+        .search input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(31,63,191,.14);}
+        .search .i{position:absolute;left:12px;top:11px;color:var(--mute);pointer-events:none;}
+        .search kbd{position:absolute;right:10px;top:10px;font:inherit;font-size:12px;line-height:18px;color:var(--mute);border:1px solid var(--line);border-radius:5px;padding:0 6px;background:var(--bg);}
+        .nav-right{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:1;}
+        .lang-btn{height:36px;padding:0 12px;background:none;border:0;border-radius:8px;font:inherit;font-weight:500;cursor:pointer;color:var(--ink2);}
+        .lang-btn:hover{background:#F2F4F7;color:var(--ink);}
         .user{position:relative;}
-        .user-btn{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:100px;padding:3px 12px 3px 3px;cursor:pointer;font:inherit;}
-        .user-btn:hover{background:#F9FAFB;}
-        .nav-avatar{width:30px;height:30px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;}
-        .user-txt{text-align:left;line-height:1.15;}
+        .user-btn{display:flex;align-items:center;gap:10px;background:none;border:0;border-radius:8px;padding:5px 8px;cursor:pointer;font:inherit;}
+        .user-btn:hover{background:#F2F4F7;}
+        .nav-avatar{width:34px;height:34px;border-radius:50%;background:#EAECF0;color:#344054;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;flex-shrink:0;}
+        .user-txt{text-align:left;line-height:1.3;white-space:nowrap;}
         .nav-name{font-size:13px;font-weight:600;color:var(--ink);display:block;}
-        .nav-role{font-size:11px;color:var(--mute);text-transform:capitalize;}
-        .menu{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh-h);min-width:220px;padding:6px;display:none;}
+        .nav-role{font-size:12px;color:var(--mute);text-transform:capitalize;}
+        .menu{position:absolute;right:0;top:calc(100% + 6px);background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 24px -6px rgba(16,24,40,.16);min-width:220px;padding:6px;display:none;}
         .menu.open{display:block;}
-        .menu .sx-i{color:var(--mute);} .menu .signout .sx-i{color:inherit;}
-        .menu a{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:14px;}
-        .menu a:hover{background:#F2F4F7;}
+        .menu a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:7px;color:#344054;text-decoration:none;font-weight:500;}
+        .menu a:hover{background:#F5F6F8;color:var(--ink);}
+        .menu .i{color:var(--mute);}
         .menu hr{border:0;border-top:1px solid var(--line);margin:6px 0;}
-        .menu .signout{color:#B42318;}
-
-        /* greeting band */
-        .hero{background:linear-gradient(120deg,var(--navy) 0%,var(--navy2) 70%,#1F3FBF 130%);color:#fff;padding:34px 28px 74px;position:relative;overflow:hidden;}
-        .hero::after{content:'';position:absolute;width:520px;height:520px;border-radius:50%;top:-260px;right:-120px;background:radial-gradient(circle,rgba(255,255,255,.08) 0%,transparent 65%);}
-        .hero-inner{max-width:1200px;margin:0 auto;position:relative;z-index:1;display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap;}
-        .hero-time{font-size:14px;font-weight:500;color:rgba(255,255,255,.72);margin-bottom:4px;}
-        .hero-greeting{font-size:28px;font-weight:600;letter-spacing:-.6px;}
-        .hero-sub{font-size:15px;color:rgba(255,255,255,.75);margin-top:4px;}
-        .hero-date{margin-left:auto;font-size:13px;color:rgba(255,255,255,.75);}
 
         /* content */
-        .content{max-width:1200px;width:100%;margin:-46px auto 0;padding:0 28px 56px;position:relative;z-index:2;}
-        .flash{background:#F0FDF4;border:1px solid #BBF7D0;color:#166534;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-weight:500;box-shadow:var(--sh);}
-        .section{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh);padding:20px 22px 22px;margin-bottom:18px;}
-        .section-head{display:flex;align-items:center;gap:10px;margin-bottom:14px;}
-        .section-head h2{font-size:15px;font-weight:600;letter-spacing:-.1px;color:var(--ink);}
-        .section-head .count{font-size:11px;font-weight:700;color:var(--mute);background:#F2F4F7;border-radius:100px;padding:1px 8px;}
-        .section-head .hint{margin-left:auto;font-size:12px;color:var(--mute);}
-        .cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;}
+        .content{max-width:1168px;width:100%;margin:0 auto;padding:36px 28px 56px;}
+        .page-head{margin-bottom:32px;}
+        .page-head h1{font-size:24px;font-weight:600;letter-spacing:-.5px;line-height:1.3;}
+        .page-head p{color:var(--ink2);margin-top:4px;}
+        .flash{background:#ECFDF3;border:1px solid #ABEFC6;color:#067647;border-radius:10px;padding:12px 16px;margin-bottom:24px;font-weight:500;}
+        .section{margin-bottom:32px;}
+        .section-head{margin-bottom:12px;}
+        .section-head h2{font-size:15px;font-weight:600;letter-spacing:-.1px;}
+        .cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;}
 
-        .app-card{display:flex;align-items:flex-start;gap:14px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fff;text-decoration:none;color:inherit;
-            transition:border-color .15s,box-shadow .15s,transform .15s;position:relative;cursor:pointer;}
-        .app-card:hover{border-color:#98A2B3;box-shadow:var(--sh-h);}
-        .app-card:focus-visible{outline:3px solid rgba(31,63,191,.35);outline-offset:2px;}
-        .card-icon-wrap{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--brand-l);color:var(--brand);}
+        .app-card{display:flex;align-items:flex-start;gap:14px;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--sh);text-decoration:none;color:inherit;
+            transition:border-color .15s,box-shadow .15s;position:relative;cursor:pointer;}
+        .app-card:hover{border-color:#98A2B3;box-shadow:0 4px 12px -2px rgba(16,24,40,.08);}
+        .card-icon-wrap{width:40px;height:40px;border-radius:8px;background:var(--brand-l);color:var(--brand);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+        .card-icon-wrap .i{width:20px;height:20px;}
         .card-body{flex:1;min-width:0;}
-        .card-title{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:-.1px;margin-bottom:3px;}
-        .card-desc{font-size:13px;color:var(--ink2);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-        .card-cta{position:absolute;right:14px;top:16px;background:none;border:0;font:inherit;font-size:0;color:var(--mute);pointer-events:none;}
-        .card-cta::after{content:'→';font-size:16px;transition:transform .15s,color .15s;display:inline-block;}
-        .app-card:hover .card-cta::after{transform:translateX(3px);color:var(--brand);}
-        .app-card .card-title{padding-right:20px;}
+        .card-title{font-size:15px;font-weight:600;letter-spacing:-.1px;padding-right:20px;margin-bottom:2px;}
+        .card-desc{color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+        .card-cta{position:absolute;right:18px;top:24px;background:none;border:0;font-size:0;color:#98A2B3;pointer-events:none;}
+        .card-cta::after{content:'';display:block;width:7px;height:7px;border:solid currentColor;border-width:1.75px 1.75px 0 0;transform:rotate(45deg);}
+        .app-card:hover .card-cta{color:var(--brand);}
+
+        /* recently used: one line each */
+        #recent-grid .app-card{align-items:center;padding:12px 16px;}
+        #recent-grid .card-desc{display:none;}
+        #recent-grid .card-title{margin:0;}
+        #recent-grid .card-icon-wrap{width:32px;height:32px;border-radius:7px;}
+        #recent-grid .card-icon-wrap .i{width:17px;height:17px;}
+        #recent-grid .card-cta{top:calc(50% - 4px);}
 
         /* coming soon */
-        .folder{background:var(--card);border:1px dashed #CBD5E1;border-radius:12px;overflow:hidden;}
-        .folder summary{list-style:none;display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px 22px;user-select:none;}
+        .folder{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--sh);}
+        .folder summary{list-style:none;display:flex;align-items:center;gap:12px;cursor:pointer;padding:14px 18px;user-select:none;border-radius:10px;}
         .folder summary::-webkit-details-marker{display:none;}
         .folder summary:hover{background:#F9FAFB;}
-        .folder-name{font-size:14px;font-weight:700;color:var(--ink);}
-        .folder-hint{font-size:12px;color:var(--mute);margin-left:auto;}
-        .folder-grid{padding:4px 22px 22px;}
-        .soon-badge{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;padding:1px 7px;border-radius:100px;vertical-align:middle;margin-left:4px;}
-        .app-card.card-disabled{cursor:default;opacity:.65;}
-        .folder-icon{color:var(--ink2);display:flex;}
-        .app-card.card-disabled:hover{transform:none;box-shadow:none;border-color:var(--line);}
-        .app-card.card-disabled .card-cta::after{content:'';}
-        .no-results{display:none;text-align:center;color:var(--mute);padding:30px;background:#fff;border:1px solid var(--line);border-radius:12px;}
+        .folder summary .i{color:var(--mute);}
+        .folder summary .chev{transition:transform .15s;}
+        .folder[open] summary .chev{transform:rotate(180deg);}
+        .folder-name{font-weight:600;}
+        .folder-hint{color:var(--mute);margin-left:auto;}
+        .folder-grid{padding:6px 18px 18px;}
+        .folder .app-card{box-shadow:none;}
+        .soon-badge{display:inline-block;font-size:12px;font-weight:500;letter-spacing:0;background:#F2F4F7;color:#344054;padding:0 8px;border-radius:6px;margin-left:4px;}
+        .app-card.card-disabled{cursor:default;background:#F9FAFB;}
+        .app-card.card-disabled:hover{box-shadow:none;border-color:var(--line);}
+        .card-disabled .card-icon-wrap{background:#EAECF0;color:var(--mute);}
+        .card-disabled .card-cta{display:none;}
+        .no-results{display:none;text-align:center;color:var(--mute);padding:32px;background:#fff;border:1px solid var(--line);border-radius:10px;}
         .hidden{display:none !important;}
 
-        footer{margin-top:auto;text-align:center;padding:18px;font-size:12px;color:var(--mute);border-top:1px solid var(--line);background:#fff;}
+        footer{margin-top:auto;text-align:center;padding:18px;font-size:13px;color:var(--mute);border-top:1px solid var(--line);}
 
         @media(max-width:760px){
-            .topnav{padding:0 14px;gap:10px;}
-            .brand-sep,.brand-name,.user-txt,.search kbd{display:none;}
-            .search{max-width:none;}
-            .hero{padding:26px 18px 66px;}
-            .hero-greeting{font-size:24px;}
-            .hero-date{display:none;}
-            .content{padding:0 14px 40px;}
-            .section{padding:16px;}
-            .cards-grid{grid-template-columns:1fr;}
+            .topnav{padding:0 16px;gap:8px;height:58px;}
+            .brand{flex:0 0 auto;}
+            .brand-name,.user-txt,.search kbd{display:none;}
+            .search{flex:1 1 auto;}
+            .search input{font-size:16px;padding-right:12px;}
+            .nav-right{flex:0 0 auto;gap:2px;}
+            .lang-btn{padding:0 8px;}
+            .user-btn{padding:4px;}
+            .content{padding:24px 16px 40px;}
+            .page-head{margin-bottom:24px;}
+            .section{margin-bottom:28px;}
+            .cards-grid{gap:12px;}
+            .app-card{padding:16px;}
+            .folder-hint{display:none;}
+            .folder summary .chev{margin-left:auto;}
+            .folder-grid{padding:4px 12px 12px;}
         }
+        @media(prefers-reduced-motion:reduce){*{transition:none !important;}}
     </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 </head>
@@ -9684,11 +9714,10 @@ DASHBOARD_MENU_TEMPLATE = '''
 <nav class="topnav">
     <a class="brand" href="{{ url_for('dashboard') }}">
         <img class="nav-logo" src="/ui/logo.png" alt="Stahlman-England" width="50" height="27">
-        <span class="brand-sep"></span>
         <span class="brand-name">The Office App</span>
     </a>
     <div class="search">
-        <span class="ico">{{ icon('search') }}</span>
+        {{ I('find') }}
         <input id="app-search" type="search" autocomplete="off" data-i18n-ph="search_ph" placeholder="Find an app…" aria-label="Find an app">
         <kbd>/</kbd>
     </div>
@@ -9700,27 +9729,20 @@ DASHBOARD_MENU_TEMPLATE = '''
                 <span class="user-txt"><span class="nav-name">{{ full_name }}</span><span class="nav-role">{{ role|replace('_', ' ') }}</span></span>
             </button>
             <div class="menu" id="user-menu" role="menu">
-                {% if hr_ok %}<a href="{{ url_for('hr.page') }}#emp/profile" role="menuitem">{{ icon('user') }} <span data-i18n="my_profile">My HR profile</span></a>{% endif %}
-                <a href="{{ url_for('account_password') }}" role="menuitem">{{ icon('key') }} <span data-i18n="change_pw">Change password</span></a>
+                {% if hr_ok %}<a href="{{ url_for('hr.page') }}#emp/profile" role="menuitem">{{ I('user') }}<span data-i18n="my_profile">My HR profile</span></a>{% endif %}
+                <a href="{{ url_for('account_password') }}" role="menuitem">{{ I('lock') }}<span data-i18n="change_pw">Change password</span></a>
                 <hr>
-                <a href="{{ url_for('logout') }}" class="signout" role="menuitem">{{ icon('signout') }} <span data-i18n="logout">Sign Out</span></a>
+                <a href="{{ url_for('logout') }}" class="signout" role="menuitem">{{ I('out') }}<span data-i18n="logout">Sign Out</span></a>
             </div>
         </div>
     </div>
 </nav>
 
-<div class="hero">
-    <div class="hero-inner">
-        <div>
-            <div class="hero-time" id="greet-time">Good morning</div>
-            <h1 class="hero-greeting"><span data-i18n="greeting">Welcome back,</span> <span>{{ full_name }}</span></h1>
-            <p class="hero-sub" data-i18n="hero_sub">What would you like to do today?</p>
-        </div>
-        <div class="hero-date" id="hero-date"></div>
+<main class="content">
+    <div class="page-head">
+        <h1><span id="greet-time">Welcome</span>, {{ full_name.split(' ')[0] if full_name else username }}</h1>
+        <p id="hero-date">&nbsp;</p>
     </div>
-</div>
-
-<div class="content">
     {% with messages = get_flashed_messages(with_categories=true) %}{% for cat, m in messages %}{% if cat == 'success' %}<div class="flash">{{ m }}</div>{% endif %}{% endfor %}{% endwith %}
 
     <section class="section hidden" id="sec-recent">
@@ -9730,11 +9752,11 @@ DASHBOARD_MENU_TEMPLATE = '''
 
     <!-- FIELD WORK -->
     <section class="section app-section">
-        <div class="section-head"><h2 data-i18n="sec_field">Field work</h2><span class="count"></span></div>
+        <div class="section-head"><h2 data-i18n="sec_field">Field work</h2></div>
         <div class="cards-grid">
         {% if role != 'property_manager' %}
-        <a class="app-card card-blue" data-app="po" href="{% if role=='technician' %}{{ url_for('tech_dashboard') }}{% elif role=='admin' %}{{ url_for('admin_dashboard') }}{% else %}{{ url_for('office_dashboard') }}{% endif %}">
-            <div class="card-icon-wrap">{{ icon('po') }}</div>
+        <a class="app-card" data-app="po" href="{% if role=='technician' %}{{ url_for('tech_dashboard') }}{% elif role=='admin' %}{{ url_for('admin_dashboard') }}{% else %}{{ url_for('office_dashboard') }}{% endif %}">
+            <div class="card-icon-wrap">{{ I('clip') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="po_title">PO Requests</div>
             <div class="card-desc" data-i18n="po_desc">Submit and manage purchase orders, track invoices, and monitor project costs in real time.</div></div>
             <button class="card-cta" data-i18n="po_cta">Open PO App →</button>
@@ -9742,8 +9764,8 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         {% if quotes_ok %}
-        <a class="app-card card-green" data-app="quotes" href="{{ url_for('quotes.page') }}">
-            <div class="card-icon-wrap">{{ icon('mic') }}</div>
+        <a class="app-card" data-app="quotes" href="{{ url_for('quotes.page') }}">
+            <div class="card-icon-wrap">{{ I('mic') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="quotes_title">Quotes</div>
             <div class="card-desc" data-i18n="quotes_desc">Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.</div></div>
             <button class="card-cta" data-i18n="quotes_cta">Open Quotes →</button>
@@ -9751,8 +9773,8 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         {% if role != 'property_manager' %}
-        <a class="app-card card-amber" data-app="community" href="{{ url_for('community_billing') }}">
-            <div class="card-icon-wrap">{{ icon('community') }}</div>
+        <a class="app-card" data-app="community" href="{{ url_for('community_billing') }}">
+            <div class="card-icon-wrap">{{ I('homes') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="cm_title">Community Maintenance</div>
             <div class="card-desc" data-i18n="cm_desc">Enter and review equipment installation data, billing, and community records.</div></div>
             <button class="card-cta" data-i18n="cm_cta">Open Community →</button>
@@ -9760,8 +9782,8 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         {% if role == 'technician' and tech_type == 'install' %}
-        <a class="app-card card-teal" data-app="installation" href="{{ url_for('installation') }}">
-            <div class="card-icon-wrap">{{ icon('build') }}</div>
+        <a class="app-card" data-app="installation" href="{{ url_for('installation') }}">
+            <div class="card-icon-wrap">{{ I('build') }}</div>
             <div class="card-body"><div class="card-title">Installation</div>
             <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
             <button class="card-cta">Open Installation →</button>
@@ -9769,8 +9791,8 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         {% if pumps_ok %}
-        <a class="app-card card-teal" data-app="pumps" href="{{ url_for('pumps.page') }}">
-            <div class="card-icon-wrap">{{ icon('pump') }}</div>
+        <a class="app-card" data-app="pumps" href="{{ url_for('pumps.page') }}">
+            <div class="card-icon-wrap">{{ I('pump') }}</div>
             <div class="card-body"><div class="card-title">Pumps</div>
             <div class="card-desc">Every pump, diver, filter and SCADA job from request to invoice: Wettech quotes and bills checked against each other, reports rebranded, SCADA renewals tracked.</div></div>
             <button class="card-cta">Open Pumps →</button>
@@ -9781,12 +9803,12 @@ DASHBOARD_MENU_TEMPLATE = '''
 
     <!-- OFFICE & FINANCE -->
     <section class="section app-section">
-        <div class="section-head"><h2 data-i18n="sec_office">Office &amp; finance</h2><span class="count"></span></div>
+        <div class="section-head"><h2 data-i18n="sec_office">Office &amp; finance</h2></div>
         <div class="cards-grid">
 
         {% if cashflow_ok %}
-        <a class="app-card card-green" data-app="cashflow" href="{{ url_for('cashflow_app') }}">
-            <div class="card-icon-wrap">{{ icon('chart') }}</div>
+        <a class="app-card" data-app="cashflow" href="{{ url_for('cashflow_app') }}">
+            <div class="card-icon-wrap">{{ I('chart') }}</div>
             <div class="card-body"><div class="card-title">Cash Flow &amp; AR</div>
             <div class="card-desc">What we're owed and when it will really arrive, who to call about late invoices, and a week-by-week cash forecast.</div></div>
             <button class="card-cta">Open Cash Flow →</button>
@@ -9794,8 +9816,8 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         {% if role in ('admin', 'office') %}
-        <a class="app-card card-teal" data-app="snowbirds" href="{{ url_for('snowbirds_app') }}">
-            <div class="card-icon-wrap">{{ icon('sun') }}</div>
+        <a class="app-card" data-app="snowbirds" href="{{ url_for('snowbirds_app') }}">
+            <div class="card-icon-wrap">{{ I('sun') }}</div>
             <div class="card-body"><div class="card-title">Snowbirds</div>
             <div class="card-desc">Forecast when snowbirds return to Naples, find clients with a home up north, and time discounted quote resends to their return.</div></div>
             <button class="card-cta">Open Snowbirds →</button>
@@ -9806,11 +9828,11 @@ DASHBOARD_MENU_TEMPLATE = '''
 
     <!-- PEOPLE & ADMIN -->
     <section class="section app-section">
-        <div class="section-head"><h2 data-i18n="sec_people">People &amp; admin</h2><span class="count"></span></div>
+        <div class="section-head"><h2 data-i18n="sec_people">People &amp; admin</h2></div>
         <div class="cards-grid">
         {% if hr_ok %}
-        <a class="app-card card-rose" data-app="hr" href="{{ url_for('hr.page') }}">
-            <div class="card-icon-wrap">{{ icon('users') }}</div>
+        <a class="app-card" data-app="hr" href="{{ url_for('hr.page') }}">
+            <div class="card-icon-wrap">{{ I('users') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="hr_title">HR</div>
             <div class="card-desc" data-i18n="{{ 'hr_desc_admin' if hr_admin_ok else 'hr_desc' }}">{% if hr_admin_ok %}Employee records, time-off approvals, onboarding, documents, certifications and HR requests.{% else %}Request time off, see your balances, update your details and emergency contact, read company policies and ask HR.{% endif %}</div></div>
             <button class="card-cta" data-i18n="hr_cta">Open HR →</button>
@@ -9818,16 +9840,16 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         {% if role == 'office' %}
-        <a class="app-card card-purple" data-app="admin" href="{{ url_for('office_admin') }}">
-            <div class="card-icon-wrap">{{ icon('shield') }}</div>
+        <a class="app-card" data-app="admin" href="{{ url_for('office_admin') }}">
+            <div class="card-icon-wrap">{{ I('gear') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="admin_title">Admin Panel</div>
             <div class="card-desc" data-i18n="admin_desc">Manage technician accounts, reset passwords, and configure system settings.</div></div>
             <button class="card-cta" data-i18n="admin_cta">Open Admin →</button>
         </a>
         {% endif %}
 
-        <a class="app-card card-slate" data-app="password" href="{{ url_for('account_password') }}">
-            <div class="card-icon-wrap">{{ icon('key') }}</div>
+        <a class="app-card" data-app="password" href="{{ url_for('account_password') }}">
+            <div class="card-icon-wrap">{{ I('lock') }}</div>
             <div class="card-body"><div class="card-title" data-i18n="pw_title">My password</div>
             <div class="card-desc" data-i18n="pw_desc">Change the password you use to sign in.</div></div>
             <button class="card-cta">→</button>
@@ -9840,15 +9862,16 @@ DASHBOARD_MENU_TEMPLATE = '''
     {% if role == 'office' or timeoff_ok or filemaker_ok or vendor_invoices_ok %}
     <details class="folder" id="coming-soon">
         <summary>
-            <span class="folder-icon">{{ icon('folder') }}</span>
+            {{ I('clock') }}
             <span class="folder-name">Features Coming Soon</span>
             <span class="folder-hint">Preview features in development</span>
+            {{ I('down', 'chev') }}
         </summary>
         <div class="cards-grid folder-grid">
 
             {% if filemaker_ok %}
-            <a class="app-card card-purple" data-app="filemaker" href="{{ url_for('filemaker.page') }}">
-                <div class="card-icon-wrap">{{ icon('database') }}</div>
+            <a class="app-card" data-app="filemaker" href="{{ url_for('filemaker.page') }}">
+                <div class="card-icon-wrap">{{ I('data') }}</div>
                 <div class="card-body"><div class="card-title">FileMaker <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Build your own database apps: tables, relationships, layouts, scripts, finds, reports and charts, shared live with the office. An independent recreation of FileMaker Pro.</div></div>
                 <button class="card-cta">Open FileMaker →</button>
@@ -9856,15 +9879,15 @@ DASHBOARD_MENU_TEMPLATE = '''
             {% endif %}
 
             {% if role == 'office' %}
-            <a class="app-card card-teal" data-app="installation-office" href="{{ url_for('installation') }}">
-                <div class="card-icon-wrap">{{ icon('build') }}</div>
+            <a class="app-card" data-app="installation-office" href="{{ url_for('installation') }}">
+                <div class="card-icon-wrap">{{ I('build') }}</div>
                 <div class="card-body"><div class="card-title">Installation <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
                 <button class="card-cta">Open Installation →</button>
             </a>
 
-            <div class="app-card card-green card-disabled" aria-disabled="true">
-                <div class="card-icon-wrap">{{ icon('wrench') }}</div>
+            <div class="app-card card-disabled" aria-disabled="true">
+                <div class="card-icon-wrap">{{ I('tool') }}</div>
                 <div class="card-body"><div class="card-title">Work Orders <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Community work orders from the inbox: forwarded to the techs, listed on the Jobber work order visit, tech notes cleaned up, quotes started and the manager kept up to date.</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
@@ -9872,8 +9895,8 @@ DASHBOARD_MENU_TEMPLATE = '''
             {% endif %}
 
             {% if vendor_invoices_ok %}
-            <a class="app-card card-purple" data-app="vendor-invoices" href="{{ url_for('vendor_invoices.page') }}">
-                <div class="card-icon-wrap">{{ icon('receipt') }}</div>
+            <a class="app-card" data-app="vendor-invoices" href="{{ url_for('vendor_invoices.page') }}">
+                <div class="card-icon-wrap">{{ I('bill') }}</div>
                 <div class="card-body"><div class="card-title">Vendor Invoices <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">The vendor invoice sheet for every non-pump sub contractor: invoices from PO@ waiting to be entered, each one linked to its Jobber invoice, and Christian emailed when it's paid or when an invoice never gets entered.</div></div>
                 <button class="card-cta">Open Vendor Invoices →</button>
@@ -9881,8 +9904,8 @@ DASHBOARD_MENU_TEMPLATE = '''
             {% endif %}
 
             {% if timeoff_ok %}
-            <div class="app-card card-amber card-disabled" aria-disabled="true">
-                <div class="card-icon-wrap">{{ icon('calendar') }}</div>
+            <div class="app-card card-disabled" aria-disabled="true">
+                <div class="card-icon-wrap">{{ I('cal') }}</div>
                 <div class="card-body"><div class="card-title">Time-Off Log <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Approve or deny technician time-off requests, see sick call-outs, and check who's off on any day. (Time off now lives in HR.)</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
@@ -9892,7 +9915,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         </div>
     </details>
     {% endif %}
-</div>
+</main>
 
 <footer>&copy; Stahlman-England Irrigation, Inc. &mdash; The Office App</footer>
 
@@ -9902,7 +9925,7 @@ DASHBOARD_MENU_TEMPLATE = '''
     var f=window.fetch; window.fetch=function(u,o){o=o||{};if(o.method&&o.method.toUpperCase()!=='GET'){o.headers=o.headers||{};if(!o.headers['X-CSRFToken'])o.headers['X-CSRFToken']=t;}return f.call(this,u,o);};
 })();
 
-const T={en:{greeting:'Welcome back,',hero_sub:'What would you like to do today?',morning:'Good morning',afternoon:'Good afternoon',evening:'Good evening',search_ph:'Find an app…',recent:'Recently used',
+const T={en:{morning:'Good morning',afternoon:'Good afternoon',evening:'Good evening',search_ph:'Find an app…',recent:'Recently used',
   sec_field:'Field work',sec_office:'Office & finance',sec_people:'People & admin',no_results:'No apps match your search.',
   po_title:'PO Requests',po_desc:'Submit and manage purchase orders, track invoices, and monitor project costs in real time.',po_cta:'Open PO App →',
   admin_title:'Admin Panel',admin_desc:'Manage technician accounts, reset passwords, and configure system settings.',admin_cta:'Open Admin →',
@@ -9910,7 +9933,7 @@ const T={en:{greeting:'Welcome back,',hero_sub:'What would you like to do today?
   quotes_title:'Quotes',quotes_desc:'Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.',quotes_cta:'Open Quotes →',
   hr_title:'HR',hr_desc:'Request time off, see your balances, update your details and emergency contact, read company policies and ask HR.',hr_desc_admin:'Employee records, time-off approvals, onboarding, documents, certifications and HR requests.',hr_cta:'Open HR →',
   pw_title:'My password',pw_desc:'Change the password you use to sign in.',my_profile:'My HR profile',change_pw:'Change password',logout:'Sign Out'},
- es:{greeting:'Bienvenido de nuevo,',hero_sub:'¿Qué le gustaría hacer hoy?',morning:'Buenos días',afternoon:'Buenas tardes',evening:'Buenas noches',search_ph:'Buscar una aplicación…',recent:'Usadas recientemente',
+ es:{morning:'Buenos días',afternoon:'Buenas tardes',evening:'Buenas noches',search_ph:'Buscar una aplicación…',recent:'Usadas recientemente',
   sec_field:'Trabajo de campo',sec_office:'Oficina y finanzas',sec_people:'Personal y administración',no_results:'Ninguna aplicación coincide.',
   po_title:'Solicitudes de PO',po_desc:'Enviar y gestionar órdenes de compra, rastrear facturas y monitorear costos del proyecto.',po_cta:'Abrir App de PO →',
   admin_title:'Panel Admin',admin_desc:'Gestionar cuentas de técnicos, contraseñas y configuraciones del sistema.',admin_cta:'Abrir Admin →',
@@ -9926,7 +9949,7 @@ function applyLang(l){const t=T[l];
   document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const k=el.getAttribute('data-i18n-ph');if(t[k])el.placeholder=t[k];});
   document.getElementById('greet-time').textContent=t[greetKey()];
   document.getElementById('hero-date').textContent=new Date().toLocaleDateString(l==='es'?'es-US':'en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
-  const b=document.getElementById('langToggleBtn');b.textContent=l==='es'?'English':'Español';b.classList.toggle('es-active',l==='es');}
+  const b=document.getElementById('langToggleBtn');b.textContent=l==='es'?'English':'Español';document.documentElement.lang=l;}
 function toggleLanguage(){lang=lang==='en'?'es':'en';localStorage.setItem('techDashLang',lang);applyLang(lang);fetch('/set_user_language',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lang})}).catch(()=>{});}
 
 // user menu
@@ -9934,10 +9957,10 @@ const ub=document.getElementById('user-btn'), um=document.getElementById('user-m
 ub.addEventListener('click',e=>{e.stopPropagation();const o=um.classList.toggle('open');ub.setAttribute('aria-expanded',o);});
 document.addEventListener('click',()=>{um.classList.remove('open');ub.setAttribute('aria-expanded','false');});
 
-// sections: hide empty ones, show counts
+// sections: hide empty ones
 const sections=[...document.querySelectorAll('.app-section')];
 function refreshSections(){let any=false;sections.forEach(s=>{const n=[...s.querySelectorAll('.app-card')].filter(c=>!c.classList.contains('hidden')).length;
-  s.classList.toggle('hidden',n===0);s.querySelector('.count').textContent=n;if(n)any=true;});return any;}
+  s.classList.toggle('hidden',n===0);if(n)any=true;});return any;}
 
 // recently used (this device)
 const KEY='officeRecentApps';
