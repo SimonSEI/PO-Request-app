@@ -18,6 +18,7 @@ os.environ.update(SECRET_KEY='test-secret-key-0123456789abcdef-theme', DATA_DIR=
 os.environ.pop('ANTHROPIC_API_KEY', None)
 
 import app as A  # noqa: E402
+import office_theme  # noqa: E402
 
 OFFICE = ['/office_dashboard', '/manage_jobs', '/office_admin', '/manage_office_admins', '/manage_techs',
           '/manage_service_techs', '/manage_install_techs', '/activity_log', '/job_costing', '/install_scheduling',
@@ -73,6 +74,13 @@ class ThemeTest(unittest.TestCase):
     def test_titles_are_escaped(self):
         with A.app.test_request_context():
             self.assertIn('&lt;script&gt;', A.install_bar('<script>', 'job'))
+
+    def test_every_app_picture_loads(self):
+        c = A.app.test_client()
+        for name in office_theme.APP_ICONS:
+            r = c.get(f'/ui/apps/{name}.svg')
+            self.assertEqual((r.status_code, r.mimetype), (200, 'image/svg+xml'), name)
+        self.assertEqual(c.get('/ui/apps/../theme.py').status_code, 404)
 
 
 if __name__ == '__main__':

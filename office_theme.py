@@ -6,6 +6,7 @@ The pages are many separate templates, so what they share lives here:
     applies everywhere; the rest applies only to pages marked <html class="sx">.
 Used by the Office App (app.py) and by Pumps when it runs on its own (pumps_server.py).
 """
+import functools
 import hashlib
 import os
 
@@ -14,6 +15,9 @@ from markupsafe import Markup, escape
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'office_assets', 'ui')
 _FILES = {'theme.css': 'text/css', 'inter.woff2': 'font/woff2', 'logo.png': 'image/png'}
+# Full-colour picture for each app, shown on the dashboard and Admin Panel.
+APP_ICONS = sorted(f[:-4] for f in os.listdir(os.path.join(UI_DIR, 'apps')) if f.endswith('.svg'))
+_FILES.update({f'apps/{n}.svg': 'image/svg+xml' for n in APP_ICONS})
 
 # Line icons on a 24px grid, drawn in the current text colour.
 ICONS = {
@@ -46,6 +50,13 @@ ICONS = {
 
 def icon(name):
     return Markup(f'<svg class="sx-i" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>')
+
+
+@functools.lru_cache(maxsize=None)
+def app_icon(name):
+    with open(os.path.join(UI_DIR, 'apps', f'{name}.svg'), 'rb') as f:
+        v = hashlib.sha256(f.read()).hexdigest()[:10]
+    return Markup(f'<img class="app-ico" src="/ui/apps/{name}.svg?v={v}" alt="" width="60" height="60">')
 
 
 def topbar(title, back='/dashboard', back_label='Apps', signout=False, i18n='', cls='', caller=None):
@@ -87,9 +98,9 @@ def _version():
 
 def init_theme(app):
     link = f'<link rel="stylesheet" href="/ui/theme.css?v={_version()}">'.encode()
-    app.jinja_env.globals.update(topbar=topbar, icon=icon, install_bar=install_bar)
+    app.jinja_env.globals.update(topbar=topbar, icon=icon, app_icon=app_icon, install_bar=install_bar)
 
-    @app.route('/ui/<name>')
+    @app.route('/ui/<path:name>')
     def ui_file(name):
         if name not in _FILES:
             return 'Not found', 404

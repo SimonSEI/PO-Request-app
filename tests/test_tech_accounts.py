@@ -77,6 +77,33 @@ class TechAccountsTest(unittest.TestCase):
         self.assertIn('Technician · Install', install)
         self.assertNotIn('Email setup link', install)     # mdoe has none
 
+    def test_typed_names_never_become_page_code(self):
+        nasty = '</script><img src=x onerror="alert(1)">'
+        conn = sqlite3.connect(A.DB_PATH)
+        conn.execute("UPDATE users SET full_name=? WHERE id IN (1, 3)", (nasty,))
+        conn.execute("DELETE FROM po_requests")
+        conn.execute("INSERT INTO po_requests (tech_username, tech_name, po_type, job_name, status) "
+                     "VALUES ('jsmith', 'J', 'service', ?, 'approved')", (nasty,))
+        conn.commit()
+        conn.close()
+        for url in ('/manage_techs', '/manage_office_admins'):
+            html = self.c.get(url).get_data(as_text=True)
+            self.assertNotIn('<img src=x', html, url)
+            self.assertIn('&lt;img src=x', html, url)
+
+    def test_tabs_and_office_page_list_the_right_people(self):
+        self.assertIn('/manage_techs', self.c.get('/office_admin').get_data(as_text=True))
+        service = self.c.get('/manage_service_techs').get_data(as_text=True)
+        self.assertIn('data-search="john smith jsmith"', service)
+        self.assertNotIn('mdoe', service)
+        office = self.c.get('/manage_office_admins').get_data(as_text=True)
+        self.assertIn('data-search="office one office1"', office)
+        self.assertNotIn('jsmith', office)
+        with self.c.session_transaction() as s:
+            s['username'], s['role'] = 'jsmith', 'technician'
+        for url in ('/office_admin', '/manage_techs', '/manage_service_techs', '/manage_install_techs', '/manage_office_admins'):
+            self.assertEqual(self.c.get(url).status_code, 302, url)
+
     def test_login_when(self):
         self.assertEqual(A.login_when(None), 'Never logged in')
         self.assertEqual(A.login_when('2026-03-05 09:07:00'), 'Mar 05, 2026 at 9:07 AM')

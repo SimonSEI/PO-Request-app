@@ -83,6 +83,7 @@ csrf = CSRFProtect(app)
 
 from flask.sessions import SecureCookieSessionInterface
 from datetime import timezone as _tz
+from admin_pages import ADMIN_HOME_TEMPLATE, office_accounts_template, techs_template
 from office_theme import init_theme, install_bar
 from auth_pages import LOGIN_TEMPLATE, FORGOT_TEMPLATE, RESET_TEMPLATE, CHANGE_TEMPLATE
 
@@ -2609,33 +2610,7 @@ def login_when(value):
     return str(value)
 
 
-def tech_account_block(tech, tech_type=''):
-    """Account details + login buttons for one tech card on the Manage Techs pages.
-    tech is (id, username, full_name, email, created_date, last_login, role)."""
-    e = Markup.escape
-    tech_id, username, full_name, email_addr = tech[0], tech[1] or '', tech[2] or '', tech[3] or ''
-    last_login, role = tech[5], (tech[6] if len(tech) > 6 else None) or 'technician'
-    role_text = role.replace('_', ' ').title() + (f' · {tech_type.title()}' if tech_type else '')
-    acct = json.dumps({'id': tech_id, 'username': username, 'name': full_name or username, 'email': email_addr})
-    btn = 'type="button" class="acct-btn"'
-    rows = [
-        f'<div class="acct-row"><span class="acct-k">Username</span><span class="acct-v"><code class="acct-code">{e(username)}</code>'
-        f' <button {btn} title="Change username" onclick="event.stopPropagation(); renameUser({tech_id}, this.dataset.username)" '
-        f'data-username="{e(username)}">Change</button></span></div>',
-        f'<div class="acct-row"><span class="acct-k">Email</span><span class="acct-v">'
-        + (f'{e(email_addr)}' if email_addr else '<span class="acct-muted">None on file</span>') + '</span></div>',
-        f'<div class="acct-row"><span class="acct-k">Role</span><span class="acct-v">{e(role_text)}</span></div>',
-        f'<div class="acct-row"><span class="acct-k">Last login</span><span class="acct-v'
-        + ('' if last_login else ' acct-never') + f'">{e(login_when(last_login))}</span></div>',
-    ]
-    actions = (f'<div class="acct-actions"><button {btn} onclick="event.stopPropagation(); resetTechPassword({tech_id})">Reset password</button>'
-               + (f'<button {btn} onclick="event.stopPropagation(); sendSetupLink({tech_id}, this)">Email setup link</button>' if email_addr else '')
-               + '</div>')
-    return Markup(f'<div class="acct-box" onclick="event.stopPropagation()" data-acct-id="{tech_id}" data-acct="{e(acct)}">' + ''.join(rows) + actions + '</div>')
-
-
 app.jinja_env.filters['login_when'] = login_when
-app.jinja_env.globals.update(tech_account_block=tech_account_block)
 
 
 def normalize_text_for_matching(text):
@@ -3567,7 +3542,7 @@ def office_admin():
 
     full_name = session.get('full_name', session.get('username', 'User'))
 
-    return render_template_string(OFFICE_ADMIN_TEMPLATE,
+    return render_template_string(ADMIN_HOME_TEMPLATE,
                                  username=session['username'],
                                  full_name=full_name)
 
@@ -5322,112 +5297,37 @@ def update_jobber_invoice(po_id):
 
 @app.route('/manage_techs')
 def manage_techs():
-    """Unified technician management - office only - shows both service and install techs in columns"""
-    if 'username' not in session or session['role'] != 'office':
-        return redirect(url_for('login'))
+    """Technician accounts, office only: everyone, with tabs for service and install."""
+    return _techs_page()
 
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-
-        # Get all service technicians - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
-                     FROM users WHERE role='technician' AND tech_type='service'
-                     ORDER BY full_name ASC""")
-        service_techs = c.fetchall()
-
-        # Get all install technicians - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
-                     FROM users WHERE role='technician' AND tech_type='install'
-                     ORDER BY full_name ASC""")
-        install_techs = c.fetchall()
-
-        # Get ALL POs for each tech (no filtering by tech type, show all their POs)
-        tech_pos = {}
-        for tech in service_techs:
-            c.execute("""SELECT id, po_type, job_name, status, request_date, invoice_cost, client_name
-                         FROM po_requests WHERE tech_username=?
-                         ORDER BY id DESC""", (tech[1],))
-            tech_pos[tech[0]] = c.fetchall()
-
-        for tech in install_techs:
-            c.execute("""SELECT id, po_type, job_name, status, request_date, invoice_cost, client_name
-                         FROM po_requests WHERE tech_username=?
-                         ORDER BY id DESC""", (tech[1],))
-            tech_pos[tech[0]] = c.fetchall()
-
-        conn.close()
-        return render_template_string(MANAGE_TECHS_UNIFIED_TEMPLATE,
-                                      username=session['username'],
-                                      service_techs=service_techs,
-                                      install_techs=install_techs,
-                                      tech_pos=tech_pos)
-    except Exception as e:
-        return f"<h2>Error loading Manage Techs page</h2><p>{str(e)}</p><p><a href='/office_dashboard'>Back to Dashboard</a></p>"
 
 @app.route('/manage_service_techs')
 def manage_service_techs():
-    """Manage Service technicians - office only"""
-    if 'username' not in session or session['role'] != 'office':
-        return redirect(url_for('login'))
+    return _techs_page('service')
 
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-
-        # Get all service technicians (users with tech_type='service') - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
-                     FROM users WHERE role='technician' AND tech_type='service'
-                     ORDER BY full_name ASC""")
-        service_techs = c.fetchall()
-
-        # For each tech, get their PO count
-        tech_pos = {}
-        for tech in service_techs:
-            c.execute("""SELECT id, po_type, job_name, status, request_date
-                         FROM po_requests WHERE tech_username=? AND po_type='service'
-                         ORDER BY id DESC LIMIT 50""", (tech[1],))
-            tech_pos[tech[0]] = c.fetchall()
-
-        conn.close()
-        return render_template_string(MANAGE_SERVICE_TECHS_TEMPLATE,
-                                      username=session['username'],
-                                      techs=service_techs,
-                                      tech_pos=tech_pos)
-    except Exception as e:
-        return f"<h2>Error loading Service Techs page</h2><p>{str(e)}</p><p><a href='/office_dashboard'>Back to Dashboard</a></p>"
 
 @app.route('/manage_install_techs')
 def manage_install_techs():
-    """Manage Install technicians - office only"""
+    return _techs_page('install')
+
+
+def _techs_page(kind=''):
     if 'username' not in session or session['role'] != 'office':
         return redirect(url_for('login'))
-
+    conn = sqlite3.connect(DB_PATH)
     try:
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-
-        # Get all install technicians (users with tech_type='install') - include password
-        c.execute("""SELECT id, username, full_name, email, created_date, last_login, role
-                     FROM users WHERE role='technician' AND tech_type='install'
-                     ORDER BY full_name ASC""")
-        install_techs = c.fetchall()
-
-        # For each tech, get their PO count
-        tech_pos = {}
-        for tech in install_techs:
-            c.execute("""SELECT id, po_type, job_name, status, request_date
-                         FROM po_requests WHERE tech_username=? AND po_type='install'
-                         ORDER BY id DESC LIMIT 50""", (tech[1],))
-            tech_pos[tech[0]] = c.fetchall()
-
+        techs = conn.execute("""SELECT id, username, full_name, email, created_date, last_login, role, tech_type
+                                FROM users WHERE role='technician' AND tech_type IN (?, ?)
+                                ORDER BY full_name COLLATE NOCASE""",
+                             (kind, kind) if kind else ('service', 'install')).fetchall()
+        tech_pos = {t[0]: conn.execute("""SELECT id, po_type, job_name, status, request_date, invoice_cost, client_name
+                                          FROM po_requests WHERE tech_username=? ORDER BY id DESC""", (t[1],)).fetchall()
+                    for t in techs}
+    finally:
         conn.close()
-        return render_template_string(MANAGE_INSTALL_TECHS_TEMPLATE,
-                                      username=session['username'],
-                                      techs=install_techs,
-                                      tech_pos=tech_pos)
-    except Exception as e:
-        return f"<h2>Error loading Install Techs page</h2><p>{str(e)}</p><p><a href='/office_dashboard'>Back to Dashboard</a></p>"
+    return render_template_string(MANAGE_TECHS_TEMPLATE, full_name=session.get('full_name', session['username']),
+                                  kind=kind, techs=techs, tech_pos=tech_pos)
+
 
 @app.route('/add_tech', methods=['POST'])
 def add_tech():
@@ -7432,1310 +7332,8 @@ def extract_invoice_data(text, po_map, known_po=None):
         'invoice_year': invoice_year
     }
 
-MANAGE_TECHS_UNIFIED_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en" class="sx">
-<head>
-    <title>Manage Technicians — The Office App</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #1F3FBF;
-            --brand-dark:    #1F3FBF;
-            --brand-light:   #EEF2FD;
-            --brand-glow:    rgba(31,63,191,.18);
-            --se-green:      #1F3FBF;
-            --se-green-dark: #1F3FBF;
-            --se-bg:         #F7F8FA;
-            --se-border:     #E4E7EC;
-            --se-text:       #101828;
-            --se-muted:      #475467;
-            --bg-page:       #F7F8FA;
-            --bg-card:       #FFFFFF;
-            --border:        #E4E7EC;
-            --text-primary:  #101828;
-            --text-secondary:#475467;
-            --text-muted:    #667085;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
-        .header {
-            background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
-            justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-        }
-        h1 { color: #101828; font-size: 28px; }
-        .btn {
-            padding: 10px 20px; border-radius: 5px; text-decoration: none;
-            font-weight: bold; border: none; cursor: pointer; font-size: 14px;
-        }
-        .btn-secondary { background: #475467; color: white; }
-        .btn-danger { background: #B42318; color: white; }
-        .btn-success { background: #1F3FBF; color: white; }
-        .columns-container {
-            display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-bottom: 20px;
-        }
-        .column {
-            background: white; padding: 20px; border-radius: 10px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-        }
-        .column h2 {
-            padding-bottom: 15px; border-bottom: 3px solid;
-            margin-bottom: 20px; font-size: 22px;
-        }
-        .service-column h2 { color: #1F3FBF; border-color: #1F3FBF; }
-        .install-column h2 { color: #067647; border-color: #067647; }
-        .add-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 25px; padding-bottom: 25px; border-bottom: 2px solid #E4E7EC; }
-        .form-group { display: flex; flex-direction: column; gap: 5px; }
-        .form-group label { font-weight: bold; color: #475467; font-size: 13px; }
-        .form-group input { padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus { outline: none; border-color: #1F3FBF; }
-        .add-form .btn { align-self: flex-start; }
-        .tech-account {
-            background: #F7F8FA; padding: 15px; border-radius: 8px; margin-bottom: 15px;
-            border-left: 4px solid; cursor: pointer; transition: all 0.3s;
-        }
-        .service-column .tech-account { border-left-color: #1F3FBF; }
-        .install-column .tech-account { border-left-color: #067647; }
-        .tech-account:hover { background: #EEF2FD; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
-        .tech-account h4 { font-size: 16px; margin-bottom: 8px; color: #101828; }
-        .tech-info {
-            font-size: 12px; color: #475467; margin-bottom: 5px; display: flex;
-            justify-content: space-between; align-items: center;
-        }
-        .tech-creds {
-            background: white; padding: 10px; border-radius: 4px; margin-top: 8px;
-            font-size: 12px; font-family:ui-monospace,Menlo,Consolas,monospace;
-        }
-        .tech-creds p { margin: 4px 0; }
-        .code { background: #F7F8FA; padding: 2px 6px; border-radius: 3px; }
-        .tech-buttons { display: flex; gap: 8px; margin-top: 10px; }
-        .btn-view { background: #1F3FBF; color: white; padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; flex: 1; }
-        .btn-delete { background: #B42318; color: white; padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; flex: 1; }
-        .modal {
-            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.5); z-index: 1000; overflow-y: auto;
-        }
-        .modal.open { display: block; }
-        .modal-content {
-            background: white; margin: 40px auto; padding: 30px; border-radius: 10px;
-            max-width: 900px; max-height: 80vh; overflow-y: auto;
-        }
-        .modal-header {
-            display: flex; justify-content: space-between; align-items: center;
-            margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #E4E7EC;
-        }
-        .modal-header h2 { color: #101828; }
-        .close-btn { background: #B42318; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
-        .po-list { display: flex; flex-direction: column; gap: 15px; }
-        .po-item {
-            background: #F7F8FA; padding: 15px; border-radius: 8px; border-left: 4px solid var(--se-green, #1F3FBF);
-        }
-        .po-item h4 { color: #101828; margin-bottom: 8px; }
-        .po-meta { font-size: 12px; color: #475467; }
-        .no-pos { text-align: center; color: #667085; padding: 40px 20px; font-style: italic; }
-        @media (max-width: 1024px) {
-            .columns-container { grid-template-columns: 1fr; }
-        }
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    {% call topbar('Technicians', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
-
-    <div class="tech-search">
-        {{ icon('search') }}
-        <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
-        <span class="tech-search-count" id="tech-search-count"></span>
-    </div>
-
-    <div class="columns-container">
-        {# SERVICE TECHNICIANS COLUMN #}
-        <div class="column service-column">
-            <h2>Service Technicians</h2>
-
-            <div class="add-form">
-                <div class="form-group">
-                    <label>Full Name</label>
-                    <input type="text" id="service-name" placeholder="e.g., John Smith">
-                </div>
-                <div class="form-group">
-                    <label>Username</label>
-                    <input type="text" id="service-username" placeholder="e.g., jsmith">
-                </div>
-                <div class="form-group">
-                    <label>Password</label>
-                    <input type="password" id="service-password" placeholder="Password (6+ characters)" autocomplete="new-password">
-                    <button type="button" class="pw-gen" onclick="genPasswordInto('service-password')">Generate readable password</button>
-                </div>
-                <div class="form-group">
-                    <label>Email (Optional)</label>
-                    <input type="email" id="service-email" placeholder="email@example.com">
-                </div>
-                <button onclick="addTech('service')" class="btn btn-success">+ Add Service Tech</button>
-            </div>
-
-            <div>
-                {% if service_techs %}
-                    {% for tech in service_techs %}
-                        <div class="tech-account" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
-                            <h4>{{ tech[2] }}</h4>
-                            <div class="tech-info">
-                                <span>{{ tech_pos[tech[0]]|length }} PO(s)</span>
-                                <span style="color: #667085;">Added: {{ tech[4][:10] }}</span>
-                            </div>
-                            {{ tech_account_block(tech, 'service') }}
-                            <div class="tech-buttons">
-                                <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">View POs</button>
-                                <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">Delete</button>
-                            </div>
-                        </div>
-                    {% endfor %}
-                {% else %}
-                    <p style="color: #667085; text-align: center; padding: 40px;">No service technicians added yet</p>
-                {% endif %}
-            </div>
-        </div>
-
-        {# INSTALL TECHNICIANS COLUMN #}
-        <div class="column install-column">
-            <h2>Install Technicians</h2>
-
-            <div class="add-form">
-                <div class="form-group">
-                    <label>Full Name</label>
-                    <input type="text" id="install-name" placeholder="e.g., Jane Doe">
-                </div>
-                <div class="form-group">
-                    <label>Username</label>
-                    <input type="text" id="install-username" placeholder="e.g., jdoe">
-                </div>
-                <div class="form-group">
-                    <label>Password</label>
-                    <input type="password" id="install-password" placeholder="Password (6+ characters)" autocomplete="new-password">
-                    <button type="button" class="pw-gen" onclick="genPasswordInto('install-password')">Generate readable password</button>
-                </div>
-                <div class="form-group">
-                    <label>Email (Optional)</label>
-                    <input type="email" id="install-email" placeholder="email@example.com">
-                </div>
-                <button onclick="addTech('install')" class="btn btn-success">+ Add Install Tech</button>
-            </div>
-
-            <div>
-                {% if install_techs %}
-                    {% for tech in install_techs %}
-                        <div class="tech-account" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}" onclick="viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">
-                            <h4>{{ tech[2] }}</h4>
-                            <div class="tech-info">
-                                <span>{{ tech_pos[tech[0]]|length }} PO(s)</span>
-                                <span style="color: #667085;">Added: {{ tech[4][:10] }}</span>
-                            </div>
-                            {{ tech_account_block(tech, 'install') }}
-                            <div class="tech-buttons">
-                                <button class="btn-view" onclick="event.stopPropagation(); viewTechPOs({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">View POs</button>
-                                <button class="btn-delete" onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')">Delete</button>
-                            </div>
-                        </div>
-                    {% endfor %}
-                {% else %}
-                    <p style="color: #667085; text-align: center; padding: 40px;">No install technicians added yet</p>
-                {% endif %}
-            </div>
-        </div>
-    </div>
-
-    {# PO MODAL #}
-    <div id="po-modal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 id="modal-title">PO History</h2>
-                <button class="close-btn" onclick="closeTechPOs()">✕ Close</button>
-            </div>
-            <div id="po-list" class="po-list"></div>
-        </div>
-    </div>
-
-    <script>
-        // Store all techs data for modal display
-        const allTechPos = {
-            {% for tech_id, pos in tech_pos.items() %}
-                {{ tech_id }}: {{ pos | tojson }},
-            {% endfor %}
-        };
-
-        function addTech(techType) {
-            const nameInput = document.getElementById(techType + '-name');
-            const usernameInput = document.getElementById(techType + '-username');
-            const passwordInput = document.getElementById(techType + '-password');
-            const emailInput = document.getElementById(techType + '-email');
-
-            const name = nameInput.value.trim();
-            const username = usernameInput.value.trim();
-            const password = passwordInput.value.trim();
-            const email = emailInput.value.trim();
-
-            if (!name || !username || !password) {
-                alert('Please enter: Full Name, Username, and Password');
-                return;
-            }
-
-            fetch('/add_tech', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    full_name: name,
-                    username: username,
-                    password: password,
-                    email: email,
-                    tech_type: techType
-                })
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.success) {
-                    nameInput.value = usernameInput.value = passwordInput.value = emailInput.value = '';
-                    techCreated(data, password);
-                } else {
-                    alert('Error: ' + data.error);
-                }
-            });
-        }
-
-        function deleteTech(userId, techName) {
-            if (!confirm('Delete technician "' + techName + '"? Their PO history will not be deleted.')) return;
-            fetch('/delete_tech', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user_id: userId })
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.success) {
-                    location.reload();
-                } else {
-                    alert('Error: ' + data.error);
-                }
-            });
-        }
-
-        function viewTechPOs(techId, techName) {
-            const modal = document.getElementById('po-modal');
-            const title = document.getElementById('modal-title');
-            const listContainer = document.getElementById('po-list');
-
-            title.textContent = 'PO History: ' + techName;
-
-            const pos = allTechPos[techId] || [];
-            if (pos.length === 0) {
-                listContainer.innerHTML = '<p class="no-pos">No POs submitted yet by this technician</p>';
-            } else {
-                let html = '';
-                pos.forEach(po => {
-                    const poType = po[1] || 'legacy';
-                    const prefix = poType === 'service' ? 'S' : (poType === 'install' ? 'I' : '');
-                    const poNum = prefix ? prefix + '-' + String(po[0]).padStart(5, '0') : po[0];
-
-                    // For Service POs, show client name; otherwise show job name
-                    const displayName = poType === 'service' && po[6] ? po[6] : po[2];
-
-                    let statusColor = '#B54708';
-                    if (po[3] === 'approved') statusColor = '#067647';
-                    else if (po[3] === 'denied') statusColor = '#B42318';
-
-                    html += `
-                        <div class="po-item">
-                            <h4>${poNum} "${displayName}"</h4>
-                            <div class="po-meta">
-                                <p><strong>Status:</strong> <span style="color: ${statusColor}; font-weight: bold;">${po[3]}</span></p>
-                                <p><strong>Date:</strong> ${po[4] ? po[4].substring(0, 10) : 'N/A'}</p>
-                                <p><strong>Type:</strong> ${poType.charAt(0).toUpperCase() + poType.slice(1)}</p>
-                                ${po[5] ? '<p><strong>Cost:</strong> $' + parseFloat(po[5]).toFixed(2) + '</p>' : ''}
-                            </div>
-                        </div>
-                    `;
-                });
-                listContainer.innerHTML = html;
-            }
-
-            modal.classList.add('open');
-        }
-
-        function closeTechPOs() {
-            document.getElementById('po-modal').classList.remove('open');
-        }
-
-        // Close modal when clicking outside
-        window.onclick = function(event) {
-            const modal = document.getElementById('po-modal');
-            if (event.target === modal) {
-                modal.classList.remove('open');
-            }
-        };
-    </script>
-<script>
-function renameUser(id, current) {
-    var name = prompt('New username for ' + current + ' (letters, numbers and . _ - @, no spaces).\\nThey sign in with it from now on - their POs move with them.', current);
-    if (name === null || name.trim() === '' || name.trim() === current) return;
-    var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-    fetch('/office_admin/rename_user', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                        body: JSON.stringify({user_id: id, username: name.trim()})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
-        .catch(function(){ alert('Could not change the username - please try again'); });
-}
-</script>
-</body>
-</html>
-'''
-
-MANAGE_TECHS_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en" class="sx">
-<head>
-    <title>Manage Technicians — The Office App</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #1F3FBF;
-            --brand-dark:    #1F3FBF;
-            --brand-light:   #EEF2FD;
-            --brand-glow:    rgba(31,63,191,.18);
-            --se-green:      #1F3FBF;
-            --se-green-dark: #1F3FBF;
-            --se-bg:         #F7F8FA;
-            --se-border:     #E4E7EC;
-            --se-text:       #101828;
-            --se-muted:      #475467;
-            --bg-page:       #F7F8FA;
-            --bg-card:       #FFFFFF;
-            --border:        #E4E7EC;
-            --text-primary:  #101828;
-            --text-secondary:#475467;
-            --text-muted:    #667085;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
-        .header {
-            background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
-            justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-        }
-        h1 { color: #18329B; font-size: 22px; font-weight: 700; }
-        .btn {
-            padding: 10px 20px; border-radius: 5px; text-decoration: none;
-            font-weight: bold; border: none; cursor: pointer; font-size: 14px;
-        }
-        .btn-secondary { background: #475467; color: white; }
-        .btn-danger { background: #B42318; color: white; }
-        .card {
-            background: white; padding: 20px; border-radius: 10px;
-            margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-        }
-        .tech-type-buttons {
-            display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; margin: 30px 0;
-        }
-        .tech-btn {
-            padding: 30px 40px; border-radius: 10px; text-decoration: none;
-            font-weight: bold; border: none; cursor: pointer; font-size: 18px;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.15); transition: transform 0.2s, box-shadow 0.2s;
-        }
-        .tech-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 15px rgba(0,0,0,0.2); }
-        .btn-service { background: #1F3FBF; color: white; }
-        .btn-install { background: #1F3FBF; color: white; }
-        .icon { font-size: 36px; margin-bottom: 10px; }
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    {% call topbar('Technicians', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
-
-    <div class="card">
-        <h2 style="color: #101828; margin-bottom: 10px; text-align: center;">Manage Technician Teams</h2>
-        <p style="color: #475467; text-align: center; margin-bottom: 20px; font-size: 14px;">Select a team to manage technicians and their POs</p>
-
-        <div class="tech-type-buttons">
-            <a href="{{ url_for('manage_service_techs') }}" class="tech-btn btn-service">
-                <div class="icon">{{ icon('wrench') }}</div>
-                <div>Service Technicians</div>
-                <div style="font-size: 12px; margin-top: 5px;">Manage service techs (S-prefix POs)</div>
-            </a>
-            <a href="{{ url_for('manage_install_techs') }}" class="tech-btn btn-install">
-                <div class="icon">{{ icon('build') }}</div>
-                <div>Install Technicians</div>
-                <div style="font-size: 12px; margin-top: 5px;">Manage install techs (I-prefix POs)</div>
-            </a>
-        </div>
-    </div>
-</body>
-</html>
-'''
-
-MANAGE_SERVICE_TECHS_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en" class="sx">
-<head>
-    <title>Manage Service Technicians</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #1F3FBF;
-            --brand-dark:    #1F3FBF;
-            --brand-light:   #EEF2FD;
-            --brand-glow:    rgba(31,63,191,.18);
-            --se-green:      #1F3FBF;
-            --se-green-dark: #1F3FBF;
-            --se-bg:         #F7F8FA;
-            --se-border:     #E4E7EC;
-            --se-text:       #101828;
-            --se-muted:      #475467;
-            --bg-page:       #F7F8FA;
-            --bg-card:       #FFFFFF;
-            --border:        #E4E7EC;
-            --text-primary:  #101828;
-            --text-secondary:#475467;
-            --text-muted:    #667085;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
-        .header {
-            background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
-            justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-        }
-        h1 { color: #1F3FBF; font-size: 24px; }
-        .btn {
-            padding: 10px 20px; border-radius: 5px; text-decoration: none;
-            font-weight: bold; border: none; cursor: pointer; font-size: 14px;
-        }
-        .btn-secondary { background: #475467; color: white; }
-        .btn-danger { background: #B42318; color: white; }
-        .btn-success { background: #1F3FBF; color: white; }
-        .card {
-            background: white; padding: 20px; border-radius: 10px;
-            margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-        }
-        .tech-card {
-            background: white; border-radius: 10px; margin-bottom: 15px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); overflow: hidden;
-        }
-        .tech-header {
-            background: #1F3FBF; color: white; padding: 15px 20px;
-            display: flex; justify-content: space-between; align-items: center;
-            cursor: pointer;
-        }
-        .tech-header h3 { margin: 0; font-size: 18px; }
-        .tech-body { padding: 20px; display: none; }
-        .tech-body.open { display: block; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
-        th { background: #1F3FBF; color: white; }
-        tr:hover { background: #EEF2FD; }
-        .add-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
-        .form-group { display: flex; flex-direction: column; flex: 1; min-width: 200px; }
-        .form-group label { font-size: 13px; color: #475467; margin-bottom: 5px; }
-        .form-group input { padding: 8px; border: 2px solid #1F3FBF; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus { outline: none; border-color: #18329B; }
-        .no-pos { color: #667085; font-style: italic; padding: 10px 0; }
-        .tech-stats { font-size: 13px; color: rgba(255,255,255,0.85); }
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    {% call topbar('Service Technicians', back=url_for('manage_techs'), back_label='Technicians', signout=True) %}{% endcall %}
-
-    <div class="tech-search">
-        {{ icon('search') }}
-        <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
-        <span class="tech-search-count" id="tech-search-count"></span>
-    </div>
-
-    <div class="card">
-        <h2 style="color: #1F3FBF; margin-bottom: 15px;">Add New Service Technician</h2>
-        <div class="add-form">
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-name">Full Name</label>
-                <input type="text" id="new-tech-name" placeholder="e.g., John Smith" style="min-width: 150px;">
-            </div>
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-username">Username</label>
-                <input type="text" id="new-tech-username" placeholder="e.g., jsmith" style="min-width: 150px;">
-            </div>
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-password">Password</label>
-                <input type="password" id="new-tech-password" placeholder="6+ characters" style="min-width: 150px;" autocomplete="new-password">
-                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">Generate</button>
-            </div>
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-email">Email (Optional)</label>
-                <input type="email" id="new-tech-email" placeholder="email@example.com" style="min-width: 150px;">
-            </div>
-            <button onclick="addTech('service')" class="btn btn-success">+ Add Service Tech</button>
-        </div>
-    </div>
-
-    <div class="card">
-        <h2 style="color: #1F3FBF; margin-bottom: 5px;">Service Technicians ({{ techs|length }})</h2>
-        <p style="color: #475467; margin-bottom: 20px; font-size: 14px;">Click a technician to see their PO history.</p>
-
-        {% if techs %}
-            {% for tech in techs %}
-                <div class="tech-card" id="tech-card-{{ tech[0] }}" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}">
-                    <div class="tech-header" onclick="toggleTech({{ tech[0] }})">
-                        <div>
-                            <h3>{{ tech[2] }}</h3>
-                            <div class="tech-stats">{{ tech_pos[tech[0]]|length }} PO(s) &nbsp;|&nbsp; Added: {{ (tech[4] or '')[:10] }}</div>
-                        </div>
-                        <div style="display: flex; gap: 8px; align-items: center;">
-                            <span id="icon-{{ tech[0] }}">▼</span>
-                            <button onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')"
-                                    class="btn btn-danger" style="padding: 6px 14px; font-size: 13px;">Delete</button>
-                        </div>
-                    </div>
-                    <div style="padding: 0 15px 12px;">{{ tech_account_block(tech, 'service') }}</div>
-                    <div class="tech-body" id="body-{{ tech[0] }}">
-                        {% if tech_pos[tech[0]] %}
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>PO #</th>
-                                        <th>Job</th>
-                                        <th>Status</th>
-                                        <th>Date</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for po in tech_pos[tech[0]] %}
-                                    <tr>
-                                        <td><strong>{{ po[0] }}</strong></td>
-                                        <td>{{ po[2] }}</td>
-                                        <td>
-                                            {% if po[3] == 'approved' %}
-                                                <span style="color: #067647; font-weight: bold;">Approved</span>
-                                            {% elif po[3] == 'denied' %}
-                                                <span style="color: #B42318; font-weight: bold;">Denied</span>
-                                            {% else %}
-                                                <span style="color: #B54708;">{{ po[3]|title }}</span>
-                                            {% endif %}
-                                        </td>
-                                        <td>{{ po[4][:10] if po[4] else 'N/A' }}</td>
-                                    </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        {% else %}
-                            <p class="no-pos">No POs submitted yet for this technician.</p>
-                        {% endif %}
-                    </div>
-                </div>
-            {% endfor %}
-        {% else %}
-            <p style="color: #667085; text-align: center; padding: 40px;">No service technicians added yet. Add one above!</p>
-        {% endif %}
-    </div>
-
-<script>
-    function toggleTech(id) {
-        const body = document.getElementById('body-' + id);
-        const icon = document.getElementById('icon-' + id);
-        if (body.classList.contains('open')) {
-            body.classList.remove('open');
-            icon.textContent = '▼';
-        } else {
-            body.classList.add('open');
-            icon.textContent = '▲';
-        }
-    }
-
-    function addTech(techType) {
-        const name = document.getElementById('new-tech-name').value.trim();
-        const username = document.getElementById('new-tech-username').value.trim();
-        const password = document.getElementById('new-tech-password').value.trim();
-        const email = document.getElementById('new-tech-email').value.trim();
-
-        if (!name || !username || !password) {
-            alert('Please enter: Full Name, Username, and Password');
-            return;
-        }
-
-        fetch('/add_tech', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                full_name: name,
-                username: username,
-                password: password,
-                email: email,
-                tech_type: techType
-            })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                ['new-tech-name', 'new-tech-username', 'new-tech-password', 'new-tech-email'].forEach(function(i){ document.getElementById(i).value = ''; });
-                techCreated(data, password);
-            } else {
-                alert('Error: ' + data.error);
-            }
-        });
-    }
-
-    function deleteTech(id, name) {
-        if (!confirm('Delete technician "' + name + '"? Their PO history will not be deleted.')) return;
-        fetch('/delete_tech', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ user_id: id })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                location.reload();
-            } else {
-                alert('Error: ' + data.error);
-            }
-        });
-    }
-</script>
-<script>
-function renameUser(id, current) {
-    var name = prompt('New username for ' + current + ' (letters, numbers and . _ - @, no spaces).\\nThey sign in with it from now on - their POs move with them.', current);
-    if (name === null || name.trim() === '' || name.trim() === current) return;
-    var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-    fetch('/office_admin/rename_user', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                        body: JSON.stringify({user_id: id, username: name.trim()})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
-        .catch(function(){ alert('Could not change the username - please try again'); });
-}
-</script>
-</body>
-</html>
-'''
-
-MANAGE_INSTALL_TECHS_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en" class="sx">
-<head>
-    <title>Manage Install Technicians</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #1F3FBF;
-            --brand-dark:    #1F3FBF;
-            --brand-light:   #EEF2FD;
-            --brand-glow:    rgba(31,63,191,.18);
-            --se-green:      #1F3FBF;
-            --se-green-dark: #1F3FBF;
-            --se-bg:         #F7F8FA;
-            --se-border:     #E4E7EC;
-            --se-text:       #101828;
-            --se-muted:      #475467;
-            --bg-page:       #F7F8FA;
-            --bg-card:       #FFFFFF;
-            --border:        #E4E7EC;
-            --text-primary:  #101828;
-            --text-secondary:#475467;
-            --text-muted:    #667085;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body { font-family: 'Inter', Arial, sans-serif; font-size: 15px; background: #F7F8FA; padding: 24px; min-height: 100vh; }
-        .header {
-            background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex;
-            justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-        }
-        h1 { color: #067647; font-size: 24px; }
-        .btn {
-            padding: 10px 20px; border-radius: 5px; text-decoration: none;
-            font-weight: bold; border: none; cursor: pointer; font-size: 14px;
-        }
-        .btn-secondary { background: #475467; color: white; }
-        .btn-danger { background: #B42318; color: white; }
-        .btn-success { background: #1F3FBF; color: white; }
-        .card {
-            background: white; padding: 20px; border-radius: 10px;
-            margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-        }
-        .tech-card {
-            background: white; border-radius: 10px; margin-bottom: 15px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08); overflow: hidden;
-        }
-        .tech-header {
-            background: #067647; color: white; padding: 15px 20px;
-            display: flex; justify-content: space-between; align-items: center;
-            cursor: pointer;
-        }
-        .tech-header h3 { margin: 0; font-size: 18px; }
-        .tech-body { padding: 20px; display: none; }
-        .tech-body.open { display: block; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E7EC; }
-        th { background: #067647; color: white; }
-        tr:hover { background: #ECFDF3; }
-        .add-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
-        .form-group { display: flex; flex-direction: column; flex: 1; min-width: 200px; }
-        .form-group label { font-size: 13px; color: #475467; margin-bottom: 5px; }
-        .form-group input { padding: 8px; border: 2px solid #067647; border-radius: 5px; font-size: 14px; }
-        .form-group input:focus { outline: none; border-color: #067647; }
-        .no-pos { color: #667085; font-style: italic; padding: 10px 0; }
-        .tech-stats { font-size: 13px; color: rgba(255,255,255,0.85); }
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    {% call topbar('Install Technicians', back=url_for('manage_techs'), back_label='Technicians', signout=True) %}{% endcall %}
-
-    <div class="tech-search">
-        {{ icon('search') }}
-        <input type="search" id="tech-search" placeholder="Search techs by name or username…" oninput="filterTechs(this.value)" autocomplete="off">
-        <span class="tech-search-count" id="tech-search-count"></span>
-    </div>
-
-    <div class="card">
-        <h2 style="color: #067647; margin-bottom: 15px;">Add New Install Technician</h2>
-        <div class="add-form">
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-name">Full Name</label>
-                <input type="text" id="new-tech-name" placeholder="e.g., Jane Doe" style="min-width: 150px;">
-            </div>
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-username">Username</label>
-                <input type="text" id="new-tech-username" placeholder="e.g., jdoe" style="min-width: 150px;">
-            </div>
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-password">Password</label>
-                <input type="password" id="new-tech-password" placeholder="6+ characters" style="min-width: 150px;" autocomplete="new-password">
-                <button type="button" class="pw-gen" onclick="genPasswordInto('new-tech-password')">Generate</button>
-            </div>
-            <div class="form-group" style="flex: 0 0 auto; width: auto;">
-                <label for="new-tech-email">Email (Optional)</label>
-                <input type="email" id="new-tech-email" placeholder="email@example.com" style="min-width: 150px;">
-            </div>
-            <button onclick="addTech('install')" class="btn btn-success">+ Add Install Tech</button>
-        </div>
-    </div>
-
-    <div class="card">
-        <h2 style="color: #067647; margin-bottom: 5px;">Install Technicians ({{ techs|length }})</h2>
-        <p style="color: #475467; margin-bottom: 20px; font-size: 14px;">Click a technician to see their PO history.</p>
-
-        {% if techs %}
-            {% for tech in techs %}
-                <div class="tech-card" id="tech-card-{{ tech[0] }}" data-search="{{ ((tech[2] or '') ~ ' ' ~ (tech[1] or ''))|lower }}">
-                    <div class="tech-header" onclick="toggleTech({{ tech[0] }})">
-                        <div>
-                            <h3>{{ tech[2] }}</h3>
-                            <div class="tech-stats">{{ tech_pos[tech[0]]|length }} PO(s) &nbsp;|&nbsp; Added: {{ (tech[4] or '')[:10] }}</div>
-                        </div>
-                        <div style="display: flex; gap: 8px; align-items: center;">
-                            <span id="icon-{{ tech[0] }}">▼</span>
-                            <button onclick="event.stopPropagation(); deleteTech({{ tech[0] }}, '{{ tech[2]|replace("'", "\\'") }}')"
-                                    class="btn btn-danger" style="padding: 6px 14px; font-size: 13px;">Delete</button>
-                        </div>
-                    </div>
-                    <div style="padding: 0 15px 12px;">{{ tech_account_block(tech, 'install') }}</div>
-                    <div class="tech-body" id="body-{{ tech[0] }}">
-                        {% if tech_pos[tech[0]] %}
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>PO #</th>
-                                        <th>Job</th>
-                                        <th>Status</th>
-                                        <th>Date</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for po in tech_pos[tech[0]] %}
-                                    <tr>
-                                        <td><strong>{{ po[0] }}</strong></td>
-                                        <td>{{ po[2] }}</td>
-                                        <td>
-                                            {% if po[3] == 'approved' %}
-                                                <span style="color: #067647; font-weight: bold;">Approved</span>
-                                            {% elif po[3] == 'denied' %}
-                                                <span style="color: #B42318; font-weight: bold;">Denied</span>
-                                            {% else %}
-                                                <span style="color: #B54708;">{{ po[3]|title }}</span>
-                                            {% endif %}
-                                        </td>
-                                        <td>{{ po[4][:10] if po[4] else 'N/A' }}</td>
-                                    </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        {% else %}
-                            <p class="no-pos">No POs submitted yet for this technician.</p>
-                        {% endif %}
-                    </div>
-                </div>
-            {% endfor %}
-        {% else %}
-            <p style="color: #667085; text-align: center; padding: 40px;">No install technicians added yet. Add one above!</p>
-        {% endif %}
-    </div>
-
-<script>
-    function toggleTech(id) {
-        const body = document.getElementById('body-' + id);
-        const icon = document.getElementById('icon-' + id);
-        if (body.classList.contains('open')) {
-            body.classList.remove('open');
-            icon.textContent = '▼';
-        } else {
-            body.classList.add('open');
-            icon.textContent = '▲';
-        }
-    }
-
-    function addTech(techType) {
-        const name = document.getElementById('new-tech-name').value.trim();
-        const username = document.getElementById('new-tech-username').value.trim();
-        const password = document.getElementById('new-tech-password').value.trim();
-        const email = document.getElementById('new-tech-email').value.trim();
-
-        if (!name || !username || !password) {
-            alert('Please enter: Full Name, Username, and Password');
-            return;
-        }
-
-        fetch('/add_tech', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                full_name: name,
-                username: username,
-                password: password,
-                email: email,
-                tech_type: techType
-            })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                ['new-tech-name', 'new-tech-username', 'new-tech-password', 'new-tech-email'].forEach(function(i){ document.getElementById(i).value = ''; });
-                techCreated(data, password);
-            } else {
-                alert('Error: ' + data.error);
-            }
-        });
-    }
-
-    function deleteTech(id, name) {
-        if (!confirm('Delete technician "' + name + '"? Their PO history will not be deleted.')) return;
-        fetch('/delete_tech', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ user_id: id })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                location.reload();
-            } else {
-                alert('Error: ' + data.error);
-            }
-        });
-    }
-</script>
-<script>
-function renameUser(id, current) {
-    var name = prompt('New username for ' + current + ' (letters, numbers and . _ - @, no spaces).\\nThey sign in with it from now on - their POs move with them.', current);
-    if (name === null || name.trim() === '' || name.trim() === current) return;
-    var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-    fetch('/office_admin/rename_user', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                        body: JSON.stringify({user_id: id, username: name.trim()})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
-        .catch(function(){ alert('Could not change the username - please try again'); });
-}
-</script>
-</body>
-</html>
-'''
-
-# Shared by the three Manage Techs pages: account details styles, the welcome /
-# reset-login modal, the readable password generator and the search filter.
-TECH_ACCOUNT_KIT = r'''<style>
-    .acct-box { background: #fff; border: 1px solid #E4E7EC; border-radius: 8px; padding: 10px 12px; margin-top: 8px; font-size: 13px; font-family: 'Inter', Arial, sans-serif; cursor: default; }
-    .acct-row { display: flex; gap: 10px; align-items: center; padding: 3px 0; flex-wrap: wrap; }
-    .acct-k { color: #475467; font-weight: 600; min-width: 78px; }
-    .acct-v { color: #101828; word-break: break-all; }
-    .acct-code { background: #F7F8FA; padding: 2px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
-    .acct-muted { color: #667085; font-style: italic; }
-    .acct-never { color: #B54708; font-weight: 600; }
-    .acct-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-    .acct-btn { padding: 4px 10px; font-size: 12px; border: 1px solid #D0D5DD; border-radius: 6px; background: #fff; cursor: pointer; font-family: inherit; }
-    .acct-btn:hover { background: #EEF2FD; border-color: #1F3FBF; }
-    .acct-btn:disabled { opacity: .6; cursor: wait; }
-    .tech-search { display: flex; gap: 10px; align-items: center; background: #fff; padding: 12px 16px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
-    .tech-search input { flex: 1; padding: 10px 12px; border: 2px solid #E4E7EC; border-radius: 8px; font-size: 15px; font-family: inherit; }
-    .tech-search input:focus { outline: none; border-color: #1F3FBF; }
-    .tech-search-count { color: #475467; font-size: 13px; white-space: nowrap; }
-    .pw-gen { padding: 6px 10px; font-size: 12px; border: 1px solid #D0D5DD; border-radius: 6px; background: #fff; cursor: pointer; align-self: flex-start; }
-    #acct-modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 2000; overflow-y: auto; padding: 20px; font-family: 'Inter', Arial, sans-serif; }
-    #acct-modal.open { display: block; }
-    #acct-modal .am-card { background: #fff; max-width: 620px; margin: 30px auto; border-radius: 12px; padding: 24px; box-shadow: 0 12px 32px rgba(0,0,0,.2); }
-    #acct-modal h2 { font-size: 20px; color: #101828; margin-bottom: 4px; }
-    #acct-modal .am-sub { color: #475467; font-size: 14px; margin-bottom: 16px; }
-    #acct-modal .am-field { margin-bottom: 12px; }
-    #acct-modal .am-field label { display: block; font-size: 12px; font-weight: 700; color: #475467; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
-    #acct-modal .am-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    #acct-modal .am-big { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; background: #F7F8FA; padding: 6px 12px; border-radius: 6px; }
-    #acct-modal input[type=text] { flex: 1; min-width: 180px; padding: 8px 10px; font-size: 18px; font-family: ui-monospace, Menlo, Consolas, monospace; border: 2px solid #D0D5DD; border-radius: 6px; }
-    #acct-modal textarea { width: 100%; height: 230px; padding: 10px; border: 1px solid #D0D5DD; border-radius: 6px; font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
-    #acct-modal .am-btn { padding: 9px 16px; border-radius: 6px; border: none; font-weight: 700; font-size: 14px; cursor: pointer; font-family: inherit; }
-    #acct-modal .am-primary { background: #1F3FBF; color: #fff; }
-    #acct-modal .am-green { background: #1F3FBF; color: #fff; }
-    #acct-modal .am-plain { background: #E4E7EC; color: #101828; }
-    #acct-modal .am-btn:disabled { opacity: .55; cursor: not-allowed; }
-    #acct-modal .am-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
-    #acct-modal .am-status { margin-top: 10px; font-size: 14px; min-height: 20px; }
-    #acct-modal .am-ok { color: #067647; }
-    #acct-modal .am-err { color: #B42318; }
-    #acct-modal .am-note { font-size: 12px; color: #475467; margin-top: 6px; }
-</style>
-
-<div id="acct-modal" onclick="if (event.target === this) closeAcctModal()">
-  <div class="am-card">
-    <h2 id="am-title">Login details</h2>
-    <div class="am-sub" id="am-sub"></div>
-    <div class="am-field">
-      <label>Username</label>
-      <div class="am-line"><span class="am-big" id="am-username"></span></div>
-    </div>
-    <div class="am-field" id="am-pw-edit">
-      <label for="am-password">New password</label>
-      <div class="am-line">
-        <input type="text" id="am-password" autocomplete="off" spellcheck="false">
-        <button type="button" class="am-btn am-plain" onclick="document.getElementById('am-password').value = makeTempPassword()">Generate</button>
-        <button type="button" class="am-btn am-primary" id="am-save" onclick="saveAcctPassword()">Save password</button>
-      </div>
-      <div class="am-note">Saved securely (hashed). It can't be looked up later, so copy the welcome message now.</div>
-    </div>
-    <div class="am-field" id="am-pw-show" style="display:none">
-      <label>Password</label>
-      <div class="am-line"><span class="am-big" id="am-password-shown"></span></div>
-    </div>
-    <div class="am-field" id="am-msg-wrap" style="display:none">
-      <label for="am-message">Welcome message</label>
-      <textarea id="am-message" readonly></textarea>
-    </div>
-    <div class="am-buttons">
-      <button type="button" class="am-btn am-green" id="am-copy" onclick="copyWelcome()" style="display:none">Copy Welcome Email</button>
-      <button type="button" class="am-btn am-primary" id="am-link" onclick="sendSetupLink(acctCurrent.id, this)" style="display:none">Send Password Setup Link</button>
-      <button type="button" class="am-btn am-plain" onclick="closeAcctModal()">Done</button>
-    </div>
-    <div class="am-note" id="am-link-note" style="display:none"></div>
-    <div class="am-status" id="am-status"></div>
-  </div>
-</div>
-
-<script>
-var ACCT_APP_URL = '__APP_URL__';
-var acctCurrent = null;
-var acctReloadOnClose = false;
-
-function acctCsrf() {
-    return (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-}
-function acctInfo(id) {
-    var el = document.querySelector('[data-acct-id="' + id + '"]');
-    return el ? JSON.parse(el.getAttribute('data-acct')) : null;
-}
-function makeTempPassword() {
-    var words = ['Blue','Pump','Lake','Sun','Pine','Rock','Wave','Bird','Tree','Gold','Fish','Leaf','Moon','Star','Palm','Reef',
-                 'Bear','Wolf','Hawk','Rain','Snow','Sand','Corn','Mint','Plum','Lime','Kite','Boat','Dock','Bell','Lamp','Road'];
-    var r = new Uint32Array(3);
-    (window.crypto || window.msCrypto).getRandomValues(r);
-    return words[r[0] % words.length] + '-' + words[r[1] % words.length] + '-' + (100 + r[2] % 900);
-}
-function genPasswordInto(inputId) {
-    var el = document.getElementById(inputId);
-    el.type = 'text';
-    el.value = makeTempPassword();
-}
-function welcomeText(a, password) {
-    var first = (a.name || a.username || '').split(' ')[0];
-    return 'Subject: Your Office App login\n\n' +
-        'Hi ' + first + ',\n\n' +
-        'Your Office App account is ready. Here are your login details:\n\n' +
-        'App link: ' + ACCT_APP_URL + '\n' +
-        'Username: ' + a.username + '\n' +
-        'Password: ' + password + '\n\n' +
-        'Add the app to your home screen so it opens like a regular app:\n\n' +
-        'iPhone (Safari):\n' +
-        '  1. Open ' + ACCT_APP_URL + ' in Safari.\n' +
-        '  2. Tap the Share button (square with an arrow).\n' +
-        '  3. Tap "Add to Home Screen", then "Add".\n\n' +
-        'Android (Chrome):\n' +
-        '  1. Open ' + ACCT_APP_URL + ' in Chrome.\n' +
-        '  2. Tap the menu (three dots, top right).\n' +
-        '  3. Tap "Add to Home screen" (or "Install app"), then "Add".\n\n' +
-        'Sign in with the username and password above. If you have any trouble, just let the office know.\n\n' +
-        'Thanks!';
-}
-function acctStatus(text, ok) {
-    var el = document.getElementById('am-status');
-    el.textContent = text || '';
-    el.className = 'am-status ' + (ok ? 'am-ok' : 'am-err');
-}
-function showWelcome(password) {
-    document.getElementById('am-pw-edit').style.display = 'none';
-    document.getElementById('am-pw-show').style.display = '';
-    document.getElementById('am-password-shown').textContent = password;
-    document.getElementById('am-message').value = welcomeText(acctCurrent, password);
-    document.getElementById('am-msg-wrap').style.display = '';
-    document.getElementById('am-copy').style.display = '';
-}
-function openAcctModal(a, mode, password) {
-    acctCurrent = a;
-    document.getElementById('am-username').textContent = a.username;
-    document.getElementById('am-status').textContent = '';
-    document.getElementById('am-msg-wrap').style.display = 'none';
-    document.getElementById('am-copy').style.display = 'none';
-    document.getElementById('am-link').style.display = a.email ? '' : 'none';
-    var note = document.getElementById('am-link-note');
-    note.style.display = a.email ? '' : 'none';
-    note.textContent = a.email ? ('Or email ' + a.email + ' a one-time link to choose their own password (valid 24 hours).') : '';
-    if (mode === 'new') {
-        document.getElementById('am-title').textContent = '✅ ' + a.name + ' is set up';
-        document.getElementById('am-sub').textContent = 'Send them their login now - the password is not shown again after you close this.';
-        showWelcome(password);
-    } else {
-        document.getElementById('am-title').textContent = 'Reset login for ' + a.name;
-        document.getElementById('am-sub').textContent = 'Pick a new password and save it, then copy the welcome message to send them.';
-        document.getElementById('am-pw-edit').style.display = '';
-        document.getElementById('am-pw-show').style.display = 'none';
-        document.getElementById('am-password').value = makeTempPassword();
-        document.getElementById('am-save').disabled = false;
-    }
-    document.getElementById('acct-modal').classList.add('open');
-}
-function closeAcctModal() {
-    document.getElementById('acct-modal').classList.remove('open');
-    if (acctReloadOnClose) location.reload();
-}
-function resetTechPassword(id) {
-    var a = acctInfo(id);
-    if (a) openAcctModal(a, 'reset');
-}
-function saveAcctPassword() {
-    var pw = document.getElementById('am-password').value.trim();
-    if (pw.length < 6) { acctStatus('Password must be at least 6 characters', false); return; }
-    var btn = document.getElementById('am-save');
-    btn.disabled = true;
-    fetch('/reset_tech_password', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': acctCsrf()},
-                                   body: JSON.stringify({tech_id: acctCurrent.id, password: pw})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){
-            if (j.success) { acctStatus('✓ ' + j.message + '. Now copy the welcome message.', true); showWelcome(pw); }
-            else { btn.disabled = false; acctStatus('Could not reset: ' + j.error, false); }
-        })
-        .catch(function(){ btn.disabled = false; acctStatus('Could not reset the password - please try again', false); });
-}
-function copyWelcome() {
-    var ta = document.getElementById('am-message');
-    var done = function(){ acctStatus('✓ Welcome message copied - paste it into a text or email.', true); };
-    if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(ta.value).then(done, function(){ ta.select(); document.execCommand('copy'); done(); });
-    } else {
-        ta.removeAttribute('readonly'); ta.select(); document.execCommand('copy'); ta.setAttribute('readonly', ''); done();
-    }
-}
-function sendSetupLink(id, btn) {
-    var a = acctInfo(id) || acctCurrent;
-    if (!a || !a.email) { alert('This tech has no email on file.'); return; }
-    if (!confirm('Email ' + a.email + ' a link to set their own password? The link works once and expires in 24 hours.')) return;
-    if (btn) btn.disabled = true;
-    fetch('/send_tech_setup_link', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': acctCsrf()},
-                                    body: JSON.stringify({tech_id: a.id})})
-        .then(function(r){ return r.json(); })
-        .then(function(j){
-            if (btn) btn.disabled = false;
-            var open = document.getElementById('acct-modal').classList.contains('open');
-            if (open) acctStatus(j.success ? '✓ ' + j.message : ('Could not send: ' + j.error), j.success);
-            else alert(j.success ? j.message : ('Could not send: ' + j.error));
-        })
-        .catch(function(){ if (btn) btn.disabled = false; alert('Could not send the link - please try again'); });
-}
-// Called by the Add Tech forms once the account exists.
-function techCreated(data, password) {
-    acctReloadOnClose = true;
-    openAcctModal({id: data.tech_id, username: data.username, name: data.full_name, email: data.email || ''}, 'new', password);
-}
-function filterTechs(q) {
-    q = (q || '').trim().toLowerCase();
-    var cards = document.querySelectorAll('[data-search]');
-    var shown = 0;
-    cards.forEach(function(c){
-        var hit = !q || c.getAttribute('data-search').indexOf(q) !== -1;
-        c.style.display = hit ? '' : 'none';
-        if (hit) shown++;
-    });
-    var count = document.getElementById('tech-search-count');
-    if (count) count.textContent = q ? (shown + ' of ' + cards.length + ' shown') : (cards.length + ' techs');
-}
-document.addEventListener('DOMContentLoaded', function(){ filterTechs(''); });
-document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('acct-modal').classList.contains('open')) closeAcctModal(); });
-</script>
-'''.replace('__APP_URL__', OFFICE_APP_URL)
-MANAGE_TECHS_UNIFIED_TEMPLATE = MANAGE_TECHS_UNIFIED_TEMPLATE.replace('</body>', TECH_ACCOUNT_KIT + '</body>')
-MANAGE_SERVICE_TECHS_TEMPLATE = MANAGE_SERVICE_TECHS_TEMPLATE.replace('</body>', TECH_ACCOUNT_KIT + '</body>')
-MANAGE_INSTALL_TECHS_TEMPLATE = MANAGE_INSTALL_TECHS_TEMPLATE.replace('</body>', TECH_ACCOUNT_KIT + '</body>')
+MANAGE_TECHS_TEMPLATE = techs_template(OFFICE_APP_URL)
+MANAGE_OFFICE_ADMINS_TEMPLATE = office_accounts_template(OFFICE_APP_URL)
 
 JOB_MANAGEMENT_TEMPLATE = '''
 <!DOCTYPE html>
@@ -9320,21 +7918,8 @@ JOB_MANAGEMENT_TEMPLATE = '''
 '''
 DASHBOARD_MENU_TEMPLATE = '''
 {%- set icons = {
-  'clip':'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a1.500 1.500 0 0 1 1.500-1.500h3A1.500 1.500 0 0 1 15 4v1.500H9zM9 11h6M9 15.500h4"/>',
-  'mic':'<rect x="9" y="2.500" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.500"/>',
-  'homes':'<path d="m3 11 7-6 7 6v9H3zM8 20v-5h4v5M17 20h4v-8l-4.500-3.800"/>',
-  'build':'<path d="M3 21h18M6 21V4h9v17M15 10h4v11M9.500 8h2M9.500 12h2M9.500 16h2"/>',
-  'pump':'<path d="M12 3s6 6.500 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11z"/><path d="M9.500 14.500A2.500 2.500 0 0 0 12 17"/>',
-  'chart':'<path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/>',
-  'sun':'<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/>',
-  'users':'<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.500 2.900-5.500 6.500-5.500s6.500 2 6.500 5.500M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.900c2.100.7 3.500 2.400 3.500 5.100"/>',
   'user':'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.600-6.500 8-6.500s8 2.500 8 6.500"/>',
-  'gear':'<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
   'lock':'<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',
-  'data':'<ellipse cx="12" cy="5.500" rx="7.500" ry="3"/><path d="M4.500 5.500v13c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3v-13M4.500 12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3"/>',
-  'tool':'<path d="M14.500 6.500a4.500 4.500 0 0 1 5.800-1.200l-3 3 .2 2 2 .2 2-2A4.500 4.500 0 0 1 15 13l-7 7.500a2.500 2.500 0 0 1-3.500-3.500L12 10a4.500 4.500 0 0 1 2.500-3.500z"/>',
-  'bill':'<path d="M5 3v18l2.500-1.500L10 21l2-1.500 2 1.500 2.500-1.500L19 21V3zM9 8h6M9 12h6"/>',
-  'cal':'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9.500h18M8 2v4M16 2v4"/>',
   'find':'<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
   'out':'<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
   'clock':'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/>',
@@ -9385,23 +7970,24 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         /* content */
         .content{max-width:1168px;width:100%;margin:0 auto;padding:36px 28px 56px;}
-        .page-head{margin-bottom:32px;}
+        .page-head{margin-bottom:32px;padding:28px 32px;border-radius:16px;color:#fff;box-shadow:0 10px 26px -12px rgba(14,18,80,.55);
+            background:radial-gradient(circle at 88% -30%,rgba(110,140,255,.55),transparent 55%),linear-gradient(120deg,#0E1250,#1F3FBF);}
         .page-head h1{font-size:24px;font-weight:600;letter-spacing:-.5px;line-height:1.3;}
-        .page-head p{color:var(--ink2);margin-top:4px;}
+        .page-head p{color:#C9D3FA;margin-top:4px;}
         .flash{background:#ECFDF3;border:1px solid #ABEFC6;color:#067647;border-radius:10px;padding:12px 16px;margin-bottom:24px;font-weight:500;}
         .section{margin-bottom:32px;}
         .section-head{margin-bottom:12px;}
         .section-head h2{font-size:15px;font-weight:600;letter-spacing:-.1px;}
         .cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;}
 
-        .app-card{display:flex;align-items:flex-start;gap:14px;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--sh);text-decoration:none;color:inherit;
+        .app-card{display:flex;align-items:flex-start;gap:16px;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--sh);text-decoration:none;color:inherit;
             transition:border-color .15s,box-shadow .15s;position:relative;cursor:pointer;}
-        .app-card:hover{border-color:#98A2B3;box-shadow:0 4px 12px -2px rgba(16,24,40,.08);}
-        .card-icon-wrap{width:40px;height:40px;border-radius:8px;background:var(--brand-l);color:var(--brand);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-        .card-icon-wrap .i{width:20px;height:20px;}
+        .app-card:hover{border-color:#B7C4F5;box-shadow:0 10px 24px -8px rgba(31,63,191,.22);}
+        .app-ico{width:60px;height:60px;border-radius:14px;flex-shrink:0;box-shadow:0 4px 10px -3px rgba(16,24,40,.28);transition:transform .15s;}
+        .app-card:hover .app-ico{transform:scale(1.05);}
         .card-body{flex:1;min-width:0;}
         .card-title{font-size:15px;font-weight:600;letter-spacing:-.1px;padding-right:20px;margin-bottom:2px;}
-        .card-desc{color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+        .card-desc{color:var(--ink2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
         .card-cta{position:absolute;right:18px;top:24px;background:none;border:0;font-size:0;color:#98A2B3;pointer-events:none;}
         .card-cta::after{content:'';display:block;width:7px;height:7px;border:solid currentColor;border-width:1.75px 1.75px 0 0;transform:rotate(45deg);}
         .app-card:hover .card-cta{color:var(--brand);}
@@ -9410,8 +7996,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         #recent-grid .app-card{align-items:center;padding:12px 16px;}
         #recent-grid .card-desc{display:none;}
         #recent-grid .card-title{margin:0;}
-        #recent-grid .card-icon-wrap{width:32px;height:32px;border-radius:7px;}
-        #recent-grid .card-icon-wrap .i{width:17px;height:17px;}
+        #recent-grid .app-ico{width:42px;height:42px;border-radius:10px;}
         #recent-grid .card-cta{top:calc(50% - 4px);}
 
         /* coming soon */
@@ -9429,7 +8014,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         .soon-badge{display:inline-block;font-size:12px;font-weight:500;letter-spacing:0;background:#F2F4F7;color:#344054;padding:0 8px;border-radius:6px;margin-left:4px;}
         .app-card.card-disabled{cursor:default;background:#F9FAFB;}
         .app-card.card-disabled:hover{box-shadow:none;border-color:var(--line);}
-        .card-disabled .card-icon-wrap{background:#EAECF0;color:var(--mute);}
+        .card-disabled .app-ico{opacity:.75;box-shadow:none;}
         .card-disabled .card-cta{display:none;}
         .no-results{display:none;text-align:center;color:var(--mute);padding:32px;background:#fff;border:1px solid var(--line);border-radius:10px;}
         .hidden{display:none !important;}
@@ -9446,7 +8031,8 @@ DASHBOARD_MENU_TEMPLATE = '''
             .lang-btn{padding:0 8px;}
             .user-btn{padding:4px;}
             .content{padding:24px 16px 40px;}
-            .page-head{margin-bottom:24px;}
+            .page-head{margin-bottom:24px;padding:20px;}
+            .app-ico{width:54px;height:54px;}
             .section{margin-bottom:28px;}
             .cards-grid{gap:12px;}
             .app-card{padding:16px;}
@@ -9505,7 +8091,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         <div class="cards-grid">
         {% if role != 'property_manager' %}
         <a class="app-card" data-app="po" href="{% if role=='technician' %}{{ url_for('tech_dashboard') }}{% elif role=='admin' %}{{ url_for('admin_dashboard') }}{% else %}{{ url_for('office_dashboard') }}{% endif %}">
-            <div class="card-icon-wrap">{{ I('clip') }}</div>
+            {{ app_icon('po') }}
             <div class="card-body"><div class="card-title" data-i18n="po_title">PO Requests</div>
             <div class="card-desc" data-i18n="po_desc">Submit and manage purchase orders, track invoices, and monitor project costs in real time.</div></div>
             <button class="card-cta" data-i18n="po_cta">Open PO App →</button>
@@ -9514,7 +8100,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if quotes_ok %}
         <a class="app-card" data-app="quotes" href="{{ url_for('quotes.page') }}">
-            <div class="card-icon-wrap">{{ I('mic') }}</div>
+            {{ app_icon('quotes') }}
             <div class="card-body"><div class="card-title" data-i18n="quotes_title">Quotes</div>
             <div class="card-desc" data-i18n="quotes_desc">Say what the job needs and Quote Processor drafts the quote in Jobber. Review it, show the client, send it or mark it approved.</div></div>
             <button class="card-cta" data-i18n="quotes_cta">Open Quotes →</button>
@@ -9523,7 +8109,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role != 'property_manager' %}
         <a class="app-card" data-app="community" href="{{ url_for('community_billing') }}">
-            <div class="card-icon-wrap">{{ I('homes') }}</div>
+            {{ app_icon('community') }}
             <div class="card-body"><div class="card-title" data-i18n="cm_title">Community Maintenance</div>
             <div class="card-desc" data-i18n="cm_desc">Enter and review equipment installation data, billing, and community records.</div></div>
             <button class="card-cta" data-i18n="cm_cta">Open Community →</button>
@@ -9532,7 +8118,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role == 'technician' and tech_type == 'install' %}
         <a class="app-card" data-app="installation" href="{{ url_for('installation') }}">
-            <div class="card-icon-wrap">{{ I('build') }}</div>
+            {{ app_icon('installation') }}
             <div class="card-body"><div class="card-title">Installation</div>
             <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
             <button class="card-cta">Open Installation →</button>
@@ -9541,7 +8127,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if pumps_ok %}
         <a class="app-card" data-app="pumps" href="{{ url_for('pumps.page') }}">
-            <div class="card-icon-wrap">{{ I('pump') }}</div>
+            {{ app_icon('pumps') }}
             <div class="card-body"><div class="card-title">Pumps</div>
             <div class="card-desc">Every pump, diver, filter and SCADA job from request to invoice: Wettech quotes and bills checked against each other, reports rebranded, SCADA renewals tracked.</div></div>
             <button class="card-cta">Open Pumps →</button>
@@ -9557,7 +8143,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if cashflow_ok %}
         <a class="app-card" data-app="cashflow" href="{{ url_for('cashflow_app') }}">
-            <div class="card-icon-wrap">{{ I('chart') }}</div>
+            {{ app_icon('cashflow') }}
             <div class="card-body"><div class="card-title">Cash Flow &amp; AR</div>
             <div class="card-desc">What we're owed and when it will really arrive, who to call about late invoices, and a week-by-week cash forecast.</div></div>
             <button class="card-cta">Open Cash Flow →</button>
@@ -9566,7 +8152,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role in ('admin', 'office') %}
         <a class="app-card" data-app="snowbirds" href="{{ url_for('snowbirds_app') }}">
-            <div class="card-icon-wrap">{{ I('sun') }}</div>
+            {{ app_icon('snowbirds') }}
             <div class="card-body"><div class="card-title">Snowbirds</div>
             <div class="card-desc">Forecast when snowbirds return to Naples, find clients with a home up north, and time discounted quote resends to their return.</div></div>
             <button class="card-cta">Open Snowbirds →</button>
@@ -9581,7 +8167,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         <div class="cards-grid">
         {% if hr_ok %}
         <a class="app-card" data-app="hr" href="{{ url_for('hr.page') }}">
-            <div class="card-icon-wrap">{{ I('users') }}</div>
+            {{ app_icon('hr') }}
             <div class="card-body"><div class="card-title" data-i18n="hr_title">HR</div>
             <div class="card-desc" data-i18n="{{ 'hr_desc_admin' if hr_admin_ok else 'hr_desc' }}">{% if hr_admin_ok %}Employee records, time-off approvals, onboarding, documents, certifications and HR requests.{% else %}Request time off, see your balances, update your details and emergency contact, read company policies and ask HR.{% endif %}</div></div>
             <button class="card-cta" data-i18n="hr_cta">Open HR →</button>
@@ -9590,7 +8176,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
         {% if role == 'office' %}
         <a class="app-card" data-app="admin" href="{{ url_for('office_admin') }}">
-            <div class="card-icon-wrap">{{ I('gear') }}</div>
+            {{ app_icon('admin') }}
             <div class="card-body"><div class="card-title" data-i18n="admin_title">Admin Panel</div>
             <div class="card-desc" data-i18n="admin_desc">Manage technician accounts, reset passwords, and configure system settings.</div></div>
             <button class="card-cta" data-i18n="admin_cta">Open Admin →</button>
@@ -9598,7 +8184,7 @@ DASHBOARD_MENU_TEMPLATE = '''
         {% endif %}
 
         <a class="app-card" data-app="password" href="{{ url_for('account_password') }}">
-            <div class="card-icon-wrap">{{ I('lock') }}</div>
+            {{ app_icon('password') }}
             <div class="card-body"><div class="card-title" data-i18n="pw_title">My password</div>
             <div class="card-desc" data-i18n="pw_desc">Change the password you use to sign in.</div></div>
             <button class="card-cta">→</button>
@@ -9620,7 +8206,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if filemaker_ok %}
             <a class="app-card" data-app="filemaker" href="{{ url_for('filemaker.page') }}">
-                <div class="card-icon-wrap">{{ I('data') }}</div>
+                {{ app_icon('filemaker') }}
                 <div class="card-body"><div class="card-title">FileMaker <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Build your own database apps: tables, relationships, layouts, scripts, finds, reports and charts, shared live with the office. An independent recreation of FileMaker Pro.</div></div>
                 <button class="card-cta">Open FileMaker →</button>
@@ -9629,14 +8215,14 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if role == 'office' %}
             <a class="app-card" data-app="installation-office" href="{{ url_for('installation') }}">
-                <div class="card-icon-wrap">{{ I('build') }}</div>
+                {{ app_icon('installation') }}
                 <div class="card-body"><div class="card-title">Installation <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Manage install jobs, site plans, crew scheduling, daily logs, and job costing all in one place.</div></div>
                 <button class="card-cta">Open Installation →</button>
             </a>
 
             <div class="app-card card-disabled" aria-disabled="true">
-                <div class="card-icon-wrap">{{ I('tool') }}</div>
+                {{ app_icon('workorders') }}
                 <div class="card-body"><div class="card-title">Work Orders <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Community work orders from the inbox: forwarded to the techs, listed on the Jobber work order visit, tech notes cleaned up, quotes started and the manager kept up to date.</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
@@ -9645,7 +8231,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if vendor_invoices_ok %}
             <a class="app-card" data-app="vendor-invoices" href="{{ url_for('vendor_invoices.page') }}">
-                <div class="card-icon-wrap">{{ I('bill') }}</div>
+                {{ app_icon('vendorinvoices') }}
                 <div class="card-body"><div class="card-title">Vendor Invoices <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">The vendor invoice sheet for every non-pump sub contractor: invoices from PO@ waiting to be entered, each one linked to its Jobber invoice, and Christian emailed when it's paid or when an invoice never gets entered.</div></div>
                 <button class="card-cta">Open Vendor Invoices →</button>
@@ -9654,7 +8240,7 @@ DASHBOARD_MENU_TEMPLATE = '''
 
             {% if timeoff_ok %}
             <div class="app-card card-disabled" aria-disabled="true">
-                <div class="card-icon-wrap">{{ I('cal') }}</div>
+                {{ app_icon('timeoff') }}
                 <div class="card-body"><div class="card-title">Time-Off Log <span class="soon-badge">Coming Soon</span></div>
                 <div class="card-desc">Approve or deny technician time-off requests, see sick call-outs, and check who's off on any day. (Time off now lives in HR.)</div></div>
                 <button class="card-cta" type="button" disabled>Not available yet</button>
@@ -9734,601 +8320,6 @@ applyLang(lang); refreshSections(); drawRecent();
 </body>
 </html>
 '''
-OFFICE_ADMIN_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en" class="sx">
-<head>
-    <title>Office Administrator - Account Management</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #1F3FBF;
-            --brand-dark:    #1F3FBF;
-            --brand-light:   #EEF2FD;
-            --brand-glow:    rgba(31,63,191,.18);
-            --se-green:      #1F3FBF;
-            --se-green-dark: #1F3FBF;
-            --se-bg:         #F7F8FA;
-            --se-border:     #E4E7EC;
-            --se-text:       #101828;
-            --se-muted:      #475467;
-            --bg-page:       #F7F8FA;
-            --bg-card:       #FFFFFF;
-            --border:        #E4E7EC;
-            --text-primary:  #101828;
-            --text-secondary:#475467;
-            --text-muted:    #667085;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body {
-            font-family: 'Inter', Arial, sans-serif;
-            background: #F7F8FA;
-            padding: 20px;
-        }
-        .header {
-            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
-            color: white;
-            padding: 20px;
-            border-radius: 10px;
-            margin-bottom: 30px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 15px;
-        }
-        .header h1 {
-            font-size: 28px;
-        }
-        .header-buttons {
-            display: flex;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-        .btn {
-            padding: 10px 20px;
-            border: none;
-            border-radius: 5px;
-            text-decoration: none;
-            font-weight: bold;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: inline-block;
-            text-align: center;
-        }
-        .btn-primary {
-            background: #1F3FBF;
-            color: white;
-        }
-        .btn-primary:hover {
-            background: #1F3FBF;
-        }
-        .btn-secondary {
-            background: rgba(255,255,255,0.2);
-            color: white;
-            border: 2px solid white;
-        }
-        .btn-secondary:hover {
-            background: rgba(255,255,255,0.3);
-        }
-        .btn-danger {
-            background: #B42318;
-            color: white;
-        }
-        .btn-danger:hover {
-            background: #B42318;
-        }
-        .container {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 20px;
-            max-width: 1200px;
-            margin: 0 auto;
-        }
-        .card {
-            background: white;
-            border-radius: 10px;
-            padding: 25px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-            transition: transform 0.3s ease, box-shadow 0.3s ease;
-        }
-        .card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 8px 12px rgba(0,0,0,0.15);
-        }
-        .card h2 {
-            color: #101828;
-            margin-bottom: 15px;
-            font-size: 20px;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-        .card p {
-            color: #475467;
-            margin-bottom: 20px;
-            line-height: 1.6;
-            font-size: 14px;
-        }
-        .card-buttons {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-        .card-buttons .btn {
-            width: 100%;
-            padding: 12px;
-        }
-        .footer {
-            text-align: center;
-            margin-top: 40px;
-            color: #475467;
-            font-size: 14px;
-        }
-
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    {% call topbar('Admin Panel', signout=True) %}<span class="sx-who">{{ full_name }}</span>{% endcall %}
-
-    <div class="container">
-        <!-- Technician Management -->
-        <div class="card">
-            <h2>Technician Accounts</h2>
-            <p>Manage all technician accounts, credentials, and assignments. Create new accounts, update passwords, and view technician information.</p>
-            <div class="card-buttons">
-                <a href="{{ url_for('manage_techs') }}" class="btn btn-primary">Manage All Techs</a>
-                <a href="{{ url_for('manage_service_techs') }}" class="btn btn-primary">Service Techs</a>
-                <a href="{{ url_for('manage_install_techs') }}" class="btn btn-primary">Install Techs</a>
-            </div>
-        </div>
-
-        <!-- Office Administrator Management -->
-        <div class="card">
-            <h2>Office Administrator Accounts</h2>
-            <p>Manage office administrator accounts. Add new administrators or remove existing ones. Each administrator can manage all other administrator accounts.</p>
-            <div class="card-buttons">
-                <a href="{{ url_for('manage_office_admins') }}" class="btn btn-primary">Manage Admins</a>
-            </div>
-        </div>
-
-        <!-- Quotes module: what each tech may do -->
-        <div class="card">
-            <h2>Quotes (Cotizaciones)</h2>
-            <p>Turn "Send to client" and "Client approved" on or off for each technician (new technicians can only save drafts), set who the office alerts go to, and see the scheduling queue and every quote request with its audit log.</p>
-            <div class="card-buttons">
-                <a href="{{ url_for('quotes.admin_page') }}" class="btn btn-primary">Quotes Settings</a>
-            </div>
-        </div>
-    </div>
-
-    <div class="footer">
-        <p>Office Administrator Panel • The Office App v1.2.0</p>
-    </div>
-</body>
-</html>
-'''
-
-MANAGE_OFFICE_ADMINS_TEMPLATE = '''
-<!DOCTYPE html>
-<html lang="en" class="sx">
-<head>
-    <title>Manage Office Administrators</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        :root {
-            --brand:         #1F3FBF;
-            --brand-dark:    #1F3FBF;
-            --brand-light:   #EEF2FD;
-            --brand-glow:    rgba(31,63,191,.18);
-            --se-green:      #1F3FBF;
-            --se-green-dark: #1F3FBF;
-            --se-bg:         #F7F8FA;
-            --se-border:     #E4E7EC;
-            --se-text:       #101828;
-            --se-muted:      #475467;
-            --bg-page:       #F7F8FA;
-            --bg-card:       #FFFFFF;
-            --border:        #E4E7EC;
-            --text-primary:  #101828;
-            --text-secondary:#475467;
-            --text-muted:    #667085;
-            --shadow-sm:     0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);
-            --shadow-md:     0 4px 16px rgba(0,0,0,.07),0 2px 6px rgba(0,0,0,.04);
-            --shadow-lg:     0 12px 32px rgba(0,0,0,.09),0 4px 8px rgba(0,0,0,.04);
-            --radius:        12px;
-            --radius-sm:     8px;
-        }
-        body {
-            font-family: 'Inter', Arial, sans-serif;
-            background: #F7F8FA;
-            padding: 20px;
-        }
-        .header {
-            background: linear-gradient(135deg, #1F3FBF 0%, #18329B 100%);
-            color: white;
-            padding: 20px;
-            border-radius: 10px;
-            margin-bottom: 30px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 15px;
-        }
-        .header h1 { font-size: 28px; }
-        .btn {
-            padding: 10px 20px;
-            border: none;
-            border-radius: 5px;
-            text-decoration: none;
-            font-weight: bold;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: inline-block;
-            text-align: center;
-        }
-        .btn-primary { background: #1F3FBF; color: white; }
-        .btn-primary:hover { background: #1F3FBF; }
-        .btn-secondary { background: rgba(255,255,255,0.2); color: white; border: 2px solid white; }
-        .btn-secondary:hover { background: rgba(255,255,255,0.3); }
-        .btn-danger { background: #B42318; color: white; }
-        .btn-danger:hover { background: #B42318; }
-        .container { max-width: 1200px; margin: 0 auto; }
-        .card { background: white; border-radius: 10px; padding: 25px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .card h2 { color: #101828; margin-bottom: 20px; font-size: 24px; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; color: #475467; font-weight: bold; font-size: 14px; }
-        input { width: 100%; padding: 10px; border: 2px solid #E4E7EC; border-radius: 5px; font-size: 14px; }
-        .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 15px; }
-        .table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        .table th {
-            background: #1F3FBF;
-            color: white;
-            padding: 12px;
-            text-align: left;
-            font-weight: bold;
-        }
-        .table td {
-            padding: 12px;
-            border-bottom: 1px solid #E4E7EC;
-        }
-        .table tr:hover { background: #F7F8FA; }
-        .action-btn {
-            padding: 6px 12px;
-            margin: 0 5px;
-            font-size: 12px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-weight: bold;
-        }
-        .success { background: #ECFDF3; color: #067647; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
-        .error { background: #FEF3F2; color: #B42318; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
-        .footer { text-align: center; margin-top: 40px; color: #475467; font-size: 14px; }
-
-    </style>
-<meta name="csrf-token" content="{{ csrf_token() }}">
-    <script>
-    (function(){
-        var _csrfToken = document.cookie.split(';').map(function(c){return c.trim();})
-            .filter(function(c){return c.startsWith('csrf_token=');})
-            .map(function(c){return c.split('=')[1];})[0] || '';
-        var _origFetch = window.fetch;
-        window.fetch = function(url, opts){
-            opts = opts || {};
-            if(!opts.method || opts.method.toUpperCase() === 'GET' || opts.method.toUpperCase() === 'HEAD'){
-                return _origFetch.call(this, url, opts);
-            }
-            opts.headers = opts.headers || {};
-            if(opts.headers instanceof Headers){
-                if(!opts.headers.has('X-CSRFToken')) opts.headers.set('X-CSRFToken', _csrfToken);
-            } else {
-                if(!opts.headers['X-CSRFToken']) opts.headers['X-CSRFToken'] = _csrfToken;
-            }
-            return _origFetch.call(this, url, opts);
-        };
-        var _origXhrOpen = XMLHttpRequest.prototype.open;
-        var _origXhrSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method){
-            this._xhrMethod = method;
-            return _origXhrOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function(){
-            if(this._xhrMethod && this._xhrMethod.toUpperCase() !== 'GET'){
-                this.setRequestHeader('X-CSRFToken', _csrfToken);
-            }
-            return _origXhrSend.apply(this, arguments);
-        };
-    })();
-    </script>
-</head>
-<body>
-    {% call topbar('Office Administrators', back=url_for('office_admin'), back_label='Admin', signout=True) %}{% endcall %}
-
-    <div class="container">
-        <!-- Add New Admin -->
-        <div class="card">
-            <h2>Add New Office Administrator</h2>
-            <form onsubmit="addAdmin(event)">
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="username">Username *</label>
-                        <input type="text" id="username" placeholder="e.g., jsmith" required>
-                    </div>
-                    <div class="form-group">
-                        <label for="full_name">Full Name *</label>
-                        <input type="text" id="full_name" placeholder="e.g., John Smith" required>
-                    </div>
-                </div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="email">Email *</label>
-                        <input type="email" id="email" placeholder="e.g., john@example.com" required>
-                    </div>
-                    <div class="form-group">
-                        <label for="password">Password *</label>
-                        <input type="password" id="password" placeholder="Minimum 6 characters" required>
-                    </div>
-                </div>
-                <button type="submit" class="btn btn-primary">Add Administrator</button>
-            </form>
-            <div id="add-message" style="margin-top: 15px;"></div>
-        </div>
-
-        <!-- List of Admins -->
-        <div class="card">
-            <h2>Current Office Administrators ({{ admins|length }})</h2>
-            {% if admins %}
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>Username</th>
-                            <th>Full Name</th>
-                            <th>Email</th>
-                            <th>Created Date</th>
-                            <th>Last Login</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for admin in admins %}
-                        <tr>
-                            <td><strong>{{ admin[1] }}</strong></td>
-                            <td>{{ admin[2] }}</td>
-                            <td>{{ admin[3] }}</td>
-                            <td>{{ admin[4] or 'N/A' }}</td>
-                            <td>{{ admin[5] or 'Never' }}</td>
-                            <td>
-                                <button class="action-btn btn-primary" onclick="showEditModal({{ admin[0] }}, '{{ admin[1] }}', '{{ admin[2] }}')">Password</button>
-                                <button class="action-btn btn-primary" onclick="renameUser({{ admin[0] }}, this.dataset.username)" data-username="{{ admin[1] }}">Username</button>
-                                <button class="action-btn btn-danger" onclick="deleteAdmin({{ admin[0] }}, '{{ admin[2] }}')">Delete</button>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            {% else %}
-                <p style="color: #475467; margin-top: 20px;">No office administrators found.</p>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Edit Password Modal -->
-    <div id="editModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center;">
-        <div style="background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); max-width: 400px; width: 90%;">
-            <h2 style="margin-bottom: 20px; color: #101828;">Edit Password</h2>
-            <form onsubmit="submitEditPassword(event)">
-                <input type="hidden" id="editAdminId">
-                <div class="form-group" style="margin-bottom: 15px;">
-                    <label style="display: block; margin-bottom: 5px; color: #475467; font-weight: bold;">Administrator: <span id="editAdminName" style="color: #1F3FBF;"></span></label>
-                </div>
-                <div class="form-group">
-                    <label for="editPassword">New Password *</label>
-                    <input type="password" id="editPassword" placeholder="Minimum 6 characters" required>
-                </div>
-                <div style="display: flex; gap: 10px; margin-top: 20px;">
-                    <button type="submit" class="btn btn-primary" style="flex: 1;">Save Password</button>
-                    <button type="button" class="btn btn-secondary" style="flex: 1;" onclick="closeEditModal()">Cancel</button>
-                </div>
-                <div id="edit-message" style="margin-top: 15px;"></div>
-            </form>
-        </div>
-    </div>
-
-    <div class="footer">
-        <p>Office Administrator Management • The Office App v1.2.0</p>
-    </div>
-
-    <script>
-        function addAdmin(event) {
-            event.preventDefault();
-
-            const username = document.getElementById('username').value.trim();
-            const full_name = document.getElementById('full_name').value.trim();
-            const email = document.getElementById('email').value.trim();
-            const password = document.getElementById('password').value;
-
-            if (!username || !full_name || !email || !password) {
-                showMessage('add-message', 'All fields are required', 'error');
-                return;
-            }
-
-            fetch('/add_office_admin', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    username: username,
-                    full_name: full_name,
-                    email: email,
-                    password: password
-                })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    showMessage('add-message', data.message, 'success');
-                    document.querySelector('form').reset();
-                    setTimeout(() => location.reload(), 1500);
-                } else {
-                    showMessage('add-message', 'Error: ' + data.error, 'error');
-                }
-            })
-            .catch(error => {
-                showMessage('add-message', 'Error: ' + error, 'error');
-            });
-        }
-
-        function renameUser(id, current) {
-            var name = prompt('New username for ' + current + ' (letters, numbers and . _ - @, no spaces).\\nThey sign in with it from now on - their POs move with them.', current);
-            if (name === null || name.trim() === '' || name.trim() === current) return;
-            var csrf = (document.cookie.split('; ').find(function(c){ return c.indexOf('csrf_token=') === 0; }) || '').slice(11);
-            fetch('/office_admin/rename_user', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-                                                body: JSON.stringify({user_id: id, username: name.trim()})})
-                .then(function(r){ return r.json(); })
-                .then(function(j){ alert(j.success ? j.message : ('Could not change the username: ' + j.error)); if (j.success) location.reload(); })
-                .catch(function(){ alert('Could not change the username - please try again'); });
-        }
-
-        function deleteAdmin(adminId, adminName) {
-            if (!confirm(`Delete administrator "${adminName}"?\\n\\nThis action cannot be undone.`)) {
-                return;
-            }
-
-            if (!confirm('Are you absolutely sure?')) {
-                return;
-            }
-
-            fetch('/delete_office_admin', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ admin_id: adminId })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    alert(data.message);
-                    location.reload();
-                } else {
-                    alert('Error: ' + data.error);
-                }
-            })
-            .catch(error => {
-                alert('Error: ' + error);
-            });
-        }
-
-        function showMessage(elementId, message, type) {
-            const element = document.getElementById(elementId);
-            element.className = type;
-            element.textContent = message;
-        }
-
-        function showEditModal(adminId, username, fullName) {
-            document.getElementById('editAdminId').value = adminId;
-            document.getElementById('editAdminName').textContent = fullName + ' (' + username + ')';
-            document.getElementById('editPassword').value = '';
-            document.getElementById('edit-message').innerHTML = '';
-            document.getElementById('editModal').style.display = 'flex';
-        }
-
-        function closeEditModal() {
-            document.getElementById('editModal').style.display = 'none';
-        }
-
-        function submitEditPassword(event) {
-            event.preventDefault();
-
-            const adminId = document.getElementById('editAdminId').value;
-            const newPassword = document.getElementById('editPassword').value.trim();
-
-            if (!newPassword) {
-                showMessage('edit-message', 'Password is required', 'error');
-                return;
-            }
-
-            if (newPassword.length < 6) {
-                showMessage('edit-message', 'Password must be at least 6 characters', 'error');
-                return;
-            }
-
-            fetch('/edit_office_admin_password', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    admin_id: adminId,
-                    password: newPassword
-                })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    showMessage('edit-message', data.message, 'success');
-                    setTimeout(() => {
-                        closeEditModal();
-                        location.reload();
-                    }, 1500);
-                } else {
-                    showMessage('edit-message', 'Error: ' + data.error, 'error');
-                }
-            })
-            .catch(error => {
-                showMessage('edit-message', 'Error: ' + error, 'error');
-            });
-        }
-
-        // Close modal when clicking outside
-        document.getElementById('editModal').addEventListener('click', function(event) {
-            if (event.target === this) {
-                closeEditModal();
-            }
-        });
-    </script>
-</body>
-</html>
-'''
-
-# COMPLETE TECH_DASHBOARD_TEMPLATE - Replace your existing one with this
 
 TECH_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
