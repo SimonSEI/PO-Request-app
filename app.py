@@ -388,73 +388,6 @@ print(f"   MS_GRAPH_ENABLED: {MS_GRAPH_ENABLED}")
 
 PO_EMAIL_MONITORING_ENABLED = bool(PO_EMAIL_ADDRESS and PO_EMAIL_PASSWORD) or (MS_GRAPH_ENABLED and bool(PO_EMAIL_ADDRESS))
 
-def send_notification_email(invoice_number, invoice_cost, email_sender, email_subject, invoice_filename, text_preview):
-    """Send email notification to office manager about unmatched invoice"""
-    if not EMAIL_ENABLED:
-        return False
-
-    try:
-        recipient_email = os.environ.get('NOTIFICATION_EMAIL', '')
-
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = f'⚠️ Unmatched Invoice Alert - #{invoice_number}'
-        msg['From'] = EMAIL_ADDRESS
-        msg['To'] = recipient_email
-
-        html = f"""
-        <html>
-        <body style="font-family: 'Inter', Arial, sans-serif; padding: 20px;">
-            <div style="max-width: 600px; margin: 0 auto; background: #fff3cd; padding: 30px; border-radius: 10px; border-left: 5px solid #ff9800;">
-                <h2 style="color: #ff9800;">⚠️ Unmatched Invoice Detected</h2>
-                <p><strong>Invoice Number:</strong> {invoice_number}</p>
-                <p><strong>Invoice Cost:</strong> £{invoice_cost:.2f}</p>
-                <p><strong>Email From:</strong> {email_sender}</p>
-                <p><strong>Email Subject:</strong> {email_subject}</p>
-                <p><strong>Filename:</strong> {invoice_filename}</p>
-                <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
-                <p style="color: #666; font-size: 14px;"><strong>Document Preview:</strong></p>
-                <p style="background: #f5f5f5; padding: 15px; border-radius: 5px; color: #333; font-size: 13px; max-height: 200px; overflow: hidden;">
-                    {text_preview}
-                </p>
-                <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
-                <div style="text-align: center; margin: 20px 0;">
-                    <p style="color: #666;">This invoice has no matching PO and requires manual review.</p>
-                    <p style="color: #666;">Please log in to the system to:</p>
-                    <ul style="color: #666;">
-                        <li>Dismiss the alert, or</li>
-                        <li>Manually match it to a PO</li>
-                    </ul>
-                </div>
-                <div style="text-align: center; margin: 30px 0;">
-                    <a href="{WEBSITE_URL}/dashboard"
-                       style="background: #1A5FA6; color: white; padding: 15px 30px;
-                              text-decoration: none; border-radius: 5px; font-weight: bold;
-                              display: inline-block;">
-                        View in System
-                    </a>
-                </div>
-                <p style="color: #999; font-size: 12px; margin-top: 30px;">
-                    This is an automated notification from the The Office App.
-                </p>
-            </div>
-        </body>
-        </html>
-        """
-
-        part = MIMEText(html, 'html')
-        msg.attach(part)
-
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-            server.starttls()
-            server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
-            server.send_message(msg)
-
-        print(f"✓ Invoice notification email sent to {recipient_email} for invoice {invoice_number}")
-        return True
-    except Exception as e:
-        print(f"✗ Email notification error: {e}")
-        return False
-
 def send_vendor_invoice_paid_email(inv):
     """Send email to Christian Stahlman when a Jobber invoice is paid"""
     try:
@@ -1317,32 +1250,8 @@ def process_email_attachments(msg_uid, msg, attachments):
         results['errors'].append(str(e))
         return results
 
-def create_invoice_notification(invoice_number, invoice_cost, invoice_filename, email_sender, email_subject, email_date, text_preview):
-    """Create a notification for unmatched invoice and send email alert"""
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-
-        created_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        c.execute("""INSERT INTO invoice_notifications
-                     (invoice_number, invoice_cost, invoice_filename, email_sender, email_subject,
-                      email_received_date, text_preview, status, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (invoice_number, invoice_cost, invoice_filename, email_sender, email_subject,
-                  email_date, text_preview, 'pending', created_at))
-        conn.commit()
-        conn.close()
-
-        # Send email notification
-        send_notification_email(invoice_number, invoice_cost, email_sender, email_subject, invoice_filename, text_preview)
-        print(f"✓ Created notification for unmatched invoice {invoice_number}")
-        return True
-    except Exception as e:
-        print(f"✗ Error creating invoice notification: {e}")
-        return False
-
 def log_email_processing(email_uid, email_sender, email_subject, email_date, attachments_count, results):
-    """Log email processing to database and create notifications for unmatched invoices"""
+    """Log email processing to database (alert_unmatched_invoices reads it for invoices with no PO)"""
     conn = None
     try:
         conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -1362,20 +1271,6 @@ def log_email_processing(email_uid, email_sender, email_subject, email_date, att
         if not inserted:
             print(f"ℹ Email already logged, skipping: {email_sender}")
             return
-
-        # Create notifications for unmatched invoices
-        if results.get('errors'):
-            for error in results['errors']:
-                if error.get('error') == 'NO MATCHING PO FOUND':
-                    create_invoice_notification(
-                        invoice_number=error.get('invoice_number', 'Unknown'),
-                        invoice_cost=error.get('cost', 0),
-                        invoice_filename=error.get('filename', 'Unknown'),
-                        email_sender=email_sender,
-                        email_subject=email_subject,
-                        email_date=email_date,
-                        text_preview=error.get('text_preview', '')
-                    )
 
         print(f"✓ Logged email processing: {email_sender}")
     except Exception as e:
@@ -1412,6 +1307,18 @@ REMATCH_DAYS = 45
 REMATCH_LIMIT = 25
 
 
+def _squash(text):
+    return ' '.join((text or '').split())
+
+
+def _texts_that_missed_claude(conn):
+    """The start of every invoice text whose Claude call failed in the last REMATCH_DAYS."""
+    since = (datetime.now() - timedelta(days=REMATCH_DAYS)).strftime('%Y-%m-%d %H:%M:%S')
+    return {_squash(r[0]) for r in conn.execute(
+        "SELECT invoice_text_preview FROM claude_api_log WHERE success=0 AND input_tokens=0 AND output_tokens=0 "
+        "AND timestamp >= ?", (since,))} - {''}
+
+
 def rematch_after_outage():
     """Try again the invoices that found no PO because Claude could not be asked (Dec 2026: the account was out of
     credit for days). Those pages were saved as ERROR_NO_PO_*.pdf, and claude_api_log holds the start of the text of
@@ -1425,15 +1332,12 @@ def rematch_after_outage():
         return out
     import PyPDF2
     import pdfplumber
-    squash = lambda t: ' '.join((t or '').split())
     cutoff = datetime.now() - timedelta(days=REMATCH_DAYS)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
         conn.execute('CREATE TABLE IF NOT EXISTS po_rematch (filename TEXT PRIMARY KEY, result TEXT, at TEXT)')
         conn.commit()
-        missed = {squash(r[0]) for r in conn.execute(
-            "SELECT invoice_text_preview FROM claude_api_log WHERE success=0 AND input_tokens=0 AND output_tokens=0 "
-            "AND timestamp >= ?", (cutoff.strftime('%Y-%m-%d %H:%M:%S'),))} - {''}
+        missed = _texts_that_missed_claude(conn)
         done = {r[0] for r in conn.execute('SELECT filename FROM po_rematch')}
         if not missed:
             return out
@@ -1473,7 +1377,7 @@ def rematch_after_outage():
                 print(f"⚠ Re-match: could not open a saved invoice page: {e}")
                 record(names, 'unreadable')
                 continue
-            if not any(squash(t[:200]) in missed for t in texts):
+            if not any(_squash(t[:200]) in missed for t in texts):
                 record(names, 'claude had answered')
                 continue
             if conn.execute("SELECT 1 FROM invoices WHERE UPPER(TRIM(invoice_number))=UPPER(?) UNION ALL "
@@ -1488,7 +1392,8 @@ def rematch_after_outage():
                 (came.strftime('%Y-%m-%d %H:%M:%S'),))}
             jobs = get_active_job_names()
             if not po_map or not jobs:
-                break
+                record(names, 'no PO waiting')
+                continue
             out['tried'] += 1
             try:
                 po_id, job, confidence = match_invoice_with_claude('\n'.join(texts), jobs, po_map, raise_errors=True)
@@ -1527,12 +1432,135 @@ def rematch_after_outage():
     return out
 
 
+# Only mail from the start of the December 2026 Claude outage: nobody needs alerts about older invoices.
+PO_ALERT_SINCE = '2026-12-17'
+
+
+def alert_unmatched_invoices():
+    """List every invoice emailed to PO@ that has no PO (PO app, "No Matching PO"), once per invoice number, and email
+    the new ones in one message if NOTIFICATION_EMAIL is set.
+
+    An invoice that missed Claude waits until Claude has had its retry (rematch_after_outage). Pump bills belong to
+    Pumps, and a subcontractor's invoice to Vendor Invoices, so those are not listed. An alert closes itself when
+    its invoice lands on a PO. Returns how many were added and how many still wait for Claude."""
+    import vendor_invoices as vi
+    out = {'added': 0, 'waiting': 0}
+    now = datetime.now()
+    fmt = '%Y-%m-%d %H:%M:%S'
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('CREATE TABLE IF NOT EXISTS po_rematch (filename TEXT PRIMARY KEY, result TEXT, at TEXT)')
+        key = lambda v: str(v or '').strip().upper()
+        on_po = {key(r[1]): r[0] for r in conn.execute(
+            "SELECT id, invoice_number FROM po_requests WHERE COALESCE(invoice_number,'')<>'' UNION ALL "
+            "SELECT po_id, invoice_number FROM invoices WHERE COALESCE(invoice_number,'')<>''")}
+        for r in conn.execute("SELECT id, invoice_number FROM invoice_notifications WHERE status='pending'").fetchall():
+            if key(r['invoice_number']) in on_po:
+                conn.execute("UPDATE invoice_notifications SET status='matched', matched_po_id=?, matched_at=? WHERE id=?",
+                             (on_po[key(r['invoice_number'])], now.strftime(fmt), r['id']))
+        conn.commit()
+
+        listed = {key(r[0]) for r in conn.execute('SELECT invoice_number FROM invoice_notifications')}
+        missed = _texts_that_missed_claude(conn) if is_claude_matching_enabled() else set()
+        retried = {r[0] for r in conn.execute('SELECT filename FROM po_rematch')}
+        saved = {}   # (page, invoice number) -> [(upload time, file)]
+        for name in os.listdir(app.config['UPLOAD_FOLDER']):
+            m = re.match(r'ERROR_NO_PO_(\d{8}_\d{6})_page(\d+)_(.+)\.pdf$', name)
+            if m:
+                saved.setdefault((int(m.group(2)), key(m.group(3))), []).append((m.group(1), name))
+        vendor_scanned = {str(r[0]) for r in conn.execute('SELECT email_uid FROM vib_email_log')}
+        in_vendor_invoices = {(vi._address(r[0]), vi._inv_key(r[1])) for r in conn.execute(
+            "SELECT sender, inv_no FROM vib_received WHERE status IN ('received','inputted') AND inv_no<>''")}
+
+        for mail in conn.execute('SELECT * FROM email_processing_log WHERE processed_at >= ? ORDER BY id',
+                                 (PO_ALERT_SINCE,)).fetchall():
+            try:
+                details = json.loads(mail['results'] or '{}').get('details') or []
+                processed = datetime.strptime(mail['processed_at'], fmt)
+            except (ValueError, AttributeError):
+                continue
+            invoices = {}   # the pages of one invoice are one alert
+            for d in details:
+                for err in (d.get('results') or {}).get('errors') or []:
+                    if err.get('error') == 'NO MATCHING PO FOUND' and key(err.get('invoice_number')):
+                        invoices.setdefault(key(err['invoice_number']), []).append(err)
+            for num, pages in invoices.items():
+                text = ' '.join(p.get('text_preview') or '' for p in pages)
+                if num in listed or num in on_po or vi.is_pump(mail['email_sender'], mail['email_subject'], text):
+                    continue
+                if (vi._address(mail['email_sender']), vi._inv_key(num)) in in_vendor_invoices:
+                    continue
+                if str(mail['email_uid']) not in vendor_scanned and now - processed < timedelta(hours=3):
+                    continue   # Vendor Invoices reads PO@ hourly too: let it claim its own first
+                files, waiting = [], False
+                stamp = processed.strftime('%Y%m%d_%H%M%S')
+                for p in pages:
+                    found = [x for x in saved.get((p.get('page'), num), []) if x[0] <= stamp]
+                    if found:
+                        files.append(max(found)[1])
+                        waiting |= _squash((p.get('text_preview') or '')[:200]) in missed and files[-1] not in retried
+                if waiting:
+                    out['waiting'] += 1
+                    continue
+                cost = max((vi._money(p.get('cost')) or 0 for p in pages), default=0)
+                conn.execute("""INSERT INTO invoice_notifications
+                                (invoice_number, invoice_cost, invoice_filename, email_sender, email_subject,
+                                 email_received_date, text_preview, status, created_at)
+                                VALUES (?,?,?,?,?,?,?,'pending',?)""",
+                             (str(pages[0]['invoice_number']), cost, files[0] if files else '', mail['email_sender'],
+                              mail['email_subject'], mail['email_date'], pages[0].get('text_preview') or '',
+                              now.strftime(fmt)))
+                conn.commit()
+                listed.add(num)
+                out['added'] += 1
+        _email_unmatched_invoices(conn)
+    finally:
+        conn.close()
+    if out['added'] or out['waiting']:
+        print(f"🔔 Invoices with no PO: {out['added']} new alert(s), {out['waiting']} waiting for Claude's retry")
+    return out
+
+
+def _email_unmatched_invoices(conn):
+    """One email listing the alerts nobody was emailed about yet. Off unless NOTIFICATION_EMAIL is set."""
+    import html as _html
+    import vendor_invoices as vi
+    to = os.environ.get('NOTIFICATION_EMAIL', '').strip()
+    rows = conn.execute("SELECT * FROM invoice_notifications WHERE status='pending' AND COALESCE(emailed_at,'')='' "
+                        "ORDER BY id").fetchall() if to else []
+    if not rows:
+        return False
+    cell = '<td style="padding:5px 8px;border-bottom:1px solid #e2e8f0">'
+    lines = ''.join(f"<tr>{cell}{_html.escape(r['invoice_number'] or '')}</td>{cell}{_html.escape(r['email_sender'] or '')}</td>"
+                    f"{cell}{_html.escape(r['email_subject'] or '')}</td>{cell}${r['invoice_cost'] or 0:,.2f}</td></tr>"
+                    for r in rows)
+    subject = f"{len(rows)} invoice{'s' if len(rows) != 1 else ''} in PO@ with no matching PO"
+    try:
+        vi.send_mail([to], subject,
+                     f'<div style="font-family:Arial,sans-serif;max-width:760px"><h2 style="color:#B45309">{subject}</h2>'
+                     f'<table style="border-collapse:collapse;font-size:13px"><tr style="text-align:left"><th>Invoice #</th>'
+                     f'<th>From</th><th>Subject</th><th>Total</th></tr>{lines}</table>'
+                     f'<p><a href="{OFFICE_APP_URL}/office_dashboard?tab=notifications">Open No Matching PO</a></p></div>')
+    except Exception as e:
+        print(f"⚠ Could not email about invoices with no PO (tried again next check): {e}")
+        return False
+    conn.executemany('UPDATE invoice_notifications SET emailed_at=? WHERE id=?',
+                     [(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), r['id']) for r in rows])
+    conn.commit()
+    return True
+
+
 def _auto_check_po_emails_run():
     _check_new_po_emails()
     try:
         rematch_after_outage()
     except Exception as e:
         print(f"⚠ Re-matching invoices that missed Claude: {e}")
+    try:
+        alert_unmatched_invoices()
+    except Exception as e:
+        print(f"⚠ Alerts for invoices with no PO: {e}")
 
 
 def _check_new_po_emails():
@@ -1871,6 +1899,11 @@ def init_db():
                   matched_po_id INTEGER,
                   matched_at TEXT,
                   FOREIGN KEY (matched_po_id) REFERENCES po_requests(id) ON DELETE SET NULL)''')
+
+    try:
+        c.execute("ALTER TABLE invoice_notifications ADD COLUMN emailed_at TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass  # Column already exists
 
     # Add match_method column to po_requests if it doesn't exist
     try:
@@ -11554,6 +11587,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
     <div class="tabs-container">
         <button class="tab-btn service active" id="service-btn" onclick="switchTab('service', event)">📱 Service Department</button>
+        <button class="tab-btn" id="notifications-btn" onclick="switchTab('notifications')">🔔 No Matching PO
+            <span id="notification-badge" style="display:none;background:#dc3545;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;margin-left:4px;"></span></button>
     </div>
 
     <div class="search-bar">
@@ -11693,8 +11728,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
     {# NOTIFICATIONS TAB #}
     <div id="notifications-tab" class="tab-content">
         <div style="margin-bottom: 20px;">
-            <h2>🔔 Invoice Notifications</h2>
-            <p style="color: #666; font-size: 14px;">Manage unmatched invoices that have been scanned but need to be assigned to a PO.</p>
+            <h2>🔔 No Matching PO</h2>
+            <p style="color: #666; font-size: 14px;">Invoices emailed to PO@ that don't match an open PO. Match each one to its PO, or dismiss it. One that came in while Claude was unavailable is listed after Claude has tried it again.</p>
         </div>
         <div id="notifications-container" style="background: white; border-radius: 8px; padding: 20px;">
             <p style="text-align: center; color: #999;">Loading notifications...</p>
@@ -11757,6 +11792,12 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             }
         }
 
+        function setNotificationBadge(count) {
+            const badge = document.getElementById('notification-badge');
+            badge.textContent = count;
+            badge.style.display = count > 0 ? 'inline-block' : 'none';
+        }
+
         function loadNotifications() {
             fetch('/get_notifications')
                 .then(response => response.json())
@@ -11764,13 +11805,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     if (data.success) {
                         displayNotifications(data.notifications);
                         // Update notification badge
-                        const badge = document.getElementById('notification-badge');
-                        if (data.count > 0) {
-                            badge.textContent = data.count;
-                            badge.style.display = 'inline-block';
-                        } else {
-                            badge.style.display = 'none';
-                        }
+                        setNotificationBadge(data.count);
                     } else {
                         alert('Error loading notifications: ' + data.error);
                     }
@@ -11797,19 +11832,20 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                         <div style="display: flex; justify-content: space-between; align-items: start; gap: 10px; margin-bottom: 10px;">
                             <div style="flex: 1;">
                                 <h3 style="color: #ff9800; margin-bottom: 5px;">📄 Invoice #${escapeHtml(notif.invoice_number)}</h3>
-                                <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>Cost:</strong> £${parseFloat(notif.invoice_cost).toFixed(2)}</p>
+                                <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>Total:</strong> $${(parseFloat(notif.invoice_cost) || 0).toFixed(2)}</p>
                                 <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>From:</strong> ${escapeHtml(notif.email_sender)}</p>
                                 <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Subject:</strong> ${escapeHtml(notif.email_subject)}</p>
                                 <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Received:</strong> ${notif.email_received_date}</p>
                             </div>
                             <div style="display: flex; gap: 8px; flex-direction: column;">
+                                ${notif.invoice_filename ? `<a href="/view_invoice/${encodeURIComponent(notif.invoice_filename)}" target="_blank" style="text-align: center;">Open PDF</a>` : ''}
                                 <button onclick="showMatchNotificationModal(${notif.id}, '${notif.invoice_number}')" style="background: #1A5FA6; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">🔗 Match to PO</button>
                                 <button onclick="dismissNotification(${notif.id})" style="background: #6c757d; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">✕ Dismiss</button>
                             </div>
                         </div>
                         <div style="background: #f5f5f5; padding: 10px; border-radius: 4px; margin-top: 10px; max-height: 100px; overflow-y: auto; font-size: 12px; color: #666;">
                             <strong>Document Preview:</strong><br>
-                            ${escapeHtml(notif.text_preview.substring(0, 300))}...
+                            ${escapeHtml((notif.text_preview || '').substring(0, 300))}...
                         </div>
                     </div>
                 `;
@@ -12713,8 +12749,11 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             // Check if we need to switch to a different tab based on URL parameter
             const urlParams = new URLSearchParams(window.location.search);
             const tab = urlParams.get('tab');
-            if (tab && (tab === 'install' || tab === 'all-pos')) {
+            if (tab && (tab === 'install' || tab === 'all-pos' || tab === 'notifications')) {
                 switchTab(tab);
+            }
+            if (tab !== 'notifications') {
+                fetch('/get_notifications').then(r => r.json()).then(d => { if (d.success) setNotificationBadge(d.count); }).catch(() => {});
             }
         });
 
