@@ -19,13 +19,6 @@ button{font-family:inherit}
 :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 [hidden]{display:none!important}
 .i{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.top{background:#fff;border-bottom:1px solid var(--line);padding:0 28px;height:64px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:50}
-.top a{color:var(--ink2);font-size:13px;font-weight:500;white-space:nowrap}
-.top a:hover{color:var(--ink)}
-.top .back{display:flex;align-items:center;gap:6px;height:28px;padding-right:16px;border-right:1px solid var(--line)}
-.top .name{font-size:15px;font-weight:600;letter-spacing:-.1px;white-space:nowrap}
-.top .sp{flex:1}
-.top .who{font-size:13px;font-weight:500;color:var(--ink2);padding-right:16px;border-right:1px solid var(--line);white-space:nowrap}
 main{max-width:1056px;margin:0 auto;padding:36px 28px 64px}
 .ph{display:flex;align-items:flex-start;gap:16px;margin-bottom:24px}
 .ph>div{flex:1}
@@ -41,10 +34,11 @@ h1{font-size:24px;font-weight:600;letter-spacing:-.5px;line-height:1.3;margin-bo
 .btn.del:hover{background:var(--bad)}
 .btn:disabled{opacity:.55;cursor:default}
 .btn .i{width:16px;height:16px}
+.who{font-size:13px;font-weight:500;color:var(--ink2);white-space:nowrap}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px}
-.tile{display:flex;gap:14px;padding:18px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--sh);color:inherit;transition:border-color .15s,box-shadow .15s}
+.tile{display:flex;gap:16px;padding:20px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);color:inherit;transition:border-color .15s,box-shadow .15s}
 .tile:hover{border-color:#98A2B3;box-shadow:0 4px 12px -2px rgba(16,24,40,.08)}
-.tile .ico{width:40px;height:40px;border-radius:8px;background:var(--brand-l);color:var(--brand);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.app-ico{width:60px;height:60px;border-radius:14px;flex-shrink:0;box-shadow:0 4px 10px -3px rgba(16,24,40,.28)}
 .tile b{display:block;font-size:15px;font-weight:600;letter-spacing:-.1px;margin-bottom:2px}
 .tile span{color:var(--ink2)}
 .tabs{display:flex;gap:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
@@ -79,7 +73,7 @@ details[open] summary .chev{transform:rotate(180deg)}
 .never{color:var(--warn)}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .none{color:var(--mute);text-align:center;padding:36px 18px}
-.ov{position:fixed;inset:0;background:rgba(16,24,40,.5);display:none;z-index:100;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}
+.ov{position:fixed;inset:0;background:rgba(16,24,40,.5);display:none;z-index:300;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}
 .ov.open{display:flex}
 .modal{background:#fff;border-radius:12px;width:100%;max-width:560px;max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);display:flex;flex-direction:column;box-shadow:0 20px 40px -8px rgba(16,24,40,.28)}
 .mh{padding:18px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
@@ -110,9 +104,7 @@ details[open] summary .chev{transform:rotate(180deg)}
 .po>div{flex:1;min-width:0}
 .po b{font-weight:600;overflow-wrap:anywhere}
 @media(max-width:760px){
-  .top{padding:0 16px;height:58px;gap:12px}
-  .top .who{display:none}
-  .top .back{padding-right:12px}
+  .who{display:none}
   main{padding:24px 16px 48px}
   .ph{flex-direction:column}
   .ph .btn{width:100%}
@@ -132,13 +124,7 @@ details[open] summary .chev{transform:rotate(180deg)}
 </style>
 </head>
 <body>
-<header class="top">
-  <a class="back" href="{{ url_for('__BACK__') }}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>__BACKNAME__</a>
-  <span class="name">__TITLE__</span>
-  <span class="sp"></span>
-  <span class="who">{{ full_name }}</span>
-  <a href="{{ url_for('logout') }}">Sign Out</a>
-</header>
+{% call topbar('__TITLE__', back=url_for('__BACK__'), back_label='__BACKNAME__', signout=True) %}<span class="who">{{ full_name }}</span>{% endcall %}
 '''
 
 
@@ -151,15 +137,15 @@ ADMIN_HOME_TEMPLATE = _page('Admin Panel', 'dashboard', 'Apps', r'''<main>
   <div class="ph"><div><h1>Admin Panel</h1><p class="sub">Manage who can sign in and what they can do.</p></div></div>
   <div class="tiles">
     <a class="tile" href="{{ url_for('manage_techs') }}">
-      <span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.500 2.900-5.500 6.500-5.500s6.500 2 6.500 5.500M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.900c2.100.7 3.500 2.400 3.500 5.100"/></svg></span>
+      {{ app_icon('techs') }}
       <div><b>Technicians</b><span>Add service and install techs, reset passwords, email login links and see each tech's POs.</span></div>
     </a>
     <a class="tile" href="{{ url_for('manage_office_admins') }}">
-      <span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/></svg></span>
+      {{ app_icon('password') }}
       <div><b>Office accounts</b><span>Add or remove office logins, change usernames and reset passwords.</span></div>
     </a>
     <a class="tile" href="{{ url_for('quotes.admin_page') }}">
-      <span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.500" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.500"/></svg></span>
+      {{ app_icon('quotes') }}
       <div><b>Quotes settings</b><span>Choose which techs can send and approve quotes, who gets the alerts, and see every quote request.</span></div>
     </a>
   </div>

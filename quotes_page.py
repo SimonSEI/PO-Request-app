@@ -8,70 +8,71 @@ _HEAD = r'''
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <link rel="manifest" href="/quotes/manifest.json">
 <style>
-:root{--brand:#1D4ED8;--brand-dk:#0B3FB8;--ink:#000;--ink2:#1F2937;--muted:#4B5563;--line:#9CA3AF;--bg:#fff;
+:root{--brand:#1F3FBF;--brand-dk:#1F3FBF;--ink:#101828;--ink2:#1F2937;--muted:#475467;--line:#98A2B3;--bg:#fff;
   --soft:#F1F5F9;--ok:#0A6B2E;--ok-bg:#DCFCE7;--warn:#5C3D00;--warn-bg:#FFE08A;--bad:#9F0019;--bad-bg:#FFE1E5;
-  --blue-bg:#DBEAFE}
+  --blue-bg:#EEF2FD}
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);
   font-size:18px;line-height:1.4;min-height:100vh}
 button,input,textarea,select{font:inherit;color:inherit}
-.topnav{background:#fff;border-bottom:2px solid #000;display:flex;align-items:center;justify-content:space-between;
+.topnav{background:#fff;border-bottom:1px solid #E4E7EC;display:flex;align-items:center;justify-content:space-between;
   padding:0 14px;height:60px;position:sticky;top:0;z-index:50;gap:8px}
 .nav-left{display:flex;align-items:center;gap:10px;min-width:0}
-.nav-co{font-weight:800;font-size:15px;line-height:1.1}
+.nav-co{font-weight:600;font-size:15px;line-height:1.1}
 .nav-co small{display:block;font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1.2px}
 .nav-sep{width:2px;height:26px;background:#000}
-.nav-app{font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-app{font-weight:600;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav-right{display:flex;gap:8px;align-items:center}
-.navbtn{min-height:44px;min-width:44px;padding:0 12px;border:2px solid #000;border-radius:10px;background:#fff;
-  font-weight:800;font-size:15px;text-decoration:none;color:#000;display:inline-flex;align-items:center;justify-content:center}
-.navbtn.es{background:#B00020;border-color:#B00020;color:#fff}
+.navbtn{min-height:44px;min-width:44px;padding:0 12px;border:1.5px solid #667085;border-radius:10px;background:#fff;
+  font-weight:600;font-size:15px;text-decoration:none;color:#000;display:inline-flex;align-items:center;justify-content:center}
+.navbtn.es{background:var(--blue-bg);border-color:var(--brand);color:var(--brand)}
+.navback{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding-right:10px;color:var(--muted);font-size:15px;font-weight:600;text-decoration:none}
 .wrap{max-width:720px;margin:0 auto;padding:14px 14px 150px}
-.banner{padding:12px 14px;font-weight:700;border-bottom:2px solid #000}
+.banner{padding:12px 14px;font-weight:700;border-bottom:1.5px solid #667085}
 .banner.off{background:var(--warn-bg);color:var(--warn)}
 .banner.bad{background:var(--bad-bg);color:var(--bad)}
 .hidden{display:none!important}
-h2{font-size:24px;font-weight:900;margin:6px 0 12px}
-h3{font-size:19px;font-weight:900;margin:18px 0 8px}
+h2{font-size:24px;font-weight:700;margin:6px 0 12px}
+h3{font-size:19px;font-weight:700;margin:18px 0 8px}
 .muted{color:var(--muted)}
 .small{font-size:15px}
-.card{border:2px solid #000;border-radius:16px;padding:14px;margin:12px 0;background:#fff}
+.card{border:1.5px solid #667085;border-radius:16px;padding:14px;margin:12px 0;background:#fff}
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:64px;padding:12px 16px;
-  border-radius:14px;border:3px solid #000;background:#fff;font-size:20px;font-weight:900;cursor:pointer;
+  border-radius:14px;border:2px solid #344054;background:#fff;font-size:20px;font-weight:700;cursor:pointer;
   text-align:center;touch-action:manipulation;-webkit-tap-highlight-color:transparent;text-decoration:none;color:#000}
 .btn:active{transform:scale(.98)}
 .btn.primary{background:var(--brand-dk);border-color:var(--brand-dk);color:#fff}
 .btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}
-.btn.warn{background:var(--warn-bg);border-color:#000}
+.btn.warn{background:var(--warn-bg);border-color:#344054}
 .btn.bad{background:#fff;border-color:var(--bad);color:var(--bad)}
 .btn[disabled],.btn.locked{opacity:.55;cursor:not-allowed}
 .btn small{display:block;font-size:14px;font-weight:700}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .stack>*+*{margin-top:10px}
-.bigtalk{width:100%;min-height:min(46vh,330px);border-radius:28px;border:4px solid #000;background:var(--brand-dk);
+.bigtalk{width:100%;min-height:min(46vh,330px);border-radius:28px;border:2px solid var(--brand-dk);background:var(--brand-dk);
   color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;
-  font-weight:900;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;cursor:pointer}
+  font-weight:700;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;cursor:pointer}
 .bigtalk .mic{font-size:72px;line-height:1}
 .bigtalk .l1{font-size:28px;line-height:1.15;text-align:center}
 .bigtalk .l2{font-size:19px;opacity:.9;text-align:center}
 .bigtalk .hint{font-size:15px;font-weight:700;opacity:.85}
-.talk.rec,.bigtalk.rec{background:#B00020!important;border-color:#000!important;color:#fff!important;animation:pulse 1.1s infinite}
+.talk.rec,.bigtalk.rec{background:#B00020!important;border-color:#344054!important;color:#fff!important;animation:pulse 1.1s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(176,0,32,.6)}70%{box-shadow:0 0 0 18px rgba(176,0,32,0)}100%{box-shadow:0 0 0 0 rgba(176,0,32,0)}}
 .talk{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
-textarea.big{width:100%;min-height:170px;border:3px solid #000;border-radius:14px;padding:12px;font-size:20px;line-height:1.4}
-input.big{width:100%;min-height:58px;border:3px solid #000;border-radius:14px;padding:10px 14px;font-size:20px}
+textarea.big{width:100%;min-height:170px;border:2px solid #344054;border-radius:14px;padding:12px;font-size:20px;line-height:1.4}
+input.big{width:100%;min-height:58px;border:2px solid #344054;border-radius:14px;padding:10px 14px;font-size:20px}
 .en{background:var(--soft);border-left:6px solid var(--brand);padding:10px 12px;border-radius:8px;font-size:16px;margin-top:10px}
 .photos{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.photos .ph{position:relative;width:84px;height:84px;border:2px solid #000;border-radius:10px;overflow:hidden}
+.photos .ph{position:relative;width:84px;height:84px;border:1.5px solid #667085;border-radius:10px;overflow:hidden}
 .photos img{width:100%;height:100%;object-fit:cover}
-.photos .x{position:absolute;top:2px;right:2px;background:#000;color:#fff;border:0;border-radius:50%;width:28px;height:28px;font-weight:900}
-.pick{display:block;width:100%;text-align:left;border:3px solid #000;border-radius:14px;padding:14px;margin:10px 0;background:#fff;cursor:pointer}
-.pick .n{font-size:22px;font-weight:900}
+.photos .x{position:absolute;top:2px;right:2px;background:#000;color:#fff;border:0;border-radius:50%;width:28px;height:28px;font-weight:700}
+.pick{display:block;width:100%;text-align:left;border:2px solid #344054;border-radius:14px;padding:14px;margin:10px 0;background:#fff;cursor:pointer}
+.pick .n{font-size:22px;font-weight:700}
 .pick .a{font-size:18px;margin-top:2px}
 .pick .m{font-size:14px;color:var(--muted);margin-top:4px}
 .pick.best{border-width:4px;border-color:var(--brand-dk);background:var(--blue-bg)}
-.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:14px;font-weight:900;border:2px solid #000;white-space:nowrap}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:14px;font-weight:700;border:1.5px solid #667085;white-space:nowrap}
 .st-needs_client,.st-needs_info,.st-waiting{background:var(--warn-bg)}
 .st-sending,.st-drafting,.st-revising,.st-acting,.st-queued{background:var(--blue-bg)}
 .st-ready{background:#fff;border-color:var(--brand-dk);color:var(--brand-dk)}
@@ -79,65 +80,65 @@ input.big{width:100%;min-height:58px;border:3px solid #000;border-radius:14px;pa
 .st-approved{background:var(--ok-bg);color:var(--ok);border-color:var(--ok)}
 .st-draft_saved{background:var(--soft)}
 .st-failed{background:var(--bad-bg);color:var(--bad);border-color:var(--bad)}
-.qitem{display:block;width:100%;text-align:left;border:2px solid #000;border-radius:14px;padding:12px 14px;margin:10px 0;background:#fff;cursor:pointer}
+.qitem{display:block;width:100%;text-align:left;border:1.5px solid #667085;border-radius:14px;padding:12px 14px;margin:10px 0;background:#fff;cursor:pointer}
 .qitem .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
-.qitem .n{font-weight:900;font-size:19px}
+.qitem .n{font-weight:700;font-size:19px}
 .qitem .a{font-size:15px;color:var(--ink2)}
 .qitem .b{font-size:14px;color:var(--muted);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap}
-.flag{display:inline-block;font-size:13px;font-weight:900;padding:2px 8px;border-radius:6px;border:2px solid #000;margin-top:4px}
+.flag{display:inline-block;font-size:13px;font-weight:700;padding:2px 8px;border-radius:6px;border:1.5px solid #667085;margin-top:4px}
 .flag.late{background:var(--bad-bg);color:var(--bad);border-color:var(--bad)}
 .flag.due{background:var(--warn-bg)}
 .steps{display:flex;flex-direction:column;gap:12px;margin:8px 0}
-.step{display:flex;gap:12px;align-items:center;font-size:19px;font-weight:800}
-.step .dot{width:34px;height:34px;border-radius:50%;border:3px solid #000;display:flex;align-items:center;justify-content:center;flex:0 0 34px;font-size:18px}
+.step{display:flex;gap:12px;align-items:center;font-size:19px;font-weight:600}
+.step .dot{width:34px;height:34px;border-radius:50%;border:2px solid #344054;display:flex;align-items:center;justify-content:center;flex:0 0 34px;font-size:18px}
 .step.done .dot{background:var(--ok);border-color:var(--ok);color:#fff}
 .step.now .dot{background:var(--brand-dk);border-color:var(--brand-dk);color:#fff;animation:pulseb 1.2s infinite}
 .step.todo{color:var(--muted)}
 @keyframes pulseb{0%{box-shadow:0 0 0 0 rgba(11,63,184,.55)}70%{box-shadow:0 0 0 12px rgba(11,63,184,0)}100%{box-shadow:0 0 0 0 rgba(11,63,184,0)}}
-.delayed{background:var(--bad-bg);color:var(--bad);border:3px solid var(--bad);border-radius:14px;padding:14px;font-weight:900;font-size:19px;margin-top:12px}
-.note{background:var(--warn-bg);border:2px solid #000;border-radius:12px;padding:12px;font-weight:700;margin:10px 0}
-.qtitle{font-size:23px;font-weight:900;line-height:1.2}
+.delayed{background:var(--bad-bg);color:var(--bad);border:3px solid var(--bad);border-radius:14px;padding:14px;font-weight:700;font-size:19px;margin-top:12px}
+.note{background:var(--warn-bg);border:1.5px solid #667085;border-radius:12px;padding:12px;font-weight:700;margin:10px 0}
+.qtitle{font-size:23px;font-weight:700;line-height:1.2}
 .lines{margin-top:10px}
-.line{border-top:2px solid #000;padding:12px 4px;display:flex;justify-content:space-between;gap:10px}
-.line:last-child{border-bottom:2px solid #000}
-.line .nm{font-size:20px;font-weight:800;line-height:1.2}
+.line{border-top:1.5px solid #667085;padding:12px 4px;display:flex;justify-content:space-between;gap:10px}
+.line:last-child{border-bottom:1.5px solid #667085}
+.line .nm{font-size:20px;font-weight:600;line-height:1.2}
 .line .orig{font-size:13px;color:var(--muted)}
 .line .ds{font-size:15px;color:var(--ink2);margin-top:3px}
 .line .q{font-size:17px;margin-top:4px}
-.line .tot{font-size:21px;font-weight:900;white-space:nowrap;text-align:right}
+.line .tot{font-size:21px;font-weight:700;white-space:nowrap;text-align:right}
 .line.estimate{background:#FFF4CC;border-left:8px solid #C77700;padding-left:10px}
 .line.needs_pricing{background:var(--bad-bg);border-left:8px solid var(--bad);padding-left:10px}
-.tag{display:inline-block;font-size:13px;font-weight:900;padding:2px 8px;border-radius:6px;margin-top:4px}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 8px;border-radius:6px;margin-top:4px}
 .tag.estimate{background:#C77700;color:#fff}
 .tag.needs_pricing{background:var(--bad);color:#fff}
 .tag.optional{background:var(--soft);border:1px solid #000}
 .totals{margin-top:10px;font-size:19px}
 .totals .r{display:flex;justify-content:space-between;padding:4px 4px}
-.totals .grand{font-size:28px;font-weight:900;border-top:3px solid #000;padding-top:8px;margin-top:4px}
+.totals .grand{font-size:28px;font-weight:700;border-top:2px solid #344054;padding-top:8px;margin-top:4px}
 .legend{font-size:14px;margin-top:8px;display:flex;gap:10px;flex-wrap:wrap}
-.lock{font-size:14px;font-weight:800;color:var(--muted);text-align:center;margin-top:-4px}
-.bottombar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:2px solid #000;padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:40}
+.lock{font-size:14px;font-weight:600;color:var(--muted);text-align:center;margin-top:-4px}
+.bottombar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1.5px solid #667085;padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:40}
 .bottombar .inner{max-width:720px;margin:0 auto}
 .spin{width:26px;height:26px;border:4px solid #CBD5E1;border-top-color:var(--brand-dk);border-radius:50%;animation:sp 0.8s linear infinite;display:inline-block;vertical-align:middle}
 @keyframes sp{to{transform:rotate(360deg)}}
-.toast{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));background:#000;color:#fff;font-weight:800;padding:14px;border-radius:12px;z-index:200;text-align:center;font-size:17px}
+.toast{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));background:#000;color:#fff;font-weight:600;padding:14px;border-radius:12px;z-index:200;text-align:center;font-size:17px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:150;display:flex;align-items:flex-end;justify-content:center}
-.modal .sheet{background:#fff;width:100%;max-width:720px;border-radius:20px 20px 0 0;border-top:3px solid #000;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto}
-.opt{display:flex;align-items:center;gap:12px;border:2px solid #000;border-radius:12px;padding:14px;margin:8px 0;font-size:19px;font-weight:800}
+.modal .sheet{background:#fff;width:100%;max-width:720px;border-radius:20px 20px 0 0;border-top:2px solid #344054;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto}
+.opt{display:flex;align-items:center;gap:12px;border:1.5px solid #667085;border-radius:12px;padding:14px;margin:8px 0;font-size:19px;font-weight:600}
 .opt input{width:26px;height:26px}
 .clientview{position:fixed;inset:0;background:#fff;z-index:300;overflow:auto;padding:18px 18px 40px}
 .clientview .cv{max-width:760px;margin:0 auto}
-.cvhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border-bottom:4px solid #000;padding-bottom:10px}
-.cvco{font-size:24px;font-weight:900;line-height:1.1}
+.cvhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border-bottom:2px solid var(--brand-dk);padding-bottom:10px}
+.cvco{font-size:24px;font-weight:700;line-height:1.1}
 .cvco small{display:block;font-size:14px;font-weight:700;color:var(--muted);letter-spacing:1px;text-transform:uppercase}
 .cvtools{display:flex;gap:8px}
-.cvtitle{font-size:30px;font-weight:900;margin:16px 0 4px}
+.cvtitle{font-size:30px;font-weight:700;margin:16px 0 4px}
 .cvmeta{font-size:19px}
 .clientview .line .nm{font-size:23px}
 .clientview .line .tot{font-size:23px}
 .clientview .totals .grand{font-size:34px}
-.hist{font-size:15px;border-left:4px solid #000;padding-left:10px;margin:6px 0}
-a.link{color:var(--brand-dk);font-weight:800}
+.hist{font-size:15px;border-left:2px solid var(--brand-dk);padding-left:10px;margin:6px 0}
+a.link{color:var(--brand-dk);font-weight:600}
 </style>
 <script>
 (function(){
@@ -161,14 +162,13 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
 <body>
 <nav class="topnav">
   <div class="nav-left">
-    <div class="nav-co">Stahlman-England<small>Irrigation</small></div>
-    <div class="nav-sep"></div>
+    <a class="navback" id="appsBtn" href="/dashboard" aria-label="Back"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg><span id="appsLbl">Apps</span></a>
+    <img src="/ui/logo.png" alt="Stahlman-England" width="50" height="27">
     <div class="nav-app" id="navTitle">Quotes</div>
   </div>
   <div class="nav-right">
     <button class="navbtn" id="langBtn" type="button">ES</button>
-    {% if settings_ok %}<a class="navbtn" href="/quotes/admin" title="Settings">⚙️</a>{% endif %}
-    <a class="navbtn" href="/dashboard" id="appsBtn">Apps</a>
+    {% if settings_ok %}<a class="navbtn" href="/quotes/admin" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></svg></a>{% endif %}
   </div>
 </nav>
 <div class="banner off hidden" id="offBanner"></div>
@@ -178,14 +178,14 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
   <!-- HOME -->
   <section id="v-home">
     <button class="bigtalk" id="bigTalk" type="button" aria-label="I need a quote">
-      <span class="mic">🎤</span>
+      <span class="mic"><svg viewBox="0 0 24 24" width="72" height="72" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></span>
       <span class="l1" id="bigL1">Necesito una cotización</span>
       <span class="l2" id="bigL2">I need a quote</span>
       <span class="hint" id="bigHint"></span>
     </button>
     <div class="row" style="margin-top:12px">
-      <button class="btn" id="typeBtn" type="button">⌨️ <span data-t="type_it"></span></button>
-      <label class="btn" for="homePhoto">📷 <span data-t="photos"></span></label>
+      <button class="btn" id="typeBtn" type="button"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg> <span data-t="type_it"></span></button>
+      <label class="btn" for="homePhoto"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3.500L9 4.500h6L16.500 7H20a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/></svg> <span data-t="photos"></span></label>
     </div>
     <input type="file" id="homePhoto" accept="image/*" capture="environment" multiple class="hidden">
     <div class="photos" id="homePhotos"></div>
@@ -204,13 +204,13 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
     <textarea class="big" id="trText" placeholder=""></textarea>
     <div id="trEn" class="en hidden"></div>
     <div class="row" style="margin-top:10px">
-      <button class="btn talk" id="addTalk" type="button">🎤 <span data-t="add_voice"></span></button>
+      <button class="btn talk" id="addTalk" type="button"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg> <span data-t="add_voice"></span></button>
       <button class="btn talk" id="redoTalk" type="button">🔁 <span data-t="redo_voice"></span></button>
     </div>
     <div class="lock" data-t="hold_hint"></div>
     <h3 data-t="photos"></h3>
     <div class="photos" id="trPhotos"></div>
-    <label class="btn" for="trPhoto" style="margin-top:10px">📷 <span data-t="add_photo"></span></label>
+    <label class="btn" for="trPhoto" style="margin-top:10px"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3.500L9 4.500h6L16.500 7H20a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/></svg> <span data-t="add_photo"></span></label>
     <input type="file" id="trPhoto" accept="image/*" capture="environment" multiple class="hidden">
   </section>
 
@@ -229,7 +229,7 @@ PAGE_TEMPLATE = r'''<!DOCTYPE html>
     <h2 data-t="check_send"></h2>
     <div class="card">
       <div class="muted small" data-t="client"></div>
-      <div style="font-size:22px;font-weight:900" id="cfClient"></div>
+      <div style="font-size:22px;font-weight:700" id="cfClient"></div>
       <div id="cfAddr"></div>
       <button class="btn" id="cfChange" type="button" style="min-height:48px;font-size:17px;margin-top:10px" data-t="change_client"></button>
     </div>
@@ -531,7 +531,7 @@ let currentView = 'home';
 function show(view){
   currentView = view;
   ['home','transcript','client','confirm','req'].forEach(v => $('v-' + v).classList.toggle('hidden', v !== view));
-  $('appsBtn').textContent = view === 'home' ? t('apps') : '←';
+  $('appsLbl').textContent = view === 'home' ? t('apps') : '';
   $('appsBtn').setAttribute('href', view === 'home' ? '/dashboard' : '#');
   clearTimeout(pollTimer);
   bottom(view);
@@ -699,7 +699,7 @@ async function openRequest(id, refresh){
 function elapsed(iso){ if (!iso) return ''; const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime())/1000)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); }
 function renderRequest(){
   const r = cur, perms = BOOT.perms, el = $('reqBody');
-  let h = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-size:24px;font-weight:900;line-height:1.15">' + esc(r.client_name || '—') + '</div><div>' + esc(r.property_address) + '</div>' + (r.quote_number ? '<div class="muted small">' + esc(t('quote_no')) + esc(r.quote_number) + '</div>' : '') + '</div>' + pill(r.status) + '</div>';
+  let h = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-size:24px;font-weight:700;line-height:1.15">' + esc(r.client_name || '—') + '</div><div>' + esc(r.property_address) + '</div>' + (r.quote_number ? '<div class="muted small">' + esc(t('quote_no')) + esc(r.quote_number) + '</div>' : '') + '</div>' + pill(r.status) + '</div>';
   if (r.status_note) h += '<div class="note">' + esc(r.status_note) + '</div>';
   if (r.status === 'needs_client') {
     h += '<div class="card"><div style="white-space:pre-wrap">' + esc(r.transcript) + '</div></div><button class="btn primary" type="button" id="rqPick">👤 ' + esc(t('s_needs_client')) + '</button>';
@@ -707,7 +707,7 @@ function renderRequest(){
     const msg = r.status === 'acting' ? t('act_' + r.pending_action) : t('st_' + r.status);
     h += '<div class="card"><div class="steps"><div class="step ' + (r.status === 'sending' ? 'now' : 'done') + '"><span class="dot">' + (r.status === 'sending' ? '…' : '✓') + '</span>' + esc(r.status === 'sending' ? t('st_sending') : t('st_sent')) + '</div>'
       + (r.status !== 'sending' ? '<div class="step now"><span class="dot">•</span>' + esc(msg) + '</div>' : '') + '<div class="step todo"><span class="dot"></span>' + esc(t('st_ready')) + '</div></div>'
-      + '<div style="font-size:30px;font-weight:900;margin-top:8px" id="elapsed">' + elapsed(r.stage_started_at) + '</div><p class="muted small">' + esc(t('usually')) + '</p>'
+      + '<div style="font-size:30px;font-weight:700;margin-top:8px" id="elapsed">' + elapsed(r.stage_started_at) + '</div><p class="muted small">' + esc(t('usually')) + '</p>'
       + (!BOOT.qpOk ? '<div class="note">' + esc(t('qp_off')) + '</div>' : '') + (r.delayed ? '<div class="delayed">⚠ ' + esc(t('delayed')) + '</div>' : '') + '</div>';
   } else {
     if (r.status === 'needs_info') h += '<div class="note" style="font-size:19px"><b>' + esc(t('question')) + '</b><br>' + esc(r.qp_notes) + '</div>';
@@ -723,8 +723,8 @@ function renderRequest(){
     if (perms.staff && r.jobber_quote_url) h += '<p style="margin-top:12px"><a class="link" target="_blank" rel="noopener" href="' + esc(r.jobber_quote_url) + '">' + esc(t('open_jobber')) + ' ↗</a></p>';
   }
   if (r.changes && r.changes.length) h += '<h3>' + esc(t('changes')) + '</h3>' + r.changes.map(c => '<div class="hist">' + esc(c.text) + ' <span class="muted">· ' + esc(ago(c.created_at)) + (c.completed_at ? ' ✓' : '') + '</span></div>').join('');
-  if (r.status !== 'needs_client') h += '<details style="margin-top:16px"><summary class="small" style="font-weight:800">' + esc(t('request')) + '</summary><div class="small" style="white-space:pre-wrap;margin-top:6px">' + esc(r.transcript) + '</div>' + (r.transcript_en && r.transcript_en !== r.transcript ? '<div class="en">' + esc(r.transcript_en) + '</div>' : '') + '<div class="photos">' + (r.photo_ids||[]).map(p => '<div class="ph"><img alt="" src="/quotes/api/photos/' + esc(p) + '"></div>').join('') + '</div></details>';
-  h += '<details style="margin-top:8px" id="auditBox"><summary class="small" style="font-weight:800">' + esc(t('history')) + '</summary><div id="auditList" class="small"></div></details>';
+  if (r.status !== 'needs_client') h += '<details style="margin-top:16px"><summary class="small" style="font-weight:600">' + esc(t('request')) + '</summary><div class="small" style="white-space:pre-wrap;margin-top:6px">' + esc(r.transcript) + '</div>' + (r.transcript_en && r.transcript_en !== r.transcript ? '<div class="en">' + esc(r.transcript_en) + '</div>' : '') + '<div class="photos">' + (r.photo_ids||[]).map(p => '<div class="ph"><img alt="" src="/quotes/api/photos/' + esc(p) + '"></div>').join('') + '</div></details>';
+  h += '<details style="margin-top:8px" id="auditBox"><summary class="small" style="font-weight:600">' + esc(t('history')) + '</summary><div id="auditList" class="small"></div></details>';
   el.innerHTML = h;
   wireRequest();
 }
@@ -751,7 +751,7 @@ async function loadTranslation(r, L){
 }
 function changeBoxHTML(answer){
   return '<div class="card" id="chBox"><h3 style="margin-top:0">✏️ ' + esc(answer ? t('answer_voice') : t('ask_change')) + '</h3>'
-    + '<button class="btn primary talk" type="button" id="chTalk">🎤 <span>' + esc(t('change_hint')) + '</span></button>'
+    + '<button class="btn primary talk" type="button" id="chTalk"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg> <span>' + esc(t('change_hint')) + '</span></button>'
     + '<input class="big" id="chText" style="margin-top:10px" placeholder="' + esc(t('or_type')) + '">'
     + '<div id="chBusy" class="hidden" style="margin-top:8px"><span class="spin"></span> ' + esc(t('writing')) + '</div>'
     + '<div class="row hidden" id="chBtns" style="margin-top:10px"><button class="btn" type="button" id="chCancel">' + esc(t('cancel')) + '</button><button class="btn ok" type="button" id="chSend">' + esc(t('send_change')) + '</button></div></div>';
@@ -814,7 +814,7 @@ function sendModal(){
   openModal('<h2>' + esc(t('confirm_send', {n: cur.quote_number || '', c: cur.client_name})) + '</h2>'
     + '<label class="opt"><input type="checkbox" id="chEmail" checked> 📧 ' + esc(t('by_email')) + '</label>'
     + '<label class="opt"><input type="checkbox" id="chSms" checked> 📱 ' + esc(t('by_sms')) + '</label>'
-    + (s.total != null ? '<div style="font-size:26px;font-weight:900;margin:10px 0">' + esc(t('total')) + ': ' + esc(money(s.total)) + '</div>' : '')
+    + (s.total != null ? '<div style="font-size:26px;font-weight:700;margin:10px 0">' + esc(t('total')) + ': ' + esc(money(s.total)) + '</div>' : '')
     + '<div class="stack"><button class="btn primary" type="button" id="mSend">📤 ' + esc(t('send_now')) + '</button><button class="btn" type="button" id="mCancel">' + esc(t('cancel')) + '</button></div>');
   $('mCancel').onclick = closeModal;
   $('mSend').onclick = () => { const ch = []; if ($('chEmail').checked) ch.push('email'); if ($('chSms').checked) ch.push('sms'); if (!ch.length) return; doAction({action: 'send_to_client', channels: ch}, ''); };
@@ -830,7 +830,7 @@ function approveModal(){
   $('mOffice').onclick = () => doAction({action: 'approve', schedule: {mode: 'office', note: $('mNote').value}}, '');
 }
 function waitModal(){
-  openModal('<h2>' + esc(t('wait_title')) + '</h2><p style="font-weight:800">' + esc(t('remind')) + '</p>'
+  openModal('<h2>' + esc(t('wait_title')) + '</h2><p style="font-weight:600">' + esc(t('remind')) + '</p>'
     + [['none', t('r_none'), ''], ['2', t('r_2'), today(2)], ['7', t('r_7'), today(7)], ['pick', t('r_pick'), '']].map((o, i) => '<label class="opt"><input type="radio" name="rem" value="' + o[0] + '" data-d="' + o[2] + '"' + (i === 1 ? ' checked' : '') + '> ' + esc(o[1]) + '</label>').join('')
     + '<input class="big hidden" type="date" id="mDate" min="' + today() + '">'
     + '<div class="stack" style="margin-top:10px"><button class="btn warn" type="button" id="mSave">⏳ ' + esc(t('save')) + '</button><button class="btn" type="button" id="mCancel">' + esc(t('cancel')) + '</button></div>');
@@ -850,7 +850,7 @@ function renderClientView(){
   const title = (L === 'es' && tr && tr.title) || s.title;
   $('clientView').innerHTML = '<div class="cv"><div class="cvhead"><div class="cvco">Stahlman-England<small>Irrigation, Inc.</small></div><div class="cvtools"><button class="navbtn ' + (L === 'es' ? '' : 'es') + '" type="button" id="cvLang">' + (L === 'es' ? 'English' : 'Español') + '</button><button class="navbtn" type="button" id="cvClose" aria-label="' + esc(tl(L,'close')) + '">✕</button></div></div>'
     + '<div class="cvtitle">' + esc(tl(L,'quote')) + (s.number ? ' #' + esc(s.number) : '') + '</div><div class="cvmeta muted">' + esc(date) + '</div>'
-    + (title ? '<div style="font-size:22px;font-weight:800;margin-top:8px">' + esc(title) + '</div>' : '')
+    + (title ? '<div style="font-size:22px;font-weight:600;margin-top:8px">' + esc(title) + '</div>' : '')
     + '<div class="cvmeta" style="margin-top:10px"><span class="muted">' + esc(tl(L,'prepared_for')) + ':</span> <b>' + esc(s.client_name || r.client_name) + '</b></div>'
     + '<div class="cvmeta"><span class="muted">' + esc(tl(L,'property')) + ':</span> ' + esc(s.address || r.property_address) + '</div>'
     + (L === 'es' && !tr && navigator.onLine ? '<p class="muted small" style="margin-top:8px">' + esc(tl(L,'translating')) + '</p>' : '')
@@ -899,19 +899,19 @@ table{width:100%;border-collapse:collapse;font-size:16px}
 th,td{border-bottom:1px solid #CBD5E1;padding:10px 8px;text-align:left;vertical-align:middle}
 th{font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
 .sw{width:28px;height:28px}
-.chip{display:inline-block;padding:4px 10px;border-radius:999px;border:2px solid #000;font-weight:800;font-size:14px;margin:3px}
+.chip{display:inline-block;padding:4px 10px;border-radius:999px;border:1.5px solid #667085;font-weight:600;font-size:14px;margin:3px}
 .chip.on{background:var(--ok-bg);color:var(--ok);border-color:var(--ok)}
 .chip.off{background:var(--bad-bg);color:var(--bad);border-color:var(--bad)}
-.sbtn{min-height:40px;padding:6px 14px;border:2px solid #000;border-radius:10px;background:#fff;font-weight:800;cursor:pointer}
+.sbtn{min-height:40px;padding:6px 14px;border:1.5px solid #667085;border-radius:10px;background:#fff;font-weight:600;cursor:pointer}
 .sbtn.p{background:var(--brand-dk);color:#fff;border-color:var(--brand-dk)}
-input.s{border:2px solid #000;border-radius:8px;padding:8px;font-size:16px;width:100%}
+input.s{border:1.5px solid #667085;border-radius:8px;padding:8px;font-size:16px;width:100%}
 code{background:var(--soft);padding:2px 6px;border-radius:4px;font-size:14px;word-break:break-all}
 </style>
 </head>
 <body>
 <nav class="topnav">
-  <div class="nav-left"><div class="nav-co">Stahlman-England<small>Irrigation</small></div><div class="nav-sep"></div><div class="nav-app">Quotes · Settings</div></div>
-  <div class="nav-right"><a class="navbtn" href="/quotes/">Quotes</a><a class="navbtn" href="/dashboard">Apps</a></div>
+  <div class="nav-left"><a class="navback" href="/quotes/"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Quotes</a><img src="/ui/logo.png" alt="Stahlman-England" width="50" height="27"><div class="nav-app">Quotes settings</div></div>
+  <div class="nav-right"><a class="navbtn" href="/dashboard">Apps</a></div>
 </nav>
 <main class="wrap">
   <h2>Quotes settings</h2>

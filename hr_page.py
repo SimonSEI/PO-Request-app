@@ -126,6 +126,7 @@ h3+.ann{padding-top:0}
 .ic{width:36px;height:36px;border-radius:8px;border:1px solid var(--line);color:var(--ink2);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .search{max-width:280px}
 .mob{display:none}
+@media(max-width:480px){.top img{display:none}.top{gap:8px}.top h1{font-size:14px;letter-spacing:-.01em}.top .switch button{padding-left:8px;padding-right:8px}}
 @media(max-width:860px){
   nav.side,.who{display:none}
   .mob{display:flex;gap:20px;padding:0 16px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);scrollbar-width:none}
@@ -133,7 +134,10 @@ h3+.ann{padding-top:0}
   .mob button{background:none;border:0;border-bottom:2px solid transparent;padding:12px 0;font-size:14px;font-weight:500;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
   .mob button.on{color:var(--brand);border-color:var(--brand)}
   main{padding:24px 16px 48px}
-  .top{padding:0 16px;height:58px}
+  .top{padding:0 16px;height:58px;gap:10px}
+  .top .back{padding-right:10px}
+  .top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .switch button{padding:6px 10px}
   .grid{gap:16px}
   .card{padding:16px}
   .search{max-width:none;flex:1 1 100%}
@@ -151,6 +155,7 @@ h3+.ann{padding-top:0}
 <body>
 <header class="top">
   <a class="back" href="/dashboard"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Apps</a>
+  <img src="/ui/logo.png" alt="Stahlman-England" width="50" height="27">
   <h1>Human Resources</h1>
   <span class="sp"></span>
   {% if is_admin %}
