@@ -291,11 +291,12 @@ function renderStatus(){
 function renderInbox(){
   var waiting = S.inbox.filter(function(x){ return x.status === 'received'; });
   var other = S.inbox.filter(function(x){ return x.status === 'other'; });
-  var done = S.inbox.filter(function(x){ return x.status === 'inputted' || x.status === 'ignored'; });
+  var check = S.inbox.filter(function(x){ return x.recheck_note; });
+  var done = S.inbox.filter(function(x){ return !x.recheck_note && (x.status === 'inputted' || x.status === 'ignored'); });
   var late = waiting.filter(function(x){ return x.overdue; }).length;
   $('inbox-count').textContent = waiting.length;
   $('inbox-count').className = 'count' + (waiting.length ? '' : ' zero');
-  $('inbox-hint').textContent = waiting.length ? (late ? late + ' waiting long enough that Christian is emailed' : 'waiting to be entered on the sheet')
+  $('inbox-hint').textContent = check.length ? check.length + ' on the sheet to check' : waiting.length ? (late ? late + ' waiting long enough that Christian is emailed' : 'waiting to be entered on the sheet')
                                                : 'nothing waiting — non-pump vendor invoice PDFs show here as they arrive';
   var tabName = S.tab ? S.tab.label : 'this month';
   function line(x, kind){
@@ -305,17 +306,21 @@ function renderInbox(){
         '<button class="sm" data-decide="ignore" data-id="' + x.id + '">Not a vendor invoice</button>';
     else if (kind === 'other') acts = '<button class="sm" data-decide="vendor" data-id="' + x.id + '">It\'s a vendor invoice</button>' +
         '<button class="sm" data-decide="ignore" data-id="' + x.id + '">Not a vendor invoice</button>';
+    else if (kind === 'check') acts = '<button class="sm" data-goto="' + x.row_id + '">Show row</button>' +
+        '<button class="sm" data-decide="checked" data-id="' + x.id + '">Checked</button>';
     else acts = (x.row_id ? '<button class="sm" data-goto="' + x.row_id + '">Show row</button>' : '') +
         '<button class="sm" data-decide="undo" data-id="' + x.id + '">Undo</button>';
     var days = kind === 'waiting' ? '<span class="' + (x.overdue ? 'late' : '') + '">' + x.days_waiting + 'd</span>' : '';
     return '<tr class="' + (kind === 'done' ? 'done' : '') + '"><td>' + esc(x.received_at.slice(0, 10)) + '</td><td><b>' + esc(x.vendor || '—') +
       '</b><div class="small muted">' + esc(x.sender) + '</div></td><td>' + esc(x.inv_no || '—') + '</td><td>' + esc(x.inv_date || '') +
-      '</td><td class="num">' + (x.inv_total != null ? '$' + money(x.inv_total) : '') + '</td><td>' + esc(x.summary || x.subject || '') +
+      '</td><td class="num">' + (x.inv_total != null ? '$' + money(x.inv_total) : '') + '</td><td>' + (kind === 'check' ? '<b class="late">' + esc(x.recheck_note) + '</b><br>' : '') + esc(x.summary || x.subject || '') +
       '</td><td class="num">' + days + (kind === 'done' ? (x.status === 'ignored' ? 'not a vendor invoice' : 'entered') : '') +
       '</td><td><div class="acts"><a href="/vendor-invoices/api/inbox/' + x.id + '/file" target="_blank"><button class="sm">PDF</button></a>' + acts + '</div></td></tr>';
   }
   var head = '<tr><th>Received</th><th>Vendor</th><th>Invoice #</th><th>Inv. date</th><th class="num">Total</th><th>What for</th><th class="num">Waiting</th><th></th></tr>';
   var h = '';
+  if (check.length) h += '<p class="small" style="margin:0 0 4px"><b>Check these on the sheet</b> — they were entered from a rough reading, and Claude reads the PDF differently. ' +
+      'Nothing on the sheet was changed.</p><div class="list-wrap" style="margin-bottom:12px"><table class="list">' + head + check.map(function(x){ return line(x, 'check'); }).join('') + '</table></div>';
   if (waiting.length) h += '<div class="list-wrap"><table class="list">' + head + waiting.map(function(x){ return line(x, 'waiting'); }).join('') + '</table></div>';
   if (other.length) h += '<p class="small muted" style="margin:12px 0 0"><b>PDFs from senders not on the sheet yet</b> — not counted until someone says they\'re a vendor invoice. ' +
       'The answer is remembered for that sender.</p><div class="list-wrap"><table class="list">' + head + other.map(function(x){ return line(x, 'other'); }).join('') + '</table></div>';

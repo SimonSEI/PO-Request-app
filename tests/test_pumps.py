@@ -19,7 +19,7 @@ import tempfile
 import unittest
 import zipfile
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -9662,6 +9662,49 @@ W/O No. 41105'''
         what = {f['file']: f['what'] for f in recent}
         self.assertIn('Added as a bill', what['Inv_31000.pdf'])
         self.assertIn('not pump related', what['menu.pdf'])
+
+
+    def test_mailbox_scan_tries_a_failed_file_again(self):
+        self.extracts['Inv_31010.pdf'] = extraction('bill', '31010', po='PO778', client='Osprey Point', subtotal=250)
+        self.texts['Inv_31010.pdf'] = self.texts['Inv_31011.pdf'] = 'Invoice ... office@wettec.biz'
+        self.extracts['Inv_31011.pdf'] = extraction('bill', '31011', po='PO779', client='Osprey Point', subtotal=260)
+        mail = [('rt1', {'from': {'emailAddress': {'address': 'office@wettec.biz'}}, 'subject': 'Two invoices',
+                         'receivedDateTime': '2026-10-01T12:00:00Z'})]
+        files = [('Inv_31010.pdf', b'%PDF fake 31010'), ('Inv_31011.pdf', b'%PDF fake 31011')]
+        P.CFG.update(fetch_emails=lambda log_table, extensions, since: {'emails': mail, 'source': 'graph_api', 'diagnostics': {}},
+                     graph_attachments=lambda uid: files, email_enabled=True)
+        ingest, read, bad = P.ingest_document, [], ['Inv_31011.pdf']
+
+        def flaky(filename, data, **k):
+            read.append(filename)
+            if filename in bad:
+                raise OSError('disk')
+            return ingest(filename, data, **k)
+        P.ingest_document = flaky
+        self.addCleanup(setattr, P, 'ingest_document', ingest)
+        conn = P._conn()
+        self.addCleanup(conn.close)
+        logged = lambda: conn.execute("SELECT COUNT(*) FROM pump_email_scan_log WHERE email_uid='rt1'").fetchone()[0]
+        self.assertEqual(P.scan_mailbox()['documents_added'], 1)
+        self.assertEqual(logged(), 0, 'not marked as read')
+        bad.clear()
+        self.assertEqual(P.scan_mailbox()['documents_added'], 1)
+        self.assertEqual(read, ['Inv_31010.pdf', 'Inv_31011.pdf', 'Inv_31011.pdf'], 'the good one is not read twice')
+        self.assertEqual((logged(), P._state_get('scan_retry:rt1')), (1, None))
+        # Still failing after a day: a to-do, and it stops trying.
+        mail[0] = ('rt2', mail[0][1])
+
+        def broken(uid):
+            raise OSError('mailbox timed out')
+        P.CFG['graph_attachments'] = broken
+        P._state_set('scan_retry:rt2', {'since': (datetime.now() - timedelta(hours=25)).strftime('%Y-%m-%d %H:%M:%S')})
+        P.scan_mailbox()
+        todo = conn.execute("SELECT title, detail FROM pump_todos WHERE key='scan-failed:rt2'").fetchone()
+        self.assertIn('Two invoices', todo['title'])
+        self.assertIn('mailbox timed out', todo['detail'])
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM pump_email_scan_log WHERE email_uid='rt2'").fetchone()[0], 1)
+        conn.execute("DELETE FROM pump_todos WHERE key='scan-failed:rt2'")
+        conn.commit()
 
 
     # ── chasing the vendor ──────────────────────────────────────────────────

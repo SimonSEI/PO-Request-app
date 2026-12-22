@@ -197,7 +197,7 @@ def graph_attachments(msg_id, token=None):
 
     headers = {'Authorization': f'Bearer {token}'}
     url = f"https://graph.microsoft.com/v1.0/users/{PO_EMAIL_ADDRESS}/messages/{msg_id}/attachments"
-    response = http_requests.get(url, headers=headers)
+    response = http_requests.get(url, headers=headers, timeout=60)
     response.raise_for_status()
 
     attachments = []
@@ -210,7 +210,7 @@ def graph_attachments(msg_id, token=None):
         elif att.get('@odata.type') == '#microsoft.graph.itemAttachment':
             # Forwarded email attachment - check for nested file attachments
             item_att_url = f"{url}/{att['id']}?$expand=microsoft.graph.itemAttachment/item"
-            item_resp = http_requests.get(item_att_url, headers=headers)
+            item_resp = http_requests.get(item_att_url, headers=headers, timeout=60)
             if item_resp.ok:
                 item_data = item_resp.json()
                 nested_item = item_data.get('item', {})

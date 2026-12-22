@@ -556,10 +556,17 @@ Return ONLY valid JSON, no explanation:
                         continue
             print(f"  ✅ Claude extracted vendor invoice: {result['sub_contractor']} #{result['invoice_number']}")
             note_po_claude_problem('')
+            result['read_by'] = 'claude'
             return result
         except Exception as e:
             print(f"  ⚠ Claude extraction failed, falling back to regex: {e}")
             note_po_claude_problem(e, 'reading vendor invoices')
+            # Claude itself is unavailable (no credit, key, busy), or only this document can't be read?
+            result['claude_down'] = isinstance(e, anthropic.APIError) and not (
+                isinstance(e, anthropic.BadRequestError) and 'credit' not in str(e).lower())
+    else:
+        result['claude_down'] = True
+    result['read_by'] = 'basic'
 
     # ── Regex fallback ──────────────────────────────────────────────────────
     # Vendor name: first non-empty line that looks like a company name
@@ -1425,10 +1432,15 @@ def _auto_check_po_emails_run():
 
         for msg_uid, msg in emails:
             # Extract attachments based on source
-            if source == 'graph_api':
-                attachments = extract_attachments_from_graph_message(msg_uid)
-            else:
-                attachments = extract_attachments_from_email(msg)
+            try:
+                if source == 'graph_api':
+                    attachments = extract_attachments_from_graph_message(msg_uid)
+                else:
+                    attachments = extract_attachments_from_email(msg)
+            except Exception as e:
+                # Not logged, so it's tried again next hour - and the other emails still go through.
+                print(f"⚠ Could not open an email's attachments (tried again next check): {e}")
+                continue
             if not attachments:
                 continue
 

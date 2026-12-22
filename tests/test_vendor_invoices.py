@@ -298,6 +298,109 @@ class VendorInvoicesTest(unittest.TestCase):
         V.scan_inbox()
         self.assertEqual({x['inv_no']: x['status'] for x in V.inbox()}, {'1': 'received', '2': 'received'})
 
+    def test_a_pdf_that_would_not_open_is_tried_again(self):
+        self.mail.add('m1', 'billing@pelicanlawn.example', 'Invoice 46210', 'a.pdf')
+        self.fields = {'m1': {'sub_contractor': 'Pelican Lawn', 'invoice_number': '46210', 'invoice_total': 10}}
+
+        def broken(uid):
+            raise OSError('mailbox timed out')
+        V._cfg['graph_attachments'] = broken
+        self.assertEqual(V.scan_inbox()['added'], 0)
+        self.assertEqual(q("SELECT * FROM vib_email_log WHERE email_uid='m1'"), [], 'not marked as read')
+        V._cfg['graph_attachments'] = self.mail.attachments
+        self.assertEqual(V.scan_inbox()['added'], 1)
+        self.assertEqual(V._setting('retry:m1'), '')
+        self.assertEqual(V.scan_inbox()['emails_checked'], 0)
+        # Still failing a day later: listed for a person, and not tried for ever.
+        self.mail.add('m2', 'billing@pelicanlawn.example', 'Invoice 46211', 'b.pdf')
+        V._cfg['graph_attachments'] = broken
+        V._set_setting('retry:m2', json.dumps({'since': (V._now() - timedelta(hours=25)).strftime('%Y-%m-%d %H:%M:%S')}))
+        V.scan_inbox()
+        self.assertIn('Invoice 46211', next(x for x in V.inbox() if x['status'] == 'other')['summary'])
+        self.assertEqual(V.scan_inbox()['emails_checked'], 0)
+
+    def test_only_the_failed_pdf_is_read_again(self):
+        self.mail.add('m1', 'billing@pelicanlawn.example', 'Invoices', 'a.pdf')
+        self.fields = {'x1': {'sub_contractor': 'Pelican Lawn'}, 'x2': {'sub_contractor': 'Pelican Lawn', 'invoice_number': '7'}}
+        V._cfg['graph_attachments'] = lambda uid: [('a.pdf', b'%PDF x1'), ('b.pdf', b'%PDF x2')]
+        add, bad = V.add_received, ['b.pdf']
+
+        def flaky(uid, filename, *a):
+            if filename in bad:
+                raise OSError('disk')
+            return add(uid, filename, *a)
+        V.add_received = flaky
+        self.addCleanup(setattr, V, 'add_received', add)
+        V.scan_inbox()
+        bad.clear()
+        V.scan_inbox()
+        self.assertEqual(sorted(x['filename'] for x in V.inbox()), ['a.pdf', 'b.pdf'])
+
+    def test_read_again_once_claude_is_back(self):
+        when = V._now().strftime('%Y-%m-%dT%H:%M:%SZ')
+        for n in ('1', '2', '3'):
+            self.mail.add('m' + n, f'ap{n}@pelicanlawn.example', 'Invoice', n + '.pdf', received=when)
+            self.fields['m' + n] = {'sub_contractor': 'Pelican Lawn', 'invoice_number': '4640' + n, 'invoice_total': 10,
+                                    'read_by': 'basic', 'claude_down': True}
+        V.scan_inbox()
+        rec = {x['inv_no']: x['id'] for x in V.inbox()}
+        tid, _ = V.add_tab('NOVEMBER 2026')
+        wrong = V.enter_received(rec['46402'], tid, by='Office')
+        V.enter_received(rec['46403'], tid, by='Office')
+        # Still down: nothing touched.
+        self.assertEqual(V.reread_received()['read'], 0)
+        for n, total in (('1', 1250.5), ('2', 990), ('3', 10)):
+            self.fields['m' + n].update(invoice_total=total, read_by='claude', claude_down=False)
+        self.assertEqual(V.reread_received(), {'read': 3, 'corrected': 1, 'to_check': 1})
+        got = {x['inv_no']: x for x in V.inbox()}
+        self.assertEqual(got['46401']['inv_total'], 1250.5)
+        self.assertEqual(got['46402']['recheck_note'], 'The PDF reads total $990.00, the sheet has $10.00')
+        self.assertEqual(got['46403']['recheck_note'], '')
+        row = next(r for r in V.tab_rows(tid) if r['id'] == wrong['id'])
+        self.assertEqual(V._money(row['inv_total']), 10, 'the sheet is never changed')
+        V.decide_received(rec['46402'], 'checked')
+        self.assertEqual([x['recheck_note'] for x in V.inbox() if x['recheck_note']], [])
+        self.assertEqual(V.reread_received()['read'], 0, 'read once')
+
+    def test_a_pdf_claude_cannot_read_does_not_hold_up_the_rest(self):
+        when = V._now().strftime('%Y-%m-%dT%H:%M:%SZ')
+        for n in ('1', '2'):
+            self.mail.add('m' + n, f'ap{n}@pelicanlawn.example', 'Invoice', n + '.pdf', received=when)
+            self.fields['m' + n] = {'sub_contractor': 'Pelican Lawn', 'invoice_number': '4650' + n, 'read_by': 'basic'}
+        V.scan_inbox()
+        self.fields['m1'].update(read_by='claude', invoice_total=5)
+        self.assertEqual(V.reread_received()['corrected'], 1)
+        self.assertEqual(V.reread_received()['read'], 0)
+
+    def test_reader_says_whether_claude_is_down(self):
+        import anthropic
+        import httpx
+        saved = (A.ANTHROPIC_API_KEY, A.anthropic.Anthropic, A.is_claude_matching_enabled)
+
+        class Client:
+            error = None
+
+            def __init__(self, **k):
+                self.messages = self
+
+            def create(self, **k):
+                raise Client.error
+
+        def bad_request(msg):
+            r = httpx.Response(400, request=httpx.Request('POST', 'https://example.com'))
+            return anthropic.BadRequestError(msg, response=r, body=None)
+        A.ANTHROPIC_API_KEY, A.anthropic.Anthropic = 'k', Client
+        A.is_claude_matching_enabled = lambda: True
+        try:
+            for err, down in ((bad_request('Your credit balance is too low'), True), (bad_request('bad text'), False),
+                              (ValueError('not JSON'), False)):
+                Client.error = err
+                f = A.extract_vendor_invoice_from_text('Pelican Lawn Services\nInvoice # 46500\nTotal $12.00')
+                self.assertEqual((f['read_by'], f['claude_down'], f['invoice_total']), ('basic', down, 12.0))
+        finally:
+            A.ANTHROPIC_API_KEY, A.anthropic.Anthropic, A.is_claude_matching_enabled = saved
+            A.note_po_claude_problem('')
+
     # ── emails to Christian ──
 
     def test_invoice_never_entered_emails_christian(self):
