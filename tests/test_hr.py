@@ -34,7 +34,7 @@ H._cfg['sync_mail'] = True
 A.limiter.enabled = False
 APP_URL = 'https://web-production-01609.up.railway.app'
 HR_TABLES = ['hr_employees', 'hr_leave', 'hr_documents', 'hr_acks', 'hr_certs', 'hr_announcements',
-             'hr_requests', 'hr_notes', 'hr_checklist', 'hr_admins', 'hr_audit']
+             'hr_requests', 'hr_notes', 'hr_checklist', 'hr_admins', 'hr_audit', 'hr_holidays']
 
 
 def next_weekday(d, wd):
@@ -62,6 +62,7 @@ class Base(unittest.TestCase):
              (5, 'nomail', pw, 'technician', 'No Mail', None, 'install')])
         conn.commit()
         conn.close()
+        H.init_db()  # recreate any missing tables and re-seed 2027 holidays if that year is empty
         self.sent = []
         self._mail = mock.patch.object(A, 'send_app_email',
                                        lambda to, subj, body: self.sent.append((to, subj, body)) or (True, ''))
@@ -215,7 +216,8 @@ class HrAccessTest(Base):
         self.assertEqual(tech.get('/hr').status_code, 200)
         self.assertNotIn('id="sw-admin"', tech.get('/hr').get_data(as_text=True))
         for url in ('/hr/api/admin/overview', '/hr/api/admin/employees', '/hr/api/admin/leave',
-                    '/hr/api/admin/requests', '/hr/api/admin/settings', '/hr/api/admin/documents'):
+                    '/hr/api/admin/requests', '/hr/api/admin/settings', '/hr/api/admin/documents',
+                    '/hr/api/admin/holidays'):
             self.assertEqual(tech.get(url).status_code, 403, url)
         self.assertEqual(tech.post('/hr/api/admin/employees', json={'first_name': 'X'}).status_code, 403)
         self.assertEqual(tech.get('/hr/api/admin/export.csv').status_code, 403)
@@ -263,9 +265,18 @@ class HrEmployeeSideTest(Base):
 
     def test_time_off_request_approval_and_balances(self):
         tech, boss = self.client('ramon'), self.client('boss')
+        hols = {date.fromisoformat(r[0]) for r in self.q("SELECT date FROM hr_holidays")}
         mon = next_weekday(date.today(), 0)
+        for _ in range(60):
+            end = mon + timedelta(days=6)
+            if H.weekdays_between(mon, end, hols) == 5:
+                break
+            mon += timedelta(days=7)
+        else:
+            self.fail('could not find a 5-workday week')
+        eid = tech.get('/hr/api/me').get_json()['me']['id']
         r = tech.post('/hr/api/me/leave', json={'type': 'Vacation', 'start_date': mon.isoformat(),
-                                                'end_date': (mon + timedelta(days=6)).isoformat(), 'note': 'family trip'})
+                                                'end_date': end.isoformat(), 'note': 'family trip'})
         self.assertTrue(r.get_json()['success'])
         self.assertEqual(sorted(t for t, *_ in self.sent), ['beatriz@example.com', 'olga@example.com'])
         lid = r.get_json()['id']
@@ -275,16 +286,14 @@ class HrEmployeeSideTest(Base):
         sat = next_weekday(date.today(), 5)
         self.assertIn('weekend', tech.post('/hr/api/me/leave', json={'type': 'Vacation', 'start_date': sat.isoformat(),
                                                                      'end_date': (sat + timedelta(days=1)).isoformat()}).get_json()['error'])
-        b = tech.get('/hr/api/me').get_json()['balances']
-        if mon.year == date.today().year:
-            self.assertEqual((b['pto']['pending'], b['pto']['left']), (5.0, 10.0))
+        year_bal = next(b for b in boss.get(f'/hr/api/admin/leave?year={mon.year}').get_json()['balances'] if b['id'] == eid)
+        self.assertEqual((year_bal['pto']['pending'], year_bal['pto']['left']), (5.0, 10.0))
         self.sent.clear()
         self.assertTrue(boss.post(f'/hr/api/admin/leave/{lid}', json={'status': 'Approved'}).get_json()['success'])
         self.assertEqual(self.sent[0][0], 'ramon@example.com')
         self.assertIn('approved', self.sent[0][1])
-        b = tech.get('/hr/api/me').get_json()['balances']
-        if mon.year == date.today().year:
-            self.assertEqual((b['pto']['used'], b['pto']['left']), (5.0, 5.0))
+        year_bal = next(b for b in boss.get(f'/hr/api/admin/leave?year={mon.year}').get_json()['balances'] if b['id'] == eid)
+        self.assertEqual((year_bal['pto']['used'], year_bal['pto']['left']), (5.0, 5.0))
         self.assertTrue(tech.post(f'/hr/api/me/leave/{lid}/cancel').get_json()['success'])
         self.assertEqual(self.q("SELECT status FROM hr_leave WHERE id=?", lid)[0][0], 'Cancelled')
 
@@ -334,6 +343,7 @@ class HrAdminSideTest(Base):
         self.assertEqual(len(emp['checklist']), len(H.ONBOARDING_ITEMS))
         self.assertTrue(emp['has_login'])
         self.assertEqual(emp['pay_rate'], 24.5)
+        self.assertIsNone(emp['hire_date'])
         kid = emp['checklist'][0]['id']
         self.assertEqual(boss.post(f'/hr/api/admin/checklist/{kid}/toggle').get_json()['done'], 1)
         ov = boss.get('/hr/api/admin/overview').get_json()
@@ -427,6 +437,111 @@ class HrAdminSideTest(Base):
         self.assertEqual(sorted(t for t, *_ in self.sent),
                          ['beatriz@example.com', 'olga@example.com', 'ramon@example.com'])
         self.assertEqual(self.client('ramon').get('/hr/api/me').get_json()['announcements'][0]['title'], 'Holiday party')
+
+
+class HrJanuary2027Test(Base):
+    def test_2027_holidays_seeded_and_admin_can_edit(self):
+        boss, tech = self.client('boss'), self.client('ramon')
+        rows = self.q("SELECT date, name FROM hr_holidays WHERE year=2027 ORDER BY date")
+        dates = [d for d, _ in rows]
+        for d in ('2027-01-01', '2027-05-31', '2027-07-05', '2027-09-06', '2027-11-25', '2027-11-26',
+                  '2027-12-24', '2027-12-31'):
+            self.assertIn(d, dates)
+        self.assertEqual(len(dates), 14)
+        listed = boss.get('/hr/api/admin/holidays?year=2027').get_json()
+        self.assertTrue(listed['success'])
+        self.assertEqual(len(listed['holidays']), 14)
+        html = boss.get('/hr').get_data(as_text=True)
+        self.assertIn('Company holidays', html)
+        added = boss.post('/hr/api/admin/holidays', json={'date': '2027-03-26', 'name': 'Good Friday'}).get_json()
+        self.assertTrue(added['success'], added)
+        self.assertEqual(self.q("SELECT name FROM hr_holidays WHERE date='2027-03-26'")[0][0], 'Good Friday')
+        hid = added['id']
+        self.assertTrue(boss.post(f'/hr/api/admin/holidays/{hid}/delete').get_json()['success'])
+        self.assertEqual(self.q("SELECT 1 FROM hr_holidays WHERE date='2027-03-26'"), [])
+        self.assertEqual(tech.post('/hr/api/admin/holidays', json={'date': '2027-03-26', 'name': 'X'}).status_code, 403)
+
+    def test_holidays_are_not_charged_as_pto(self):
+        tech = self.client('ramon')
+        # Fri 2027-05-28 through Memorial Day Mon 2027-05-31: only Friday counts.
+        r = tech.post('/hr/api/me/leave', json={'type': 'Vacation', 'start_date': '2027-05-28',
+                                                'end_date': '2027-05-31'})
+        self.assertTrue(r.get_json()['success'], r.get_json())
+        self.assertEqual(self.q("SELECT days FROM hr_leave WHERE id=?", r.get_json()['id'])[0][0], 1.0)
+        only = tech.post('/hr/api/me/leave', json={'type': 'Vacation', 'start_date': '2027-05-31'})
+        self.assertIn('holiday', only.get_json()['error'])
+        half = tech.post('/hr/api/me/leave', json={'type': 'Sick', 'start_date': '2027-07-05', 'half_day': True})
+        self.assertIn('holiday', half.get_json()['error'])
+
+    def test_blank_hire_date_stays_empty(self):
+        boss = self.client('boss')
+        r = boss.post('/hr/api/admin/employees', json={'first_name': 'Pat', 'last_name': 'Lee'}).get_json()
+        self.assertTrue(r['success'], r)
+        emp = boss.get(f"/hr/api/admin/employees/{r['id']}").get_json()['employee']
+        self.assertIsNone(emp['hire_date'])
+        self.assertEqual(self.q("SELECT hire_date FROM hr_employees WHERE id=?", r['id'])[0][0], None)
+        ov = boss.get('/hr/api/admin/overview').get_json()
+        self.assertTrue(ov['success'])
+        self.assertFalse(any(u['name'] == 'Pat Lee' and u['kind'] == 'Work anniversary' for u in ov['upcoming']))
+        csv_text = boss.get('/hr/api/admin/export.csv').get_data(as_text=True)
+        self.assertIn('Pat,Lee', csv_text)
+        kept = boss.post('/hr/api/admin/employees', json={'first_name': 'Kim', 'last_name': 'Ng',
+                                                          'hire_date': '2019-04-15'}).get_json()
+        self.assertEqual(boss.get(f"/hr/api/admin/employees/{kept['id']}").get_json()['employee']['hire_date'],
+                         '2019-04-15')
+        blanked = boss.post(f"/hr/api/admin/employees/{kept['id']}", json={'hire_date': ''}).get_json()
+        self.assertTrue(blanked['success'])
+        self.assertIsNone(boss.get(f"/hr/api/admin/employees/{kept['id']}").get_json()['employee']['hire_date'])
+
+    def test_cross_year_leave_splits_balances(self):
+        tech, boss = self.client('ramon'), self.client('boss')
+        eid = tech.get('/hr/api/me').get_json()['me']['id']
+        # Tue 2026-12-29 through Mon 2027-01-04: 2026 has Dec 29-31 (3 days);
+        # 2027 has Jan 1 (holiday) and Jan 4 (1 day).
+        r = boss.post('/hr/api/admin/leave', json={'employee_id': eid, 'type': 'Vacation',
+                                                   'start_date': '2026-12-29', 'end_date': '2027-01-04',
+                                                   'approve': True}).get_json()
+        self.assertTrue(r['success'], r)
+        self.assertEqual(self.q("SELECT days FROM hr_leave WHERE id=?", r['id'])[0][0], 4.0)
+        b2026 = boss.get('/hr/api/admin/leave?year=2026').get_json()
+        b2027 = boss.get('/hr/api/admin/leave?year=2027').get_json()
+        row2026 = next(b for b in b2026['balances'] if b['id'] == eid)
+        row2027 = next(b for b in b2027['balances'] if b['id'] == eid)
+        self.assertEqual(row2026['pto']['used'], 3.0)
+        self.assertEqual(row2027['pto']['used'], 1.0)
+        self.assertTrue(any(l['id'] == r['id'] for l in b2026['leave']))
+        self.assertTrue(any(l['id'] == r['id'] for l in b2027['leave']))
+
+    def test_import_logins_skips_placeholders_and_filters_office(self):
+        conn = sqlite3.connect(A.DB_PATH)
+        pw = generate_password_hash('Secret-123')
+        conn.executemany(
+            "INSERT INTO users (username, password, role, full_name, email, tech_type) VALUES (?,?,?,?,?,?)",
+            [('tech1', pw, 'technician', 'Tech One', None, 'service'),
+             ('tech2', pw, 'technician', 'Tech Two', None, 'install'),
+             ('tech3', pw, 'technician', 'Tech Three', None, 'service'),
+             ('tech4', pw, 'technician', 'Tech Four', None, 'service'),
+             ('tech5', pw, 'technician', 'Tech Five', None, 'install'),
+             ('realtech', pw, 'technician', 'Real Tech', 'real@example.com', 'service')])
+        conn.commit()
+        conn.close()
+        boss = self.client('boss')
+        unlinked = {u['username'] for u in boss.get('/hr/api/admin/employees').get_json()['unlinked_logins']}
+        self.assertNotIn('tech1', unlinked)
+        self.assertIn('realtech', unlinked)
+        office = boss.post('/hr/api/admin/import-logins', json={'office_only': True}).get_json()
+        self.assertEqual(office['added'], 2)  # boss, office2
+        names = {r[0] for r in self.q("SELECT username FROM hr_employees")}
+        self.assertEqual(names, {'boss', 'office2'})
+        rest = boss.post('/hr/api/admin/import-logins', json={'role': 'technician'}).get_json()
+        self.assertEqual(rest['added'], 3)  # ramon, nomail, realtech
+        self.assertEqual(rest['skipped'], 5)
+        names = {r[0] for r in self.q("SELECT username FROM hr_employees")}
+        self.assertTrue({'ramon', 'nomail', 'realtech'} <= names)
+        self.assertFalse({'tech1', 'tech2', 'tech3', 'tech4', 'tech5'} & names)
+        leftover = boss.post('/hr/api/admin/import-logins').get_json()
+        self.assertEqual(leftover['added'], 0)
+        self.assertEqual(leftover['skipped'], 5)
 
 
 if __name__ == '__main__':

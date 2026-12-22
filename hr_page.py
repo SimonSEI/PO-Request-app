@@ -223,7 +223,7 @@ function leaveForm(adminEmpId, people){
   <div class="full"><label class="chk"><input type="checkbox" id="lv-half"> Half day (one day only)</label></div>
   <div class="full"><label>Note (optional)</label><textarea id="lv-note" placeholder="Anything the office should know. You don't need to give a medical reason."></textarea></div>
   ${people?`<div class="full"><label class="chk"><input type="checkbox" id="lv-approve" checked> Mark as approved</label></div>`:''}</div>
-  <p class="muted" style="margin-top:10px">Weekends are not counted.</p>`,
+  <p class="muted" style="margin-top:10px">Weekends and company holidays are not counted.</p>`,
   `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" onclick="submitLeave(${people?'true':'false'})">${people?'Add':'Send request'}</button>`);
 }
 async function submitLeave(admin){
@@ -237,7 +237,7 @@ async function cancelLeave(id){ if(!confirm('Cancel this time off?'))return; awa
 VIEWS.timeoff = async()=>{
   const d = await loadMe(); drawNav();
   const today=new Date().toISOString().slice(0,10);
-  M(`<div class="row"><div><h2>Time off</h2><p class="sub">Balances reset each January. Requests go to HR for approval.</p></div><span class="sp"></span><button class="btn pri" onclick="leaveForm()">🌴 Request time off</button></div>
+  M(`<div class="row"><div><h2>Time off</h2><p class="sub">Balances reset each January. Weekends and company holidays are not counted. Requests go to HR for approval.</p></div><span class="sp"></span><button class="btn pri" onclick="leaveForm()">🌴 Request time off</button></div>
   <div class="grid g4" style="margin-bottom:16px">${balanceCard('PTO (vacation + personal)', d.balances.pto,'#2563EB')}${balanceCard('Sick', d.balances.sick,'#059669')}
   <div class="card stat"><div class="l">Other leave this year</div><div class="n">${days(d.balances.other_used)}</div><div class="x">Bereavement, jury duty, unpaid</div></div></div>
   <div class="card"><h3>My requests</h3>${d.leave.length?`<div class="tbl"><table><tr><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Note</th><th></th></tr>
@@ -334,7 +334,7 @@ VIEWS.people = async()=>{
   M(`<div class="row"><div><h2>Employees</h2><p class="sub">${PEOPLE.filter(p=>p.status!=='Terminated').length} active · ${PEOPLE.filter(p=>p.status==='Terminated').length} former</p></div><span class="sp"></span>
     <input class="search" id="pq" placeholder="Search…" oninput="drawPeople()"><select id="pst" style="width:auto" onchange="drawPeople()"><option value="cur">Current</option><option value="Terminated">Former</option><option value="">Everyone</option></select>
     <a class="btn" href="/hr/api/admin/export.csv">⬇ CSV</a><button class="btn pri" onclick="empForm()">＋ Add employee</button></div>
-  ${d.unlinked_logins.length?`<div class="banner">🔗 <span><b>${d.unlinked_logins.length}</b> Office App login${d.unlinked_logins.length>1?'s have':' has'} no employee record yet.</span><span style="flex:1"></span><button class="btn sm" onclick="importLogins()">Create records for them</button></div>`:''}
+  ${d.unlinked_logins.length?`<div class="banner">🔗 <span><b>${d.unlinked_logins.length}</b> Office App login${d.unlinked_logins.length>1?'s have':' has'} no employee record yet. Placeholder tech accounts are skipped.</span><span style="flex:1"></span><button class="btn sm" onclick="importLogins(true)">Office staff only</button><button class="btn sm" onclick="importLogins(false)">Everyone</button></div>`:''}
   <div class="card"><div class="tbl" id="ptbl"></div></div>`);
   drawPeople();
 };
@@ -342,9 +342,9 @@ function drawPeople(){
   const q=(val('pq')||'').toLowerCase(), st=val('pst');
   const rows=PEOPLE.filter(p=>(st==='cur'?p.status!=='Terminated':!st||p.status===st)&&(!q||[p.name,p.job_title,p.department,p.username,p.email].join(' ').toLowerCase().includes(q)));
   document.getElementById('ptbl').innerHTML=rows.length?`<table><tr><th></th><th>Name</th><th>Title</th><th>Department</th><th>Manager</th><th>Start date</th><th>Status</th><th>Login</th></tr>
-  ${rows.map(p=>`<tr class="click" onclick="openEmp(${p.id})"><td style="width:44px"><div class="av">${initials(p.name)}</div></td><td><b>${esc(p.name)}</b><div class="muted">${esc(p.employment_type||'')}</div></td><td>${esc(p.job_title)}</td><td>${esc(p.department)}</td><td>${esc(p.manager_name)}</td><td>${fmtD(p.hire_date)}</td><td>${pill(p.status)}</td><td>${p.has_login?'<span class="pill p-ok">'+esc(p.username)+'</span>':'<span class="muted">none</span>'}</td></tr>`).join('')}</table>`:'<div class="empty">No employees match.</div>';
+  ${rows.map(p=>`<tr class="click" onclick="openEmp(${p.id})"><td style="width:44px"><div class="av">${initials(p.name)}</div></td><td><b>${esc(p.name)}</b><div class="muted">${esc(p.employment_type||'')}</div></td><td>${esc(p.job_title)}</td><td>${esc(p.department)}</td><td>${esc(p.manager_name)}</td><td>${fmtD(p.hire_date)||'—'}</td><td>${pill(p.status)}</td><td>${p.has_login?'<span class="pill p-ok">'+esc(p.username)+'</span>':'<span class="muted">none</span>'}</td></tr>`).join('')}</table>`:'<div class="empty">No employees match.</div>';
 }
-async function importLogins(){const d=await api('/hr/api/admin/import-logins',{});toast(`Added ${d.added} employee record${d.added===1?'':'s'}`);go('people');}
+async function importLogins(officeOnly){const d=await api('/hr/api/admin/import-logins', officeOnly?{office_only:true}:{});toast(`Added ${d.added} employee record${d.added===1?'':'s'}${d.skipped?` · skipped ${d.skipped} placeholder`:''}`);go('people');}
 
 const EMP_FIELDS=[['sec','Name & contact'],['first_name','First name'],['last_name','Last name'],['preferred_name','Preferred name'],['email','Work email','email'],['phone','Mobile phone','tel'],['personal_email','Personal email','email'],
  ['address','Street address','text','full'],['city','City'],['state','State'],['zip','ZIP'],['birth_date','Date of birth','date'],['shirt_size','Shirt size'],
@@ -356,7 +356,7 @@ function jobFields(e){
   <div><label>Department</label><input id="e-department" list="depts" value="${esc(e.department||'')}"><datalist id="depts">${['Service','Installation','Pumps','Office','Management','Maintenance'].map(x=>`<option>${x}</option>`).join('')}</datalist></div>
   <div><label>Manager</label><select id="e-manager_id"><option value="">—</option>${mgr.map(p=>`<option value="${p.id}"${p.id===e.manager_id?' selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
   <div><label>Employment type</label><select id="e-employment_type">${opts(EMP_TYPES,e.employment_type)}</select></div>
-  <div><label>Start date</label><input type="date" id="e-hire_date" value="${esc(e.hire_date||'')}"></div>
+  <div><label>Start date</label><input type="date" id="e-hire_date" value="${esc(e.hire_date||'')}"><div class="muted">Leave blank if unknown</div></div>
   <div><label>Status</label><select id="e-status">${opts(EMP_STATUSES.filter(s=>s!=='Terminated'||e.status==='Terminated'),e.status||'Active')}</select></div>
   <div><label>Pay type</label><select id="e-pay_type">${opts(PAY_TYPES,e.pay_type)}</select></div>
   <div><label>Pay rate ($/hr or $/yr)</label><input type="number" step="0.01" min="0" id="e-pay_rate" value="${e.pay_rate==null?'':e.pay_rate}"></div>
@@ -492,8 +492,15 @@ async function postAnn(){await api('/hr/api/admin/announcements',{title:val('a-t
 async function delAnn(id){if(!confirm('Delete this announcement?'))return;await api(`/hr/api/admin/announcements/${id}/delete`,{});go('announce');}
 
 VIEWS.settings = async()=>{
-  const d=await api('/hr/api/admin/settings');
-  M(`<h2>Settings & audit</h2><p class="sub">Who can use the admin side, and a record of every change.</p><div class="grid g2">
+  const yr=window._holyr||Math.max(new Date().getFullYear(), 2027);
+  const [d, hol]=await Promise.all([api('/hr/api/admin/settings'), api('/hr/api/admin/holidays?year='+yr)]);
+  const years=[...new Set([...(hol.years||[]), yr, yr-1, yr+1, 2027])].sort();
+  M(`<h2>Settings & audit</h2><p class="sub">Who can use the admin side, company holidays, and a record of every change.</p>
+  <div class="card" style="margin-bottom:16px"><h3>📅 Company holidays · ${yr}<span class="r"><select style="width:auto" onchange="window._holyr=+this.value;go('settings')">${years.map(y=>`<option${y==yr?' selected':''}>${y}</option>`).join('')}</select></span></h3>
+   <p class="muted" style="margin-bottom:10px">These days are not counted against PTO or sick leave, along with weekends.</p>
+   ${hol.holidays.length?`<div class="tbl"><table><tr><th>Date</th><th>Name</th><th></th></tr>${hol.holidays.map(h=>`<tr><td>${fmtD(h.date)}</td><td>${esc(h.name)}</td><td><button class="btn sm bad" onclick="delHoliday(${h.id})">Delete</button></td></tr>`).join('')}</table></div>`:'<div class="empty">No holidays listed for this year.</div>'}
+   <div class="row" style="margin-top:12px"><input type="date" id="hol-date" style="width:auto"><input id="hol-name" placeholder="Holiday name" style="flex:1;min-width:160px"><button class="btn pri" onclick="addHoliday()">Add holiday</button></div></div>
+  <div class="grid g2">
   <div class="card"><h3>🛡️ HR admins</h3><p class="muted" style="margin-bottom:10px">Only these people can open the admin side. Everyone else only ever sees their own information.</p>
    <div class="list">${d.role_admins.map(u=>`<div><b style="flex:1">${esc(u)}</b><span class="pill">Admin login</span></div>`).join('')}
    ${d.env.map(u=>`<div><b style="flex:1">${esc(u)}</b><span class="pill">HR_ADMINS variable</span></div>`).join('')}
@@ -504,6 +511,8 @@ VIEWS.settings = async()=>{
   <div class="card"><h3>📜 Audit trail</h3><div style="max-height:480px;overflow:auto"><table>${d.audit.map(a=>`<tr><td class="muted" style="white-space:nowrap">${fmtDT(a.at)}</td><td><b>${esc(a.actor)}</b> <span class="muted">${esc(a.action)}</span><div>${esc(a.detail)}</div></td></tr>`).join('')||'<tr><td class="empty">Nothing yet.</td></tr>'}</table></div></div></div>`);
 };
 async function setAdmin(u, remove){if(remove&&!confirm('Remove '+u+' as an HR admin?'))return;await api('/hr/api/admin/admins',{username:u,remove:!!remove});toast('Saved');go('settings');}
+async function addHoliday(){await api('/hr/api/admin/holidays',{date:val('hol-date'),name:val('hol-name')});toast('Holiday added');go('settings');}
+async function delHoliday(id){if(!confirm('Remove this company holiday?'))return;await api(`/hr/api/admin/holidays/${id}/delete`,{});toast('Holiday removed');go('settings');}
 
 /* start */
 (function(){

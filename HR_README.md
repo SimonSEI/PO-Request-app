@@ -27,8 +27,9 @@ coworker is out (coworkers see "Out", not "Sick").
 - **Home**: time-off balances, announcements, upcoming time off, who's out today, and reminders
   (documents to acknowledge, missing emergency contact, a certification that is expiring).
 - **Time off**: request vacation, sick, personal, bereavement, jury duty or unpaid time (half days
-  too). Weekends aren't counted. HR admins get an email; the employee gets one when it's decided.
-  Pending or future approved time off can be cancelled.
+  too). Weekends and company holidays aren't counted. A request that crosses New Year is split so
+  each calendar year's days come out of that year's balance. HR admins get an email; the employee
+  gets one when it's decided. Pending or future approved time off can be cancelled.
 - **My profile**: phone, personal email, address, shirt size, emergency contact. Job details are
   read-only. Shows licenses/certifications and reviews or recognition HR chose to share.
 - **Documents**: company policies and the handbook (with *I have read this* acknowledgement) and
@@ -46,7 +47,9 @@ coworker is out (coworkers see "Out", not "Sick").
   pay type and rate, PTO/sick allowance, private notes), Time off, Documents, Certifications,
   Notes & reviews (private or shared with the employee), Checklists, and Login & status.
   - *Add employee* can create their Office App login and email them a link to set their password.
-  - *Create records for them* makes an employee record for every existing login that lacks one.
+  - *Create records* can import office staff only, or every staff login that lacks a record.
+    Placeholder accounts (`tech1`–`tech5` / Tech One–Tech Five) are skipped. Start date can be left
+    blank when it is not known.
   - *End employment* records the last day and reason, cancels pending time off, adds the
     offboarding checklist and can turn off their login (which also signs out their devices).
   - *Rehire* brings a former employee back with a fresh onboarding checklist.
@@ -55,10 +58,12 @@ coworker is out (coworkers see "Out", not "Sick").
 - **Documents**: company documents, who has and hasn't acknowledged each one.
 - **Requests**: reply to HR requests (the employee is emailed) and close them.
 - **Announcements**: post (optionally pin and email everyone).
-- **Settings & audit**: HR admins, and an audit trail of every change (pay changes show old → new).
+- **Settings & audit**: HR admins, the company holiday calendar (2027 is preloaded), and an audit
+  trail of every change (pay changes show old → new).
 
 Balances: PTO (vacation + personal) and sick days are per calendar year, set per employee
-(defaults 10 and 5). Bereavement, jury duty and unpaid don't use either balance.
+(defaults 10 and 5). Days in each calendar year count against that year's balance. Company
+holidays and weekends are not charged. Bereavement, jury duty and unpaid don't use either balance.
 
 ## Email
 
@@ -69,7 +74,7 @@ the tech setup links. Links point at `OFFICE_APP_URL`. Nothing in HR fails if ma
 
 Tables in the main database, all starting `hr_`: `hr_employees`, `hr_leave`, `hr_documents`,
 `hr_acks`, `hr_certs`, `hr_announcements`, `hr_requests`, `hr_notes`, `hr_checklist`, `hr_admins`,
-`hr_audit`. Uploaded files are in `DATA_DIR/hr_files` (on the volume, so they survive deploys).
+`hr_audit`, `hr_holidays`. Uploaded files are in `DATA_DIR/hr_files` (on the volume, so they survive deploys).
 Don't store Social Security numbers or medical details in HR.
 
 The old **Time-Off Log** (`timeoff.py`, for OpenClaw) is unchanged and still switched off.
