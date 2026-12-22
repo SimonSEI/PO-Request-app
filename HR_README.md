@@ -6,7 +6,8 @@ The **HR** tile on the dashboard (under *People & admin*) opens `/hr`. It has tw
 
 | Who | Employee side | Admin side |
 |---|---|---|
-| Every staff login (office, admin, technician) | ✅ their own information only | — |
+| Office and admin logins | ✅ their own information only | — |
+| Technicians | — for now; ✅ once `HR_TECHS=true` is set | — |
 | HR admins | ✅ | ✅ |
 | Property managers | — | — |
 
@@ -21,6 +22,9 @@ An HR admin's login can only be changed, renamed, deleted or given a new passwor
 another HR admin - other office and admin logins are refused. A named username that has no login yet
 can't be created by them either: make the login first, then name it. HR can create technician and
 office logins, never `admin` ones.
+
+**Technicians are switched off for now.** They have no HR tile, `/hr` sends them to the dashboard, and HR
+emails skip them. To open the employee side to them, set `HR_TECHS=true` on Railway.
 
 Employees never see pay, private HR notes, the termination reason, hidden documents, or why a
 coworker is out (coworkers see "Out", not "Sick").
