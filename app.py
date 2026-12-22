@@ -406,12 +406,12 @@ def send_vendor_invoice_paid_email(inv):
           <h2 style="color:#16a34a;margin-top:0">✅ Jobber Invoice Paid</h2>
           <p style="font-size:15px">The following vendor invoice has been <strong>paid on Jobber</strong>:</p>
           <table style="width:100%;border-collapse:collapse;font-size:14px;margin:16px 0">
-            <tr><td style="padding:6px 10px;font-weight:700;color:#6b7280;width:180px">Sub Contractor</td><td style="padding:6px 10px">{inv.get('sub_contractor','—')}</td></tr>
-            <tr style="background:#f9fafb"><td style="padding:6px 10px;font-weight:700;color:#6b7280">Invoice #</td><td style="padding:6px 10px">{inv.get('invoice_number','—')}</td></tr>
+            <tr><td style="padding:6px 10px;font-weight:700;color:#6b7280;width:180px">Sub Contractor</td><td style="padding:6px 10px">{Markup.escape(inv.get('sub_contractor') or '—')}</td></tr>
+            <tr style="background:#f9fafb"><td style="padding:6px 10px;font-weight:700;color:#6b7280">Invoice #</td><td style="padding:6px 10px">{Markup.escape(inv.get('invoice_number') or '—')}</td></tr>
             <tr><td style="padding:6px 10px;font-weight:700;color:#6b7280">Invoice Total</td><td style="padding:6px 10px">${inv.get('invoice_total') or 0:,.2f}</td></tr>
-            <tr style="background:#f9fafb"><td style="padding:6px 10px;font-weight:700;color:#6b7280">SEI Proposal #</td><td style="padding:6px 10px">{inv.get('sei_proposal_number','—')}</td></tr>
-            <tr><td style="padding:6px 10px;font-weight:700;color:#6b7280">Jobber Invoice #</td><td style="padding:6px 10px">{inv.get('jobber_invoice_number','—')}</td></tr>
-            <tr style="background:#f9fafb"><td style="padding:6px 10px;font-weight:700;color:#6b7280">Notes</td><td style="padding:6px 10px;font-size:13px">{inv.get('notes','—')}</td></tr>
+            <tr style="background:#f9fafb"><td style="padding:6px 10px;font-weight:700;color:#6b7280">SEI Proposal #</td><td style="padding:6px 10px">{Markup.escape(inv.get('sei_proposal_number') or '—')}</td></tr>
+            <tr><td style="padding:6px 10px;font-weight:700;color:#6b7280">Jobber Invoice #</td><td style="padding:6px 10px">{Markup.escape(inv.get('jobber_invoice_number') or '—')}</td></tr>
+            <tr style="background:#f9fafb"><td style="padding:6px 10px;font-weight:700;color:#6b7280">Notes</td><td style="padding:6px 10px;font-size:13px">{Markup.escape(inv.get('notes') or '—')}</td></tr>
           </table>
           <div style="text-align:center;margin-top:20px">
             <a href="{WEBSITE_URL}/installation/vendor-invoices" style="background:#1a3c5e;color:white;padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:700;display:inline-block">View Vendor Invoices</a>
@@ -7330,6 +7330,13 @@ def extract_invoice_data(text, po_map, known_po=None):
         'invoice_year': invoice_year
     }
 
+# For pages that build HTML in script: hEsc() for text a person (or an invoice email) wrote, and hArg()
+# for the same text passed to a function in an onclick="..." attribute.
+ESC_JS = """<script>
+function hEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function hArg(v){return hEsc(JSON.stringify(v==null?'':v));}
+</script>"""
+
 MANAGE_TECHS_TEMPLATE = techs_template(OFFICE_APP_URL)
 MANAGE_OFFICE_ADMINS_TEMPLATE = office_accounts_template(OFFICE_APP_URL)
 
@@ -7420,7 +7427,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
 
         function escapeHtml(text) {
             const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-            return text.replace(/[&<>"']/g, m => map[m]);
+            return String(text == null ? '' : text).replace(/[&<>"']/g, m => map[m]);
         }
 
         function editJob(id, currentName, currentYear, currentBudget, currentJobCode, event) {
@@ -7513,7 +7520,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
                         const diff = inv.invoice_cost - inv.estimated;
                         const jobberNum = inv.jobber_invoice_number || '';
                         const poDisplay = data.job_code ? data.job_code + '-' + inv.po_id : inv.po_id;
-                        html += '<div class="invoice-item"><strong>PO #' + poDisplay + '</strong> - ' + escapeHtml(inv.tech_name) + '<br>';
+                        html += '<div class="invoice-item"><strong>PO #' + escapeHtml(poDisplay) + '</strong> - ' + escapeHtml(inv.tech_name) + '<br>';
                         html += 'Invoice: ' + escapeHtml(inv.invoice_number) + ' | Estimated: $' + inv.estimated.toFixed(2) + ' | Actual: $' + inv.invoice_cost.toFixed(2);
                         html += ' | Diff: <span class="' + (diff > 0 ? 'money-negative' : 'money-positive') + '">$' + diff.toFixed(2) + '</span><br>';
                         html += '<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #ddd;">';
@@ -7521,7 +7528,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
                         html += '<input type="text" id="jobber-inv-' + inv.po_id + '" value="' + escapeHtml(jobberNum) + '" placeholder="Enter Jobber Invoice #" style="width: 150px; padding: 5px; border: 1px solid #ddd; border-radius: 3px; font-size: 13px;">';
                         html += ' <button class="btn btn-primary" style="padding: 5px 10px; font-size: 12px;" onclick="saveJobberInvoice(' + inv.po_id + ')">Save</button>';
                         html += '</div>';
-                        if (inv.filename && inv.filename !== 'MANUAL_ENTRY') html += '<a href="/view_invoice/' + inv.filename + '" target="_blank" style="color: #1A5FA6; display: inline-block; margin-top: 8px;">View Invoice</a>';
+                        if (inv.filename && inv.filename !== 'MANUAL_ENTRY') html += '<a href="/view_invoice/' + encodeURIComponent(inv.filename) + '" target="_blank" style="color: #1A5FA6; display: inline-block; margin-top: 8px;">View Invoice</a>';
                         html += '</div>';
                     });
                     container.innerHTML = html;
@@ -7636,7 +7643,7 @@ JOB_MANAGEMENT_TEMPLATE = '''
                 html += '<tr class="job-row" data-job-id="' + id + '">';
                 html += '<td><span class="expand-icon" id="icon-' + id + '">▶</span></td>';
                 html += '<td><strong>' + htmlEscapedName + '</strong></td>';
-                html += '<td>' + job[2] + '</td>';
+                html += '<td>' + escapeHtml(job[2]) + '</td>';
                 html += '<td>' + job[8] + ' POs (' + job[6] + ' invoiced)</td>';
                 html += '<td>' + (budget > 0 ? '$' + budget.toFixed(2) : '<span class="budget-not-set">Not set</span>') + '</td>';
                 html += '<td>$' + invoiced.toFixed(2) + '</td>';
@@ -7906,10 +7913,10 @@ JOB_MANAGEMENT_TEMPLATE = '''
                 html += '<tr style="background: #f0f0f0; font-weight: bold;"><td style="padding: 8px; border-bottom: 1px solid #ddd;">Filename</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Size</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Created</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Action</td></tr>';
 
                 backups.forEach(backup => {
-                    html += '<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 8px;"><code style="background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 12px;">' + backup.filename + '</code></td>';
+                    html += '<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 8px;"><code style="background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 12px;">' + escapeHtml(backup.filename) + '</code></td>';
                     html += '<td style="padding: 8px;">' + backup.size_mb + ' MB</td>';
                     html += '<td style="padding: 8px; font-size: 12px;">' + backup.mtime_str + '</td>';
-                    html += '<td style="padding: 8px;"><a href="/download_backup/' + backup.filename + '" class="btn btn-primary" style="padding: 5px 10px; font-size: 12px; text-decoration: none; display: inline-block;">⬇️ Download</a></td></tr>';
+                    html += '<td style="padding: 8px;"><a href="/download_backup/' + encodeURIComponent(backup.filename) + '" class="btn btn-primary" style="padding: 5px 10px; font-size: 12px; text-decoration: none; display: inline-block;">⬇️ Download</a></td></tr>';
                 });
                 html += '</table>';
                 list.innerHTML = html;
@@ -8343,6 +8350,7 @@ TECH_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
 <html>
 <head>
+    ''' + ESC_JS + '''
     <title>Technician Dashboard — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -8722,9 +8730,9 @@ TECH_DASHBOARD_TEMPLATE = '''
                 el.textContent = t['dashboard_title_service'] + ' - ' + name;
             } else if (key === 'use_po_number') {
                 const po = el.getAttribute('data-po');
-                el.innerHTML = 'Use <strong>' + po + '</strong> ' + t['use_po_at_store'];
+                el.innerHTML = 'Use <strong>' + hEsc(po) + '</strong> ' + t['use_po_at_store'];
                 if (lang === 'es') {
-                    el.innerHTML = 'Use <strong>' + po + '</strong> ' + t['use_po_at_store'];
+                    el.innerHTML = 'Use <strong>' + hEsc(po) + '</strong> ' + t['use_po_at_store'];
                 }
             }
         });
@@ -8906,6 +8914,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
 <html>
 <head>
+    ''' + ESC_JS + '''
     <title>Department Dashboard — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -9474,11 +9483,11 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                                 <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>Total:</strong> $${(parseFloat(notif.invoice_cost) || 0).toFixed(2)}</p>
                                 <p style="color: #333; font-size: 14px; margin: 5px 0;"><strong>From:</strong> ${escapeHtml(notif.email_sender)}</p>
                                 <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Subject:</strong> ${escapeHtml(notif.email_subject)}</p>
-                                <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Received:</strong> ${notif.email_received_date}</p>
+                                <p style="color: #666; font-size: 12px; margin: 5px 0;"><strong>Received:</strong> ${hEsc(notif.email_received_date)}</p>
                             </div>
                             <div style="display: flex; gap: 8px; flex-direction: column;">
                                 ${notif.invoice_filename ? `<a href="/view_invoice/${encodeURIComponent(notif.invoice_filename)}" target="_blank" style="text-align: center;">Open PDF</a>` : ''}
-                                <button onclick="showMatchNotificationModal(${notif.id}, '${notif.invoice_number}')" style="background: #1A5FA6; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">🔗 Match to PO</button>
+                                <button onclick="showMatchNotificationModal(${notif.id}, ${hArg(notif.invoice_number)})" style="background: #1A5FA6; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">🔗 Match to PO</button>
                                 <button onclick="dismissNotification(${notif.id})" style="background: #6c757d; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">✕ Dismiss</button>
                             </div>
                         </div>
@@ -9514,7 +9523,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                             pos.forEach(po => {
                                 const jobCode = job[11];
                                 const poDisplay = jobCode ? `${jobCode}-${po[0]}` : po[0];
-                                poOptions += `<option value="${po[0]}">${poDisplay} - ${job[1]}</option>`;
+                                poOptions += `<option value="${po[0]}">${hEsc(poDisplay)} - ${hEsc(job[1])}</option>`;
                             });
                         }
                     }
@@ -9642,18 +9651,18 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                         const storeName = po[9] || '-';
                         const invoiceCount = (poInvoices[po[0]] || []).length;
                         const invoiceDisplay = invoiceCount > 0
-                            ? `<button onclick="showInvoicesModal(${po[0]}, '${poDisplay.replace(/'/g, "\\'")}', event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
+                            ? `<button onclick="showInvoicesModal(${po[0]}, ${hArg(poDisplay)}, event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
                             : '<span style="color: #999;">-</span>';
 
                         html += `<tr>
-                            <td><strong>#${poDisplay}</strong></td>
-                            <td>${techName}</td>
+                            <td><strong>#${hEsc(poDisplay)}</strong></td>
+                            <td>${hEsc(techName)}</td>
                             <td>${escapeHtml(description)}</td>
-                            <td><span class="po-status ${status === 'matched' ? 'matched' : status === 'approved' ? 'approved' : 'awaiting'}">${status === 'matched' ? 'Matched' : status === 'awaiting_invoice' ? 'awaiting_invoice' : status}</span></td>
+                            <td><span class="po-status ${status === 'matched' ? 'matched' : status === 'approved' ? 'approved' : 'awaiting'}">${status === 'matched' ? 'Matched' : status === 'awaiting_invoice' ? 'awaiting_invoice' : hEsc(status)}</span></td>
                             <td>${invoiceDisplay}</td>
                             <td>${escapeHtml(clientName)}</td>
                             <td>${escapeHtml(storeName)}</td>
-                            <td>${date}</td>
+                            <td>${hEsc(date)}</td>
                         </tr>`;
                         found++;
                     }
@@ -9800,7 +9809,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
             rows.forEach(row => {
                 const invoiceCount = (poInvoices[row.poId] || []).length;
                 const invoiceDisplay = invoiceCount > 0
-                    ? `<button onclick="showInvoicesModal(${row.poId}, '${row.poDisplay.replace(/'/g, "\\'")}', event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
+                    ? `<button onclick="showInvoicesModal(${row.poId}, ${hArg(row.poDisplay)}, event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
                     : '<span style="color: #999;">-</span>';
 
                 html += `
@@ -9809,10 +9818,10 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                         <td>${escapeHtml(row.techName)}</td>
                         <td>${escapeHtml(row.clientName)}</td>
                         <td>${escapeHtml(row.storeName)}</td>
-                        <td><span class="po-status ${row.status === 'matched' ? 'matched' : row.status === 'approved' ? 'approved' : 'awaiting'}">${row.status === 'matched' ? 'Matched' : row.status === 'awaiting_invoice' ? 'awaiting_invoice' : row.status}</span></td>
+                        <td><span class="po-status ${row.status === 'matched' ? 'matched' : row.status === 'approved' ? 'approved' : 'awaiting'}">${row.status === 'matched' ? 'Matched' : row.status === 'awaiting_invoice' ? 'awaiting_invoice' : hEsc(row.status)}</span></td>
                         <td>${formatCurrency(row.invoiced)}</td>
                         <td>${invoiceDisplay}</td>
-                        <td>${row.date}</td>
+                        <td>${hEsc(row.date)}</td>
                     </tr>
                 `;
             });
@@ -9881,9 +9890,9 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                 <div class="job-card ${!isActive ? 'inactive' : ''}" id="job-${jobId}">
                     <div class="job-header">
                         <div>
-                            <div class="job-title">${jobName}</div>
+                            <div class="job-title">${hEsc(jobName)}</div>
                             <div class="job-meta">
-                                <span>Year: ${year}</span>
+                                <span>Year: ${hEsc(year)}</span>
                                 <span class="status-badge ${isActive ? 'status-active' : 'status-inactive'}">${isActive ? 'Active' : 'Inactive'}</span>
                             </div>
                         </div>
@@ -9946,7 +9955,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                                 <div class="invoice-item">
                                     <div class="invoice-item-number">📄 Invoice #${escapeHtml(invNum)}</div>
                                     <div class="invoice-item-cost">Amount: ${formatCurrency(invCost)}</div>
-                                    <div class="invoice-item-date">Date: ${invDate}</div>
+                                    <div class="invoice-item-date">Date: ${hEsc(invDate)}</div>
                                     <div class="invoice-item-file">File: ${escapeHtml(invFile)}</div>
                                     ${jobberInv ? `<div style="color: #666; font-size: 12px;">Jobber #: ${escapeHtml(jobberInv)}</div>` : ''}
                                 </div>
@@ -9959,15 +9968,15 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                         <div class="po-item" id="${poItemId}">
                             <div class="po-item-header">
                                 <div class="po-item-content">
-                                    <strong>PO #${poDisplay}</strong> - <span class="po-tech">${techName}</span>
-                                    <span class="po-status ${status === 'matched' ? 'matched' : status === 'approved' ? 'approved' : 'awaiting'}">${status === 'matched' ? 'Matched' : status === 'awaiting_invoice' ? 'awaiting_invoice' : status}</span>
+                                    <strong>PO #${hEsc(poDisplay)}</strong> - <span class="po-tech">${hEsc(techName)}</span>
+                                    <span class="po-status ${status === 'matched' ? 'matched' : status === 'approved' ? 'approved' : 'awaiting'}">${status === 'matched' ? 'Matched' : status === 'awaiting_invoice' ? 'awaiting_invoice' : hEsc(status)}</span>
                                     <br><small>Est: ${formatCurrency(estimated)} | Inv: ${formatCurrency(invoiced_po)}</small>
                                     ${clientDisplay}
                                     ${storeDisplay}
                                 </div>
                                 <div>
                                     <button class="invoice-dropdown-toggle collapsed" onclick="toggleInvoices(${poNum}, event)" title="Toggle invoices for this PO"></button>
-                                    <button class="po-delete-btn" onclick="deletePO(${jobId}, ${poNum}, '${poDisplay}', event)" title="Delete this PO" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 3px; cursor: pointer; font-size: 12px;">
+                                    <button class="po-delete-btn" onclick="deletePO(${jobId}, ${poNum}, ${hArg(poDisplay)}, event)" title="Delete this PO" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 3px; cursor: pointer; font-size: 12px;">
                                         🗑️ Delete
                                     </button>
                                 </div>
@@ -9986,10 +9995,10 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     <button class="toggle-job-btn ${isActive ? 'active' : ''}" data-id="${jobId}" onclick="toggleJobStatus(${jobId}, '${dept}')">
                         ${isActive ? '✓ Active - Click to Close' : '○ Inactive - Click to Reopen'}
                     </button>
-                    <button style="background: #007bff; color: white;" onclick="showAllPOs(${jobId}, '${jobName.replace(/'/g, "\\'")}', '${jobCode ? jobCode.replace(/'/g, "\\'") : ''}')">
+                    <button style="background: #007bff; color: white;" onclick="showAllPOs(${jobId}, ${hArg(jobName)}, ${hArg(jobCode || '')})">
                         📋 View All POs (${jobAllPOs[jobId] ? jobAllPOs[jobId].length : 0})
                     </button>
-                    <button class="delete-job-btn" onclick="deleteJob(${jobId}, '${jobName.replace(/'/g, "\\'")}')" style="background: #dc3545; color: white;">
+                    <button class="delete-job-btn" onclick="deleteJob(${jobId}, ${hArg(jobName)})" style="background: #dc3545; color: white;">
                         🗑️ Delete
                     </button>
                 </div>
@@ -10172,17 +10181,17 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                     const clientName = po[8] || 'N/A';
                     const invoiceCount = (poInvoices[poNum] || []).length;
                     const invoiceDisplay = invoiceCount > 0
-                        ? `<button onclick="showInvoicesModal(${poNum}, '${poDisplay.replace(/'/g, "\\'")}', event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
+                        ? `<button onclick="showInvoicesModal(${poNum}, ${hArg(poDisplay)}, event)" style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-weight: bold; border: none; cursor: pointer;">${invoiceCount}</button>`
                         : '<span style="color: #999;">-</span>';
 
                     html += `<tr>
-                        <td><strong>#${poDisplay}</strong></td>
-                        <td>${techName}</td>
-                        <td><span class="po-status ${status === 'matched' ? 'matched' : status === 'approved' ? 'approved' : 'awaiting'}">${status === 'matched' ? 'Matched' : status === 'awaiting_invoice' ? 'awaiting_invoice' : status}</span></td>
+                        <td><strong>#${hEsc(poDisplay)}</strong></td>
+                        <td>${hEsc(techName)}</td>
+                        <td><span class="po-status ${status === 'matched' ? 'matched' : status === 'approved' ? 'approved' : 'awaiting'}">${status === 'matched' ? 'Matched' : status === 'awaiting_invoice' ? 'awaiting_invoice' : hEsc(status)}</span></td>
                         <td>${formatCurrency(invoiced)}</td>
                         <td>${invoiceDisplay}</td>
                         <td>${escapeHtml(clientName)}</td>
-                        <td>${date}</td>
+                        <td>${hEsc(date)}</td>
                     </tr>`;
                 });
 
@@ -10219,7 +10228,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                             <div style="display: grid; gap: 10px;">
                                 <div><strong>📄 Invoice Number:</strong> ${escapeHtml(invNum)}</div>
                                 <div><strong>💰 Amount:</strong> <span style="color: #28a745; font-weight: bold;">${formatCurrency(invCost)}</span></div>
-                                <div><strong>📅 Date:</strong> ${invDate}</div>
+                                <div><strong>📅 Date:</strong> ${hEsc(invDate)}</div>
                                 <div><strong>📎 File:</strong> ${escapeHtml(invFile)}</div>
                                 ${jobberInv ? `<div><strong>🔖 Jobber #:</strong> ${escapeHtml(jobberInv)}</div>` : ''}
                                 <div style="margin-top: 8px; display: flex; gap: 8px;">
@@ -10227,7 +10236,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                                        style="display: inline-block; background: #0d6efd; color: white; padding: 6px 16px; border-radius: 5px; text-decoration: none; font-weight: bold; font-size: 13px;">
                                        📄 View PDF
                                     </a>` : ''}
-                                    <button onclick="undoInvoiceMatch(${poNum}, ${invoiceId}, '${escapeHtml(invNum)}')"
+                                    <button onclick="undoInvoiceMatch(${poNum}, ${invoiceId}, ${hArg(invNum)})"
                                        style="background: #dc3545; color: white; padding: 6px 16px; border-radius: 5px; border: none; font-weight: bold; font-size: 13px; cursor: pointer;">
                                        ↩ Undo Match
                                     </button>
@@ -10588,7 +10597,7 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                 return;
             }
 
-            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${file.name}</p><p style="font-size: 12px; color: #999;">Click to change file</p>`;
+            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${hEsc(file.name)}</p><p style="font-size: 12px; color: #999;">Click to change file</p>`;
 
             // Show matching results area
             resultsDiv.style.display = 'block';
@@ -10622,15 +10631,15 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
 
                 if (data.success) {
                     if (data.matches && data.matches.length > 0) {
-                        let html = '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + (data.message || 'PO Found!') + '</h3>';
+                        let html = '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + hEsc(data.message || 'PO Found!') + '</h3>';
 
                         if (data.extracted_numbers && data.extracted_numbers.length > 0) {
-                            html += `<p style="font-size: 11px; color: #666; margin-bottom: 10px;">📍 Detected: <strong>${data.extracted_numbers.join(', ')}</strong></p>`;
+                            html += `<p style="font-size: 11px; color: #666; margin-bottom: 10px;">📍 Detected: <strong>${hEsc(data.extracted_numbers.join(', '))}</strong></p>`;
                         }
 
                         // Show extracted invoice details if found
                         if (data.extracted_invoice_number || data.extracted_invoice_cost) {
-                            html += `<p style="font-size: 11px; color: #28a745; margin-bottom: 10px;">📊 Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + data.extracted_invoice_number + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + data.extracted_invoice_cost + '</strong>' : ''}</p>`;
+                            html += `<p style="font-size: 11px; color: #28a745; margin-bottom: 10px;">📊 Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + hEsc(data.extracted_invoice_number) + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + hEsc(data.extracted_invoice_cost) + '</strong>' : ''}</p>`;
                         }
 
                         html += '<p style="font-size: 12px; color: #666; margin-bottom: 10px;">Select the PO to attach this invoice to:</p>';
@@ -10654,8 +10663,8 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                             }
 
                             html += `<div class="po-suggestion" onclick="selectPoForInvoice(${match.po_id}, this)">
-                                <strong>${match.po_number}</strong> - ${match.job_name}${match.client_name ? ' (' + match.client_name + ')' : ''}${methodBadge}${statusBadge}<br>
-                                <span style="font-size: 11px; color: #999;">Status: ${match.status.replace('_', ' ')}</span>
+                                <strong>${hEsc(match.po_number)}</strong> - ${hEsc(match.job_name)}${match.client_name ? ' (' + hEsc(match.client_name) + ')' : ''}${methodBadge}${statusBadge}<br>
+                                <span style="font-size: 11px; color: #999;">Status: ${hEsc(match.status.replace('_', ' '))}</span>
                             </div>`;
                         });
 
@@ -10664,17 +10673,17 @@ UNIFIED_DEPARTMENT_DASHBOARD_TEMPLATE = '''
                         { var _e=document.createElement('p'); _e.style.color='#ff9800'; _e.textContent='⚠️ ' + (data.error || 'No matching POs found'); resultsDiv.textContent=''; resultsDiv.appendChild(_e); }
                     }
                 } else {
-                    let errorMsg = data.error || 'Failed to extract PO from invoice';
+                    let errorMsg = hEsc(data.error || 'Failed to extract PO from invoice');
                     if (data.extracted_numbers && data.extracted_numbers.length > 0) {
-                        errorMsg += `<br><strong>Found:</strong> ${data.extracted_numbers.join(', ')}<br><span style="font-size: 11px;">These don't match any POs in database</span>`;
+                        errorMsg += `<br><strong>Found:</strong> ${hEsc(data.extracted_numbers.join(', '))}<br><span style="font-size: 11px;">These don't match any POs in database</span>`;
                     } else if (data.tip) {
-                        errorMsg += `<br><span style="font-size: 11px; color: #666;">💡 ${data.tip}</span>`;
+                        errorMsg += `<br><span style="font-size: 11px; color: #666;">💡 ${hEsc(data.tip)}</span>`;
                     }
                     resultsDiv.innerHTML = `<p style="color: #dc3545;">❌ ${errorMsg}</p>`;
                 }
             })
             .catch(error => {
-                document.getElementById('matching-results').innerHTML = `<p style="color: #dc3545;">❌ Error: ${error}</p>`;
+                document.getElementById('matching-results').innerHTML = `<p style="color: #dc3545;">❌ Error: ${hEsc(error)}</p>`;
             });
         }
 
@@ -10762,6 +10771,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
 <!DOCTYPE html>
 <html>
 <head>
+    ''' + ESC_JS + '''
     <title>Office Dashboard — The Office App</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -11299,7 +11309,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                 const file = files[0];
                 const label = document.getElementById('file-label-' + poId);
                 if (label) {
-                    label.innerHTML = '<span style="color: #28a745; font-weight: bold;">✓ File: ' + file.name + '</span>';
+                    label.innerHTML = '<span style="color: #28a745; font-weight: bold;">✓ File: ' + hEsc(file.name) + '</span>';
                 }
             }
         }
@@ -11309,7 +11319,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                 const file = input.files[0];
                 const label = document.getElementById('file-label-' + poId);
                 if (label) {
-                    label.innerHTML = '<span style="color: #28a745; font-weight: bold;">✓ File: ' + file.name + '</span>';
+                    label.innerHTML = '<span style="color: #28a745; font-weight: bold;">✓ File: ' + hEsc(file.name) + '</span>';
                 }
             }
         }
@@ -11426,12 +11436,12 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                         displayInvoices(poId, data.invoices);
                     } else {
                         document.getElementById('invoices-list-' + poId).innerHTML =
-                            '<div style="color: #dc3545; padding: 10px;">Error loading invoices: ' + data.error + '</div>';
+                            '<div style="color: #dc3545; padding: 10px;">Error loading invoices: ' + hEsc(data.error) + '</div>';
                     }
                 })
                 .catch(error => {
                     document.getElementById('invoices-list-' + poId).innerHTML =
-                        '<div style="color: #dc3545; padding: 10px;">Error: ' + error + '</div>';
+                        '<div style="color: #dc3545; padding: 10px;">Error: ' + hEsc(error) + '</div>';
                 });
         }
 
@@ -11451,17 +11461,17 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                 const cost = inv.invoice_cost ? '$' + parseFloat(inv.invoice_cost).toFixed(2) : 'N/A';
                 const date = inv.invoice_upload_date ? new Date(inv.invoice_upload_date).toLocaleDateString() : 'N/A';
                 const fileLink = inv.invoice_filename && inv.invoice_filename !== 'MANUAL_ENTRY'
-                    ? '<a href="/view_invoice/' + inv.invoice_filename + '" target="_blank" style="color: #1A5FA6; text-decoration: underline;">📄 View</a>'
+                    ? '<a href="/view_invoice/' + encodeURIComponent(inv.invoice_filename) + '" target="_blank" style="color: #1A5FA6; text-decoration: underline;">📄 View</a>'
                     : '<span style="color: #999;">No file</span>';
 
                 html += `
                     <div class="invoice-item">
                         <div class="invoice-item-details">
-                            <p><strong>Invoice:</strong> ${inv.invoice_number || 'N/A'}</p>
+                            <p><strong>Invoice:</strong> ${hEsc(inv.invoice_number || 'N/A')}</p>
                             <p><strong>Cost:</strong> ${cost}</p>
                             <p><strong>Date:</strong> ${date}</p>
                             <p><strong>File:</strong> ${fileLink}</p>
-                            ${inv.jobber_invoice_number ? '<p><strong>Jobber Inv:</strong> ' + inv.jobber_invoice_number + '</p>' : ''}
+                            ${inv.jobber_invoice_number ? '<p><strong>Jobber Inv:</strong> ' + hEsc(inv.jobber_invoice_number) + '</p>' : ''}
                         </div>
                         <button class="invoice-item-delete" onclick="deleteInvoiceItem(${inv.id}, ${poId})">🗑️ Delete</button>
                     </div>
@@ -11536,18 +11546,18 @@ OFFICE_DASHBOARD_TEMPLATE = '''
 
                 if (data.success) {
                     let html = '<div style="background: white; color: #333; padding: 15px; border-radius: 5px;">';
-                    html += '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + data.message + '</h3>';
+                    html += '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + hEsc(data.message) + '</h3>';
 
                     if (data.details && data.details.length > 0) {
                         html += '<h4 style="margin-top: 15px;">Matched Invoices:</h4><ul style="list-style: none; padding: 0;">';
                         data.details.forEach(detail => {
                             html += '<li style="padding: 8px; background: #e7f3ff; margin: 5px 0; border-radius: 3px;">';
-                            html += '📄 Page ' + detail.page + ' → <strong>PO #' + detail.po_number + ' - ' + detail.job_name;
+                            html += '📄 Page ' + detail.page + ' → <strong>PO #' + hEsc(detail.po_number) + ' - ' + hEsc(detail.job_name);
                             if (detail.estimated_cost !== undefined) {
                                   html += ' - Est. $' + Number(detail.estimated_cost).toFixed(2);
                             }
                             html += '</strong><br>';
-                            html += '&nbsp;&nbsp;&nbsp;&nbsp;Invoice: ' + detail.invoice_number + ' | Actual Cost: $' + detail.cost + '</li>';
+                            html += '&nbsp;&nbsp;&nbsp;&nbsp;Invoice: ' + hEsc(detail.invoice_number) + ' | Actual Cost: $' + hEsc(detail.cost) + '</li>';
                         });
                         html += '</ul>';
                     }
@@ -11558,8 +11568,8 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                         html += '<ul style="list-style: none; padding: 0;">';
                         data.errors.forEach(error => {
                             html += '<li style="padding: 8px; background: #f8d7da; margin: 5px 0; border-radius: 3px; font-size: 12px; border-left: 3px solid #dc3545;">';
-                            html += '<strong>Page ' + error.page + ':</strong> Invoice #' + error.invoice_number + ' | Cost: $' + error.cost + '<br>';
-                            html += '<span style="color: #dc3545; font-weight: bold;">ERROR: ' + error.error + '</span>';
+                            html += '<strong>Page ' + hEsc(error.page) + ':</strong> Invoice #' + hEsc(error.invoice_number) + ' | Cost: $' + hEsc(error.cost) + '<br>';
+                            html += '<span style="color: #dc3545; font-weight: bold;">ERROR: ' + hEsc(error.error) + '</span>';
                             html += '</li>';
                         });
                         html += '</ul>';
@@ -11573,7 +11583,7 @@ OFFICE_DASHBOARD_TEMPLATE = '''
                             html += '<li style="padding: 8px; background: #fff3cd; margin: 5px 0; border-radius: 3px; font-size: 12px;">';
                             html += '📄 Page ' + page.page;
                             if (page.filename) {
-                                 html += ' - <a href="/view_invoice/' + page.filename + '" target="_blank" style="color: #1A5FA6; text-decoration: underline;">View PDF</a>';
+                                 html += ' - <a href="/view_invoice/' + encodeURIComponent(page.filename) + '" target="_blank" style="color: #1A5FA6; text-decoration: underline;">View PDF</a>';
                             }
                             html += '</li>';
                         });
@@ -11704,7 +11714,7 @@ function searchInTab(tabId, searchInputId) {
                 return;
             }
 
-            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${file.name}</p><p style="font-size: 12px; color: #999;">Click to change file</p>`;
+            dropzone.innerHTML = `<div class="big-icon">✓</div><p><strong>File selected:</strong> ${hEsc(file.name)}</p><p style="font-size: 12px; color: #999;">Click to change file</p>`;
 
             // Show matching results area
             resultsDiv.style.display = 'block';
@@ -11738,15 +11748,15 @@ function searchInTab(tabId, searchInputId) {
 
                 if (data.success) {
                     if (data.matches && data.matches.length > 0) {
-                        let html = '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + (data.message || 'PO Found!') + '</h3>';
+                        let html = '<h3 style="color: #28a745; margin-bottom: 10px;">✅ ' + hEsc(data.message || 'PO Found!') + '</h3>';
 
                         if (data.extracted_numbers && data.extracted_numbers.length > 0) {
-                            html += `<p style="font-size: 11px; color: #666; margin-bottom: 10px;">📍 Detected: <strong>${data.extracted_numbers.join(', ')}</strong></p>`;
+                            html += `<p style="font-size: 11px; color: #666; margin-bottom: 10px;">📍 Detected: <strong>${hEsc(data.extracted_numbers.join(', '))}</strong></p>`;
                         }
 
                         // Show extracted invoice details if found
                         if (data.extracted_invoice_number || data.extracted_invoice_cost) {
-                            html += `<p style="font-size: 11px; color: #28a745; margin-bottom: 10px;">📊 Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + data.extracted_invoice_number + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + data.extracted_invoice_cost + '</strong>' : ''}</p>`;
+                            html += `<p style="font-size: 11px; color: #28a745; margin-bottom: 10px;">📊 Extracted Details: ${data.extracted_invoice_number ? '<strong>Invoice: ' + hEsc(data.extracted_invoice_number) + '</strong>' : ''} ${data.extracted_invoice_cost ? '<strong>Amount: $' + hEsc(data.extracted_invoice_cost) + '</strong>' : ''}</p>`;
                         }
 
                         html += '<p style="font-size: 12px; color: #666; margin-bottom: 10px;">Select the PO to attach this invoice to:</p>';
@@ -11770,8 +11780,8 @@ function searchInTab(tabId, searchInputId) {
                             }
 
                             html += `<div class="po-suggestion" onclick="selectPoForInvoice(${match.po_id}, this)">
-                                <strong>${match.po_number}</strong> - ${match.job_name}${match.client_name ? ' (' + match.client_name + ')' : ''}${methodBadge}${statusBadge}<br>
-                                <span style="font-size: 11px; color: #999;">Status: ${match.status.replace('_', ' ')}</span>
+                                <strong>${hEsc(match.po_number)}</strong> - ${hEsc(match.job_name)}${match.client_name ? ' (' + hEsc(match.client_name) + ')' : ''}${methodBadge}${statusBadge}<br>
+                                <span style="font-size: 11px; color: #999;">Status: ${hEsc(match.status.replace('_', ' '))}</span>
                             </div>`;
                         });
 
@@ -11780,17 +11790,17 @@ function searchInTab(tabId, searchInputId) {
                         { var _e=document.createElement('p'); _e.style.color='#ff9800'; _e.textContent='⚠️ ' + (data.error || 'No matching POs found'); resultsDiv.textContent=''; resultsDiv.appendChild(_e); }
                     }
                 } else {
-                    let errorMsg = data.error || 'Failed to extract PO from invoice';
+                    let errorMsg = hEsc(data.error || 'Failed to extract PO from invoice');
                     if (data.extracted_numbers && data.extracted_numbers.length > 0) {
-                        errorMsg += `<br><strong>Found:</strong> ${data.extracted_numbers.join(', ')}<br><span style="font-size: 11px;">These don't match any POs in database</span>`;
+                        errorMsg += `<br><strong>Found:</strong> ${hEsc(data.extracted_numbers.join(', '))}<br><span style="font-size: 11px;">These don't match any POs in database</span>`;
                     } else if (data.tip) {
-                        errorMsg += `<br><span style="font-size: 11px; color: #666;">💡 ${data.tip}</span>`;
+                        errorMsg += `<br><span style="font-size: 11px; color: #666;">💡 ${hEsc(data.tip)}</span>`;
                     }
                     resultsDiv.innerHTML = `<p style="color: #dc3545;">❌ ${errorMsg}</p>`;
                 }
             })
             .catch(error => {
-                document.getElementById('matching-results').innerHTML = `<p style="color: #dc3545;">❌ Error: ${error}</p>`;
+                document.getElementById('matching-results').innerHTML = `<p style="color: #dc3545;">❌ Error: ${hEsc(error)}</p>`;
             });
         }
 
@@ -15215,7 +15225,7 @@ COMMUNITY_BILLING_TECH_TEMPLATE = '''
                         </button>
                     </form>
                     {% if submission.status == 'draft' %}
-                    <button type="button" onclick="event.stopPropagation(); deleteDraft({{ submission.id }}, '{{ submission.community }}')" style="background: #fff5f5; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 8px 8px; padding: 8px 16px; cursor: pointer; color: #dc3545; font-size: 13px; font-weight: 600; transition: all 0.2s; text-align: center; width: 100%;" data-i18n="delete_draft_btn">🗑 Delete This Draft</button>
+                    <button type="button" onclick="event.stopPropagation(); deleteDraft({{ submission.id }}, {{ submission.community|tojson|forceescape }})" style="background: #fff5f5; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 8px 8px; padding: 8px 16px; cursor: pointer; color: #dc3545; font-size: 13px; font-weight: 600; transition: all 0.2s; text-align: center; width: 100%;" data-i18n="delete_draft_btn">🗑 Delete This Draft</button>
                     {% endif %}
                     {% if submission.status == 'deleted' %}
                     <div style="background: #dc3545; border-radius: 0 0 8px 8px; padding: 6px 16px; text-align: center; color: white; font-size: 12px; font-weight: 700; letter-spacing: 0.4px;">DELETED</div>
@@ -15439,6 +15449,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
 <!DOCTYPE html>
 <html>
 <head>
+    ''' + ESC_JS + '''
     <title>Community Maintenance Spreadsheet</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <style>
@@ -16403,7 +16414,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                     fieldsHtml += `
                         <div class="vw-field">
                             <label>${f.label}</label>
-                            <input type="number" min="0" value="${item.vals[f.key]}" ${isDisabled}
+                            <input type="number" min="0" value="${hEsc(item.vals[f.key])}" ${isDisabled}
                                    onwheel="this.blur()"
                                    oninput="vwUpdateField('${item.itemId}', '${f.key}', this.value)">
                         </div>`;
@@ -16412,17 +16423,17 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                 const vwPhotos = item.vals.photos || [];
                 const vwThumbsHtml = vwPhotos.map(fn =>
                     `<div class="photo-thumb-wrap" style="position:relative;display:inline-block;margin:3px;">
-                        <a href="/community_billing_photo/${fn}" target="_blank">
-                            <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
+                        <a href="/community_billing_photo/${encodeURIComponent(fn)}" target="_blank">
+                            <img src="/community_billing_photo/${encodeURIComponent(fn)}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
                         </a>
-                        ${isDisabled ? '' : `<button type="button" onclick="vwRemovePhoto('${item.itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>`}
+                        ${isDisabled ? '' : `<button type="button" onclick="vwRemovePhoto(${hArg(item.itemId)},${hArg(fn)})" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>`}
                     </div>`
                 ).join('');
                 fieldsHtml += `
                     <div class="vw-notes-field">
                         <div class="vw-field">
                             <label>Notes</label>
-                            <input type="text" value="${(item.vals.notes || '').replace(/"/g, '&quot;')}" placeholder="Add notes..." ${isDisabled}
+                            <input type="text" value="${hEsc(item.vals.notes)}" placeholder="Add notes..." ${isDisabled}
                                    oninput="vwUpdateField('${item.itemId}', 'notes', this.value)">
                         </div>
                         ${isDisabled ? '' : `<label class="photo-upload-label" title="Attach photo" style="margin-top:6px;">
@@ -16432,7 +16443,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                         <div class="photo-thumbs-row" id="vw-ptrow-${item.itemId}">${vwThumbsHtml}</div>
                     </div>`;
                 return `<div class="vw-address-card">
-                    <div class="vw-address-name">${item.addressText}</div>
+                    <div class="vw-address-name">${hEsc(item.addressText)}</div>
                     ${fieldsHtml}
                 </div>`;
             }).join('');
@@ -16502,10 +16513,10 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
             if (!container) return;
             container.innerHTML = filenames.map(fn =>
                 `<div class="photo-thumb-wrap">
-                    <a href="/community_billing_photo/${fn}" target="_blank">
-                        <img src="/community_billing_photo/${fn}" class="photo-thumb-img">
+                    <a href="/community_billing_photo/${encodeURIComponent(fn)}" target="_blank">
+                        <img src="/community_billing_photo/${encodeURIComponent(fn)}" class="photo-thumb-img">
                     </a>
-                    <button type="button" class="photo-thumb-remove" onclick="removePhotoFromRow('${rowId}', '${fn}')">&times;</button>
+                    <button type="button" class="photo-thumb-remove" onclick="removePhotoFromRow(${hArg(rowId)}, ${hArg(fn)})">&times;</button>
                 </div>`
             ).join('');
         }
@@ -16559,10 +16570,10 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                     const allPhotos = (currentPhotos.length ? currentPhotos : [filename]);
                     thumbRow.innerHTML = allPhotos.map(fn =>
                         `<div class="photo-thumb-wrap" style="position:relative;display:inline-block;margin:3px;">
-                            <a href="/community_billing_photo/${fn}" target="_blank">
-                                <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
+                            <a href="/community_billing_photo/${encodeURIComponent(fn)}" target="_blank">
+                                <img src="/community_billing_photo/${encodeURIComponent(fn)}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
                             </a>
-                            <button type="button" onclick="vwRemovePhoto('${itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
+                            <button type="button" onclick="vwRemovePhoto(${hArg(itemId)},${hArg(fn)})" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
                         </div>`
                     ).join('');
                 }
@@ -16586,10 +16597,10 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                 if (thumbRow) {
                     thumbRow.innerHTML = photos.map(fn =>
                         `<div class="photo-thumb-wrap" style="position:relative;display:inline-block;margin:3px;">
-                            <a href="/community_billing_photo/${fn}" target="_blank">
-                                <img src="/community_billing_photo/${fn}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
+                            <a href="/community_billing_photo/${encodeURIComponent(fn)}" target="_blank">
+                                <img src="/community_billing_photo/${encodeURIComponent(fn)}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">
                             </a>
-                            <button type="button" onclick="vwRemovePhoto('${itemId}','${fn}')" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
+                            <button type="button" onclick="vwRemovePhoto(${hArg(itemId)},${hArg(fn)})" style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;line-height:14px;padding:0;text-align:center;">&times;</button>
                         </div>`
                     ).join('');
                 }
@@ -16906,7 +16917,7 @@ COMMUNITY_BILLING_SPREADSHEET_TEMPLATE = '''
                     // Display cost breakdown
                     let html = '';
                     Object.entries(costDetails).forEach(([zone, cost]) => {
-                        html += `<div>${zone}: <strong>$${cost.toFixed(2)}</strong></div>`;
+                        html += `<div>${hEsc(zone)}: <strong>$${cost.toFixed(2)}</strong></div>`;
                     });
 
                     document.getElementById('costDetails').innerHTML = html;
@@ -17070,6 +17081,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 <!DOCTYPE html>
 <html>
 <head>
+    ''' + ESC_JS + '''
     <meta charset="utf-8">
     <title>Community Maintenance - Office View</title>
     <style>
@@ -18149,7 +18161,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                                         <button type="button" onclick="updateCommunityClockCount({{ community.id }})"
                                                 style="padding: 4px 12px; background: #1B3A6B; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">Update</button>
                                         <span id="comm-clock-count-msg-{{ community.id }}" style="font-size: 12px;"></span>
-                                        <button type="button" onclick="exportZoneLocate({{ community.id }}, '{{ community.name | e }}')"
+                                        <button type="button" onclick="exportZoneLocate({{ community.id }}, {{ community.name|tojson|forceescape }})"
                                                 style="padding: 4px 12px; background: #1B3A6B; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">📥 Export Excel Zone Locate</button>
                                     </div>
                                 </div>
@@ -18527,17 +18539,17 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                        </span>`
                     : `<span style="color:#999;font-size:12px;">${formatTimeAgo(d.minutes_ago)}</span>`;
                 const clocksCell = d.clocks_label
-                    ? `<span style="font-size:12px;color:#007bff;font-weight:600;">${d.clocks_label}</span>`
+                    ? `<span style="font-size:12px;color:#007bff;font-weight:600;">${hEsc(d.clocks_label)}</span>`
                     : `<span style="color:#ccc;font-size:12px;">—</span>`;
                 html += `<tr style="background:${bg};">
                     <td style="padding:8px 12px;border-bottom:1px solid #eee;">${statusBadge}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;">${d.community_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${d.tech_name}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;">${hEsc(d.community_name)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${hEsc(d.tech_name)}</td>
                     <td style="padding:8px 12px;border-bottom:1px solid #eee;">${clocksCell}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${d.work_date || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${d.last_modified || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${hEsc(d.work_date)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${hEsc(d.last_modified)}</td>
                     <td style="padding:8px 12px;border-bottom:1px solid #eee;">
-                        <button onclick="reviewDraft(${d.id}, '${d.community_name.replace(/'/g,"\\'")}', '${d.tech_name.replace(/'/g,"\\'")}', '${d.work_date}')"
+                        <button onclick="reviewDraft(${d.id}, ${hArg(d.community_name)}, ${hArg(d.tech_name)}, ${hArg(d.work_date)})"
                                 style="padding:5px 14px;background:#1B3A6B;color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">
                             👁 Review
                         </button>
@@ -18557,8 +18569,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const modal  = document.getElementById('draftReviewModal');
             const header = document.getElementById('draftReviewHeader');
             const body   = document.getElementById('draftReviewBody');
-            header.innerHTML = `<h3 style="margin:0 0 4px 0;color:#333;">${community}</h3>
-                <div style="font-size:13px;color:#666;">Tech: <strong>${techName}</strong> &nbsp;|&nbsp; Work Date: <strong>${workDate}</strong></div>`;
+            header.innerHTML = `<h3 style="margin:0 0 4px 0;color:#333;">${hEsc(community)}</h3>
+                <div style="font-size:13px;color:#666;">Tech: <strong>${hEsc(techName)}</strong> &nbsp;|&nbsp; Work Date: <strong>${hEsc(workDate)}</strong></div>`;
             body.innerHTML = '<p style="color:#666;font-size:14px;">Loading…</p>';
             modal.style.display = 'block';
 
@@ -18596,12 +18608,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         const bg = hasData ? (i % 2 === 0 ? '#fff' : '#f8f9fa') : '#fafafa';
                         const textColor = hasData ? '#333' : '#bbb';
                         html += `<tr style="background:${bg};color:${textColor};">
-                            <td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:11px;">${item.zone_and_address || ''}</td>`;
+                            <td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:11px;">${hEsc(item.zone_and_address)}</td>`;
                         PARTS.forEach(p => {
                             const v = item[p.key];
                             html += `<td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;font-weight:${v ? '700' : '400'};color:${v ? '#007bff' : '#ccc'};">${v || '—'}</td>`;
                         });
-                        html += `<td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:11px;color:#666;">${item.notes || ''}</td></tr>`;
+                        html += `<td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:11px;color:#666;">${hEsc(item.notes)}</td></tr>`;
                     });
                     html += '</tbody></table></div>';
                     body.innerHTML = html;
@@ -18659,10 +18671,10 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const daysLeft = s.days_left;
                 const daysColor = daysLeft <= 7 ? '#dc3545' : daysLeft <= 14 ? '#fd7e14' : '#666';
                 html += `<tr style="background:${bg};">
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;">${s.community_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${s.tech_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.work_date || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#dc3545;">${s.deleted_at || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;">${hEsc(s.community_name)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;">${hEsc(s.tech_name)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${hEsc(s.work_date)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#dc3545;">${hEsc(s.deleted_at)}</td>
                     <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;color:${daysColor};">${daysLeft}d remaining</td>
                     <td style="padding:8px 12px;border-bottom:1px solid #eee;">
                         <button onclick="restoreSubmission(${s.id}, this)"
@@ -18799,7 +18811,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 html += `
                     <div class="clock-container">
                         <div class="clock-header" onclick="toggleClockAddresses(event, ${communityId}, ${clock.clock_number})">
-                            <span class="clock-title">${clock.clock_label}</span>
+                            <span class="clock-title">${hEsc(clock.clock_label)}</span>
                             <span class="clock-toggle${isOpen ? ' expanded' : ''}" id="toggle-${communityId}-${clock.clock_number}">▼</span>
                         </div>
                         <div class="clock-addresses${isOpen ? ' visible' : ''}" id="addresses-${communityId}-${clock.clock_number}">`;
@@ -18815,7 +18827,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 allAddresses.forEach(addr => {
                     html += `<div class="address-item" id="address-item-${addr.id}" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                                 <input type="checkbox" class="address-checkbox" data-list="${listId}" data-id="${addr.id}" onclick="handleCheckboxClick(event,this,'${listId}')">
-                                <span class="address-text" id="address-text-${addr.id}" style="flex:1;">${addr.address}</span>
+                                <span class="address-text" id="address-text-${addr.id}" style="flex:1;">${hEsc(addr.address)}</span>
                                 <div style="display:flex;gap:4px;flex-shrink:0;">
                                     <button type="button" class="btn-insert-address" onclick="showCommunityInsertForm(${communityId},${addr.id})">Insert</button>
                                     <button type="button" class="btn-edit-address" onclick="editCommunityClockAddress(${communityId},${addr.id})">Edit</button>
@@ -18922,7 +18934,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const chip = document.createElement('span');
             chip.id = uid;
             chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:#e9d8fd;color:#6f42c1;border-radius:12px;font-size:12px;font-weight:600;';
-            chip.innerHTML = `${name} &times;${count} <button type="button" style="background:none;border:none;cursor:pointer;color:#6f42c1;font-size:15px;padding:0 0 1px;line-height:1;" onclick="document.getElementById('${uid}').remove();document.getElementById('${uid}-input').remove();">&#xD7;</button>`;
+            chip.innerHTML = `${hEsc(name)} &times;${count} <button type="button" style="background:none;border:none;cursor:pointer;color:#6f42c1;font-size:15px;padding:0 0 1px;line-height:1;" onclick="document.getElementById('${uid}').remove();document.getElementById('${uid}-input').remove();">&#xD7;</button>`;
             list.appendChild(chip);
         }
 
@@ -18988,7 +19000,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 html += `
                     <div class="clock-container">
                         <div class="clock-header" onclick="toggleCustomTab(event,${tab.id})">
-                            <span class="clock-title">${tab.tab_label}</span>
+                            <span class="clock-title">${hEsc(tab.tab_label)}</span>
                             <div style="display:flex;align-items:center;gap:6px;">
                                 <button type="button" onclick="event.stopPropagation();deleteCustomTab(${communityId},${tab.id})"
                                         style="padding:2px 8px;background:#dc3545;color:white;border:none;border-radius:3px;cursor:pointer;font-size:11px;">Delete Tab</button>
@@ -19004,7 +19016,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 addresses.forEach(addr => {
                     html += `<div class="address-item" id="cust-addr-item-${addr.id}" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                                 <input type="checkbox" class="address-checkbox" data-list="${listId}" data-id="${addr.id}" onclick="handleCheckboxClick(event,this,'${listId}')">
-                                <span class="address-text" id="cust-addr-text-${addr.id}" style="flex:1;">${addr.address}</span>
+                                <span class="address-text" id="cust-addr-text-${addr.id}" style="flex:1;">${hEsc(addr.address)}</span>
                                 <div style="display:flex;gap:4px;flex-shrink:0;">
                                     <button type="button" class="btn-insert-address" onclick="showCustomTabInsertForm(${communityId},${tab.id},${addr.id})">Insert</button>
                                     <button type="button" class="btn-edit-address" onclick="editCustomTabAddress(${communityId},${tab.id},${addr.id})">Edit</button>
@@ -19097,7 +19109,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const item = document.getElementById(`cust-addr-item-${addressId}`);
             const currentText = textSpan.textContent;
             item.innerHTML = `
-                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="cust-edit-input-${addressId}"
+                <input type="text" value="${hEsc(currentText)}" id="cust-edit-input-${addressId}"
                        style="flex:1;padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;margin-right:6px;">
                 <div style="display:flex;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn-add-address" onclick="saveCustomTabAddressEdit(${communityId},${addressId})" style="font-size:11px;padding:4px 10px;">Save</button>
@@ -19221,7 +19233,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     _importPreviewData['comm-' + communityId] = entries;
                     renderCommunityClockImportPreview(communityId);
                 })
-                .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`; });
+                .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`; });
         }
 
         function renderCommunityClockImportPreview(communityId) {
@@ -19253,7 +19265,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const cExcl  = clockEntries.filter(e => !e.included).length;
                 html += `<div style="border:1px solid #e9ecef;border-radius:4px;margin-bottom:6px;">
                             <div onclick="toggleImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#f8f9fa;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">
-                                <strong style="font-size:13px;">Clock ${clockNum}</strong>
+                                <strong style="font-size:13px;">Clock ${hEsc(clockNum)}</strong>
                                 <span style="font-size:11px;color:#666;">${cAddr} addr${cCA > 0 ? ', '+cCA+' common' : ''}${cExcl > 0 ? ', '+cExcl+' excluded' : ''} ▼</span>
                             </div>
                             <div style="display:none;padding:6px 10px;max-height:300px;overflow-y:auto;">`;
@@ -19266,7 +19278,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         : `<span style="background:#28a745;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
                     html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #f0f0f0;font-size:12px;${excl ? 'opacity:0.5;' : ''}">
                                 ${badge}
-                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#999;' : ''}">${entry.text}</span>
+                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#999;' : ''}">${hEsc(entry.text)}</span>
                                 <button type="button" onclick="toggleCommImportEntryType('comm-${communityId}',${entry.id})"
                                         style="font-size:10px;padding:2px 6px;background:#ffc107;color:#333;border:1px solid #dda600;border-radius:3px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">Switch</button>
                                 <button type="button" onclick="toggleCommImportEntryInclude('comm-${communityId}',${entry.id})"
@@ -19334,7 +19346,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (!data) return;
                 if (data.success) {
                     previewDiv.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                        <p style="color:#28a745;font-weight:600;margin:0;">${data.message}</p>
+                        <p style="color:#28a745;font-weight:600;margin:0;">${hEsc(data.message)}</p>
                         <button type="button" onclick="undoCommImport(${communityId},${JSON.stringify(data.inserted_ids)})"
                                 style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>
                     </div>`;
@@ -19345,7 +19357,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     { var _e=document.createElement('span'); _e.textContent=data.error; previewDiv.innerHTML='<p style="color:#dc3545;">Import failed: '; previewDiv.appendChild(_e); if('</p>') { previewDiv.innerHTML += '</p>'; } }
                 }
             })
-            .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`; });
+            .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`; });
         }
 
         function undoCommImport(communityId, insertedIds) {
@@ -19362,7 +19374,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             .then(data => {
                 if (!data) return;
                 if (data.success) {
-                    previewDiv.innerHTML = `<p style="color:#28a745;font-weight:600;">${data.message}</p>`;
+                    previewDiv.innerHTML = `<p style="color:#28a745;font-weight:600;">${hEsc(data.message)}</p>`;
                     loadCommunityClockAddresses(communityId);
                     setTimeout(() => { previewDiv.style.display = 'none'; }, 3000);
                 } else {
@@ -19549,7 +19561,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const item = document.getElementById(`address-item-${addressId}`);
 
             item.innerHTML = `
-                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="comm-edit-input-${addressId}" style="flex:1;padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;margin-right:6px;">
+                <input type="text" value="${hEsc(currentText)}" id="comm-edit-input-${addressId}" style="flex:1;padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;margin-right:6px;">
                 <div style="display:flex;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn-add-address" onclick="saveCommunityClockAddress(${communityId}, ${addressId})" style="padding:3px 8px;font-size:11px;">Save</button>
                     <button type="button" class="btn-delete-address" onclick="loadCommunityClockAddresses(${communityId})" style="background:#6c757d;">Cancel</button>
@@ -19692,7 +19704,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         html += addrs.map(addr => `
                             <div class="address-item" id="address-item-${addr.id}">
                                 <input type="checkbox" class="address-checkbox" data-list="${listId}" data-id="${addr.id}" onclick="handleCheckboxClick(event, this, '${listId}')">
-                                <span class="address-text" id="address-text-${addr.id}">${addr.address}</span>
+                                <span class="address-text" id="address-text-${addr.id}">${hEsc(addr.address)}</span>
                                 <div style="white-space:nowrap;">
                                     <button type="button" class="btn-move-address" onclick="moveAddress(${communityId}, ${addr.id}, ${isCA ? 0 : 1})">${moveLabel}</button>
                                     <button type="button" class="btn-insert-address" onclick="showInsertForm(${communityId}, ${addr.id})">Insert</button>
@@ -19708,7 +19720,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     html += `
                         <div class="clock-container">
                             <div class="clock-header" onclick="toggleClockAddresses(event, ${communityId}, ${clock.clock_number})">
-                                <span class="clock-title">${clock.clock_label}</span>
+                                <span class="clock-title">${hEsc(clock.clock_label)}</span>
                                 <span class="clock-toggle${isOpen ? ' expanded' : ''}" id="toggle-${communityId}-${clock.clock_number}">▼</span>
                             </div>
                             <div class="clock-addresses${isOpen ? ' visible' : ''}" id="addresses-${communityId}-${clock.clock_number}">
@@ -20157,7 +20169,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             // Replace the address item content with an edit form
             const originalHTML = item.innerHTML;
             item.innerHTML = `
-                <input type="text" value="${currentText.replace(/"/g, '&quot;')}" id="edit-input-${addressId}" style="flex:1; padding:4px 8px; border:1px solid #ddd; border-radius:4px; font-size:12px; margin-right:6px;">
+                <input type="text" value="${hEsc(currentText)}" id="edit-input-${addressId}" style="flex:1; padding:4px 8px; border:1px solid #ddd; border-radius:4px; font-size:12px; margin-right:6px;">
                 <div>
                     <button type="button" class="btn-add-address" onclick="saveClockAddress(${communityId}, ${addressId})" style="padding:3px 8px; font-size:11px;">Save</button>
                     <button type="button" class="btn-delete-address" onclick="loadClockAddresses(${communityId})" style="background:#6c757d;">Cancel</button>
@@ -20248,7 +20260,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 renderImportPreview(communityId);
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`;
             });
         }
 
@@ -20287,7 +20299,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 
                 html += `<div style="border:1px solid #e9ecef;border-radius:4px;margin-bottom:6px;">`;
                 html += `<div onclick="toggleImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#f8f9fa;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">`;
-                html += `<strong style="font-size:13px;">Clock ${clockNum}</strong>`;
+                html += `<strong style="font-size:13px;">Clock ${hEsc(clockNum)}</strong>`;
                 html += `<span style="font-size:11px;color:#666;">${cAddr} addr, ${cCA} common${cExcl > 0 ? ', ' + cExcl + ' excluded' : ''} ▼</span>`;
                 html += `</div>`;
                 html += `<div style="display:none;padding:6px 10px;max-height:300px;overflow-y:auto;">`;
@@ -20308,7 +20320,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
 
                     html += `<div id="import-entry-${entry.id}" style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #f0f0f0;font-size:12px;${excluded ? 'opacity:0.5;' : ''}">`;
                     html += `<span style="flex:0 0 auto;">${typeBadge}</span>`;
-                    html += `<span style="flex:1;${textStyle}" title="${entry.text}">${entry.text}</span>`;
+                    html += `<span style="flex:1;${textStyle}" title="${hEsc(entry.text)}">${hEsc(entry.text)}</span>`;
                     html += `<button type="button" onclick="toggleImportEntryType(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#ffc107;color:#333;border:1px solid #dda600;border-radius:3px;cursor:pointer;white-space:nowrap;" title="Switch between Address and Common Area">Switch</button>`;
                     if (!excluded) {
                         html += `<button type="button" onclick="toggleImportEntryInclude(${communityId}, ${entry.id})" style="flex:0 0 auto;font-size:10px;padding:2px 6px;background:#dc3545;color:#fff;border:none;border-radius:3px;cursor:pointer;white-space:nowrap;">Exclude</button>`;
@@ -20403,8 +20415,8 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (!data) return;
                 if (data.success) {
                     let undoHtml = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">`;
-                    undoHtml += `<p style="color:#28a745;font-weight:600;margin:0;">${data.message}</p>`;
-                    undoHtml += `<button type="button" onclick="undoImport(${communityId}, '${data.import_type}', ${JSON.stringify(data.inserted_ids)}, 'clock')" style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>`;
+                    undoHtml += `<p style="color:#28a745;font-weight:600;margin:0;">${hEsc(data.message)}</p>`;
+                    undoHtml += `<button type="button" onclick="undoImport(${communityId}, ${hArg(data.import_type)}, ${JSON.stringify(data.inserted_ids)}, 'clock')" style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>`;
                     undoHtml += `</div>`;
                     previewDiv.innerHTML = undoHtml;
                     document.getElementById(`excel-import-${communityId}`).value = '';
@@ -20415,7 +20427,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 }
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`;
             });
         }
 
@@ -20443,7 +20455,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             .then(data => {
                 if (!data) return;
                 if (data.success) {
-                    previewDiv.innerHTML = `<p style="color:#28a745;font-weight:600;">${data.message}</p>`;
+                    previewDiv.innerHTML = `<p style="color:#28a745;font-weight:600;">${hEsc(data.message)}</p>`;
                     if (refreshType === 'house') {
                         loadHouseNumbers(communityId);
                     } else {
@@ -20455,7 +20467,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 }
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`;
             });
         }
 
@@ -20502,7 +20514,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     _houseImportData[communityId] = entries;
                     renderHouseImportPreview(communityId);
                 })
-                .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`; });
+                .catch(err => { previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`; });
         }
 
         function renderHouseImportPreview(communityId) {
@@ -20535,7 +20547,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const label = parseInt(clockNum) === 0 ? 'Other Entries' : `Clock ${clockNum}`;
                 html += `<div style="border:1px solid #e9ecef;border-radius:4px;margin-bottom:6px;">
                             <div onclick="toggleHouseImportClock(this)" style="cursor:pointer;padding:8px 10px;background:#f8f9fa;display:flex;justify-content:space-between;align-items:center;border-radius:4px;">
-                                <strong style="font-size:13px;">${label}</strong>
+                                <strong style="font-size:13px;">${hEsc(label)}</strong>
                                 <span style="font-size:11px;color:#666;">${cAddr} addr${cCA > 0 ? ', '+cCA+' common' : ''}${cExcl > 0 ? ', '+cExcl+' excluded' : ''} ▼</span>
                             </div>
                             <div style="display:none;padding:6px 10px;max-height:300px;overflow-y:auto;">`;
@@ -20548,7 +20560,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         : `<span style="background:#28a745;color:#fff;font-size:10px;padding:1px 6px;border-radius:3px;white-space:nowrap;">Address</span>`;
                     html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #f0f0f0;font-size:12px;${excl ? 'opacity:0.5;' : ''}">
                                 ${badge}
-                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#999;' : ''}">${entry.text}</span>
+                                <span style="flex:1;${excl ? 'text-decoration:line-through;color:#999;' : ''}">${hEsc(entry.text)}</span>
                                 <button type="button" onclick="toggleHouseImportEntryType(${communityId},${entry.id})"
                                         style="font-size:10px;padding:2px 6px;background:#ffc107;color:#333;border:1px solid #dda600;border-radius:3px;cursor:pointer;white-space:nowrap;flex:0 0 auto;">Switch</button>
                                 <button type="button" onclick="toggleHouseImportEntry(${communityId},${entry.id})"
@@ -20630,9 +20642,9 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 if (!data) return;
                 if (data.success) {
                     let undoHtml = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">`;
-                    undoHtml += `<p style="color:#28a745;font-weight:600;margin:0;">${data.message}</p>`;
+                    undoHtml += `<p style="color:#28a745;font-weight:600;margin:0;">${hEsc(data.message)}</p>`;
                     if (data.inserted_ids && data.inserted_ids.length > 0) {
-                        undoHtml += `<button type="button" onclick="undoImport(${communityId}, '${data.import_type}', ${JSON.stringify(data.inserted_ids)}, 'house')" style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>`;
+                        undoHtml += `<button type="button" onclick="undoImport(${communityId}, ${hArg(data.import_type)}, ${JSON.stringify(data.inserted_ids)}, 'house')" style="padding:5px 14px;font-size:12px;background:#dc3545;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Undo Import</button>`;
                     }
                     undoHtml += `</div>`;
                     previewDiv.innerHTML = undoHtml;
@@ -20644,7 +20656,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 }
             })
             .catch(err => {
-                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${err}</p>`;
+                previewDiv.innerHTML = `<p style="color:#dc3545;">Network error: ${hEsc(err)}</p>`;
             });
         }
 
@@ -20693,7 +20705,7 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             houses.forEach(house => {
                 html += `
                     <div class="house-item">
-                        <span class="house-number-text">${house.house_number}</span>
+                        <span class="house-number-text">${hEsc(house.house_number)}</span>
                         <button type="button" class="btn-delete-house" onclick="deleteHouseNumber(${house.id}, ${communityId})">
                             Delete
                         </button>
@@ -21059,11 +21071,11 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 try {
                     displayResults(data);
                 } catch (e) {
-                    resultsDiv.innerHTML = '<div class="alert alert-error">Display error: ' + e.message + '<br><pre style="font-size:11px;margin-top:6px;">' + e.stack + '</pre></div>';
+                    resultsDiv.innerHTML = '<div class="alert alert-error">Display error: ' + hEsc(e.message) + '<br><pre style="font-size:11px;margin-top:6px;">' + hEsc(e.stack) + '</pre></div>';
                 }
             })
             .catch(error => {
-                document.getElementById('results').innerHTML = '<div class="alert alert-error">Error loading submissions: ' + error.message + '</div>';
+                document.getElementById('results').innerHTML = '<div class="alert alert-error">Error loading submissions: ' + hEsc(error.message) + '</div>';
             });
         }
 
@@ -21088,12 +21100,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
             const hasPhotos = photos.length > 0;
             if (!hasNotes && !hasPhotos) return '<td></td>';
             let inner = '';
-            if (hasNotes) inner += '<div style="margin-bottom:' + (hasPhotos ? '6px' : '0') + '"><span style="margin-right:4px;">&#9888;</span>' + item.notes + '</div>';
+            if (hasNotes) inner += '<div style="margin-bottom:' + (hasPhotos ? '6px' : '0') + '"><span style="margin-right:4px;">&#9888;</span>' + hEsc(item.notes) + '</div>';
             if (hasPhotos) {
                 inner += '<div style="display:flex;flex-wrap:wrap;gap:4px;">';
                 photos.forEach(fn => {
-                    inner += '<a href="/community_billing_photo/' + fn + '" target="_blank">'
-                           + '<img src="/community_billing_photo/' + fn + '" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">'
+                    inner += '<a href="/community_billing_photo/' + encodeURIComponent(fn) + '" target="_blank">'
+                           + '<img src="/community_billing_photo/' + encodeURIComponent(fn) + '" style="width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid #ccc;">'
                            + '</a>';
                 });
                 inner += '</div>';
@@ -21148,13 +21160,13 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 data.submissions.forEach(submission => {
                     html += '<div style="display: flex; justify-content: space-between; align-items: center; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 6px; padding: 10px 12px; margin-bottom: 6px;">';
                     html += '<div>';
-                    html += '<div style="font-weight: 700; color: #333; font-size: 14px;">' + submission.tech_username + '</div>';
+                    html += '<div style="font-weight: 700; color: #333; font-size: 14px;">' + hEsc(submission.tech_username) + '</div>';
                     if (submission.clocks_label) {
-                        html += '<div style="font-size: 17px; font-weight: 800; color: #1a237e; line-height: 1.2; margin: 2px 0;">' + submission.clocks_label + '</div>';
+                        html += '<div style="font-size: 17px; font-weight: 800; color: #1a237e; line-height: 1.2; margin: 2px 0;">' + hEsc(submission.clocks_label) + '</div>';
                     }
-                    html += '<div style="color: #666; font-size: 11px; margin-top: 2px;">Submitted: ' + submission.submitted_at + '</div>';
+                    html += '<div style="color: #666; font-size: 11px; margin-top: 2px;">Submitted: ' + hEsc(submission.submitted_at) + '</div>';
                     html += '</div>';
-                    html += '<button type="button" style="padding: 4px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;" onclick="deleteSubmission(' + submission.id + ', ' + JSON.stringify(submission.tech_username) + ')">Delete</button>';
+                    html += '<button type="button" style="padding: 4px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;" onclick="deleteSubmission(' + submission.id + ', ' + hArg(submission.tech_username) + ')">Delete</button>';
                     html += '</div>';
                 });
                 html += '</div>';
@@ -21210,17 +21222,17 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     html += '<tbody>';
                     group.items.forEach(item => {
                         html += '<tr>';
-                        html += '<td>' + (item.zone_and_address || '') + '</td>';
-                        html += '<td style="white-space:nowrap;font-size:12px;color:#555;">' + item.tech_username + '</td>';
-                        html += '<td>' + item.nozzle + '</td>';
-                        html += '<td>' + item.pop_up_6_inch + '</td>';
-                        html += '<td>' + item.pop_up_12_inch + '</td>';
-                        html += '<td>' + item.rotor_6_inch + '</td>';
-                        html += '<td>' + item.new_pop_up_6_inch + '</td>';
-                        html += '<td>' + item.new_pop_up_12_inch + '</td>';
-                        html += '<td>' + item.riser + '</td>';
-                        html += '<td>' + item.solenoid + '</td>';
-                        html += '<td>' + item.stat_decoder_1 + '</td>';
+                        html += '<td>' + hEsc(item.zone_and_address) + '</td>';
+                        html += '<td style="white-space:nowrap;font-size:12px;color:#555;">' + hEsc(item.tech_username) + '</td>';
+                        html += '<td>' + hEsc(item.nozzle) + '</td>';
+                        html += '<td>' + hEsc(item.pop_up_6_inch) + '</td>';
+                        html += '<td>' + hEsc(item.pop_up_12_inch) + '</td>';
+                        html += '<td>' + hEsc(item.rotor_6_inch) + '</td>';
+                        html += '<td>' + hEsc(item.new_pop_up_6_inch) + '</td>';
+                        html += '<td>' + hEsc(item.new_pop_up_12_inch) + '</td>';
+                        html += '<td>' + hEsc(item.riser) + '</td>';
+                        html += '<td>' + hEsc(item.solenoid) + '</td>';
+                        html += '<td>' + hEsc(item.stat_decoder_1) + '</td>';
                         html += renderNotesCell(item);
                         html += '</tr>';
                     });
@@ -21238,17 +21250,17 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                     html += '<div class="clock-container">';
                     html += '<div class="clock-header" data-gid="' + gid + '" onclick="toggleResultGroup(this.dataset.gid)">';
                     const clocksHtml = submission.clocks_label
-                        ? '<span style="font-size:16px;font-weight:800;color:#1a237e;margin-left:8px;">' + submission.clocks_label + '</span>'
+                        ? '<span style="font-size:16px;font-weight:800;color:#1a237e;margin-left:8px;">' + hEsc(submission.clocks_label) + '</span>'
                         : '';
                     const notesIndicatorHtml = submissionHasNotes
                         ? ' <span title="This submission has notes or photos" style="display:inline-flex;align-items:center;gap:3px;background:#fff3cd;border:1px solid #ffc107;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;color:#856404;vertical-align:middle;margin-left:6px;">&#9888; Notes</span>'
                         : '';
                     html += '<span class="clock-title" style="display:flex;flex-direction:column;gap:1px;">'
-                        + '<span style="font-weight:700;font-size:14px;color:#333;">' + submission.tech_username + clocksHtml + notesIndicatorHtml + '</span>'
-                        + '<span style="font-size:11px;font-weight:normal;color:#888;">Submitted: ' + submission.submitted_at + '</span>'
+                        + '<span style="font-weight:700;font-size:14px;color:#333;">' + hEsc(submission.tech_username) + clocksHtml + notesIndicatorHtml + '</span>'
+                        + '<span style="font-size:11px;font-weight:normal;color:#888;">Submitted: ' + hEsc(submission.submitted_at) + '</span>'
                         + '</span>';
                     html += '<div style="display:flex;align-items:center;gap:10px;">';
-                    html += '<button type="button" style="padding:4px 10px;background:#dc3545;color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;" onclick="event.stopPropagation();deleteSubmission(' + submission.id + ',' + JSON.stringify(submission.tech_username) + ')">Delete</button>';
+                    html += '<button type="button" style="padding:4px 10px;background:#dc3545;color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;" onclick="event.stopPropagation();deleteSubmission(' + submission.id + ',' + hArg(submission.tech_username) + ')">Delete</button>';
                     html += '<span class="clock-toggle" id="toggle-' + gid + '">&#9660;</span>';
                     html += '</div>';
                     html += '</div>';
@@ -21259,16 +21271,16 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                         html += '<tbody>';
                         filledItems.forEach(item => {
                             html += '<tr>';
-                            html += '<td>' + (item.zone_and_address || '') + '</td>';
-                            html += '<td>' + item.nozzle + '</td>';
-                            html += '<td>' + item.pop_up_6_inch + '</td>';
-                            html += '<td>' + item.pop_up_12_inch + '</td>';
-                            html += '<td>' + item.rotor_6_inch + '</td>';
-                            html += '<td>' + item.new_pop_up_6_inch + '</td>';
-                            html += '<td>' + item.new_pop_up_12_inch + '</td>';
-                            html += '<td>' + item.riser + '</td>';
-                            html += '<td>' + item.solenoid + '</td>';
-                            html += '<td>' + item.stat_decoder_1 + '</td>';
+                            html += '<td>' + hEsc(item.zone_and_address) + '</td>';
+                            html += '<td>' + hEsc(item.nozzle) + '</td>';
+                            html += '<td>' + hEsc(item.pop_up_6_inch) + '</td>';
+                            html += '<td>' + hEsc(item.pop_up_12_inch) + '</td>';
+                            html += '<td>' + hEsc(item.rotor_6_inch) + '</td>';
+                            html += '<td>' + hEsc(item.new_pop_up_6_inch) + '</td>';
+                            html += '<td>' + hEsc(item.new_pop_up_12_inch) + '</td>';
+                            html += '<td>' + hEsc(item.riser) + '</td>';
+                            html += '<td>' + hEsc(item.solenoid) + '</td>';
+                            html += '<td>' + hEsc(item.stat_decoder_1) + '</td>';
                             html += renderNotesCell(item);
                             html += '</tr>';
                         });
@@ -21354,12 +21366,12 @@ COMMUNITY_BILLING_OFFICE_TEMPLATE = '''
                 const statusColor = isDeleted ? '#dc3545' : (s.status === 'submitted' ? '#28a745' : '#6c757d');
                 const statusLabel = isDeleted ? '🗑 Deleted' : s.status;
                 html += `<tr style="background:${bg};${rowStyle}">
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;${textDecor}">${s.community_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;${textDecor}">${s.tech_name}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.last_modified || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:${statusColor};font-weight:600;">${statusLabel}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.created_at || ''}</td>
-                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${s.submitted_at || ''}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;${textDecor}">${hEsc(s.community_name)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;${textDecor}">${hEsc(s.tech_name)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${hEsc(s.last_modified)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:${statusColor};font-weight:600;">${hEsc(statusLabel)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${hEsc(s.created_at)}</td>
+                    <td style="padding:8px 12px;border-bottom:1px solid #eee;color:#666;">${hEsc(s.submitted_at)}</td>
                 </tr>`;
             });
             html += '</tbody></table></div>';
@@ -21894,7 +21906,7 @@ MANAGE_COMMUNITIES_TEMPLATE = '''
                             </div>
                             <div style="display:flex; gap:8px; flex-shrink:0;">
                                 <button type="button"
-                                        onclick="toggleEditForm({{ community.id }}, '{{ community.name|replace("'", "\\'") }}')"
+                                        onclick="toggleEditForm({{ community.id }}, {{ community.name|tojson|forceescape }})"
                                         style="background:#DBEAFE; color:#1E40AF; border:1.5px solid #BFDBFE; padding:7px 13px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .15s;"
                                         onmouseover="this.style.background='#2563EB'; this.style.color='#fff'; this.style.borderColor='#2563EB';"
                                         onmouseout="this.style.background='#DBEAFE'; this.style.color='#1E40AF'; this.style.borderColor='#BFDBFE';">
@@ -26745,7 +26757,7 @@ function renderJobCard(job) {
         <div class="job-card-header">
             <h3>${esc(jobName)} ${jobCode ? '<small style="opacity:0.8">['+esc(jobCode)+']</small>' : ''}</h3>
             <div style="display:flex;gap:6px;align-items:center;">
-                <span class="badge">${year}</span>
+                <span class="badge">${esc(year)}</span>
                 <span class="badge" style="${isActive ? 'background:rgba(46,204,113,0.4)' : 'background:rgba(0,0,0,0.25)'}">
                     ${isActive ? 'Active' : 'Closed'}
                 </span>
@@ -26831,7 +26843,7 @@ function showJobDetail(jobId) {
             html += `<div class="po-item">
                 <div class="po-top">
                     <strong>PO #${esc(poDisplay)}</strong>
-                    <span class="tag ${tagClass}">${status}</span>
+                    <span class="tag ${tagClass}">${esc(status)}</span>
                 </div>
                 <div style="font-size:12px;color:#666;margin-top:4px;">Est: ${fmt(est)} | Invoiced: ${fmt(inv)} | Date: ${esc(date)}</div>`;
             if (invoices.length > 0) {
@@ -27151,7 +27163,7 @@ INSTALL_SCHEDULING_TEMPLATE = '''
                 <span style="font-size:11px;color:#888;"> @ $1,850/day</span>
                 <div style="margin-top:10px;">
                     <button class="btn btn-green" style="font-size:12px;padding:5px 10px;"
-                            onclick="openAddModal({{ job[0] }}, '{{ job[1]|replace("'", "\\'") }}')">+ Log Day</button>
+                            onclick="openAddModal({{ job[0] }}, {{ job[1]|tojson|forceescape }})">+ Log Day</button>
                     <button class="btn btn-blue" style="font-size:12px;padding:5px 10px;margin-left:6px;"
                             onclick="filterByJob({{ job[0] }})">View Days</button>
                 </div>
@@ -28004,11 +28016,11 @@ function buildRow(r){
       </select>
     </td>
     <td><input class="vi-cell-edit wide" value="${esc(r.sub_contractor)}" onchange="cellChange(${r.id},'sub_contractor',this.value)" placeholder="Subcontractor"></td>
-    <td class="tight"><input class="vi-cell-edit" type="date" value="${r.invoice_date||''}" onchange="cellChange(${r.id},'invoice_date',this.value)"></td>
+    <td class="tight"><input class="vi-cell-edit" type="date" value="${esc(r.invoice_date)}" onchange="cellChange(${r.id},'invoice_date',this.value)"></td>
     <td><input class="vi-cell-edit" value="${esc(r.invoice_number)}" onchange="cellChange(${r.id},'invoice_number',this.value)" placeholder="Inv #"></td>
     <td class="tight"><input class="vi-cell-edit" value="${r.invoice_total!=null?r.invoice_total:''}" onchange="cellChange(${r.id},'invoice_total',this.value)" placeholder="0.00" style="min-width:80px" type="number" step="0.01"></td>
     <td><input class="vi-cell-edit" value="${esc(r.sei_proposal_number)}" onchange="cellChange(${r.id},'sei_proposal_number',this.value)" placeholder="Proposal #"></td>
-    <td class="tight"><input class="vi-cell-edit" type="date" value="${r.date_billed||''}" onchange="cellChange(${r.id},'date_billed',this.value)"></td>
+    <td class="tight"><input class="vi-cell-edit" type="date" value="${esc(r.date_billed)}" onchange="cellChange(${r.id},'date_billed',this.value)"></td>
     <td class="tight"><input class="vi-cell-edit" value="${r.amount_sei_billed!=null?r.amount_sei_billed:''}" onchange="cellChange(${r.id},'amount_sei_billed',this.value)" placeholder="0.00" style="min-width:80px" type="number" step="0.01"></td>
     <td><input class="vi-cell-edit notes" value="${esc(r.notes)}" onchange="cellChange(${r.id},'notes',this.value)" placeholder="Notes"></td>
     <td class="tight">
@@ -28016,15 +28028,15 @@ function buildRow(r){
         ${MGR_OPTIONS.map(m=>`<option value="${m}" ${r.project_mgr===m?'selected':''}>${m||'—'}</option>`).join('')}
       </select>
     </td>
-    <td class="tight"><input class="vi-cell-edit" type="date" value="${r.invoice_to_christian||''}" onchange="cellChange(${r.id},'invoice_to_christian',this.value)"></td>
+    <td class="tight"><input class="vi-cell-edit" type="date" value="${esc(r.invoice_to_christian)}" onchange="cellChange(${r.id},'invoice_to_christian',this.value)"></td>
     <td><input class="vi-cell-edit" value="${esc(r.bill_com)}" onchange="cellChange(${r.id},'bill_com',this.value)" placeholder="Bill.com #"></td>
-    <td class="tight"><input class="vi-cell-edit" type="date" value="${r.expected_payment_date||''}" onchange="cellChange(${r.id},'expected_payment_date',this.value)"></td>
+    <td class="tight"><input class="vi-cell-edit" type="date" value="${esc(r.expected_payment_date)}" onchange="cellChange(${r.id},'expected_payment_date',this.value)"></td>
     <td class="tight" style="text-align:center">
       <input type="checkbox" class="needs-inv-cb" ${r.needs_invoice?'checked':''} onchange="cellChange(${r.id},'needs_invoice',this.checked?1:0);updateRowColor(tr,this.checked,r.jobber_paid)">
     </td>
     <td><input class="vi-cell-edit" value="${esc(r.jobber_invoice_number)}" onchange="cellChange(${r.id},'jobber_invoice_number',this.value)" placeholder="INV-XXXXX"></td>
-    <td class="tight" style="text-align:center">${r.jobber_paid?'<span class="paid-badge">✓ Paid</span><br><small style="font-size:11px;color:#6b7280">'+(r.jobber_paid_date||'')+'</small>':'<span style="color:#9ca3af;font-size:12px">Unpaid</span>'}</td>
-    <td class="tight" style="text-align:center">${r.jobber_invoice_number?`<button onclick="checkRowStatus(${r.id},'${esc(r.jobber_invoice_number)}')" style="background:#6366f1;color:white;border:none;border-radius:5px;padding:3px 9px;font-size:11px;cursor:pointer;font-weight:600">🔎 Status</button>`:'<span style="color:#d1d5db;font-size:11px">—</span>'}</td>
+    <td class="tight" style="text-align:center">${r.jobber_paid?'<span class="paid-badge">✓ Paid</span><br><small style="font-size:11px;color:#6b7280">'+esc(r.jobber_paid_date)+'</small>':'<span style="color:#9ca3af;font-size:12px">Unpaid</span>'}</td>
+    <td class="tight" style="text-align:center">${r.jobber_invoice_number?`<button onclick="checkRowStatus(${r.id},${esc(JSON.stringify(r.jobber_invoice_number))})" style="background:#6366f1;color:white;border:none;border-radius:5px;padding:3px 9px;font-size:11px;cursor:pointer;font-weight:600">🔎 Status</button>`:'<span style="color:#d1d5db;font-size:11px">—</span>'}</td>
   `;
   return tr;
 }
@@ -28332,7 +28344,8 @@ loadRows();
 
 INSTALLATION_JOB_TEMPLATE = _INST_CSS + '''<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<head>
+    ''' + ESC_JS + '''<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ job.job_name }} — Installation</title>
 <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
@@ -28644,10 +28657,10 @@ function renderSidebar(){
     const active = p.id === activeProposalId ? ' active':'';
     const stClass = 'st-'+(p.status||'draft');
     return `<div class="prop-item${active}" onclick="openProposal(${p.id})">
-      <div class="pi-num">${p.proposal_number||'DRAFT'}</div>
-      <div class="pi-title">${p.title||p.proposal_number||'Untitled'}</div>
+      <div class="pi-num">${hEsc(p.proposal_number||'DRAFT')}</div>
+      <div class="pi-title">${hEsc(p.title||p.proposal_number||'Untitled')}</div>
       <div class="pi-total">${fmt(p.total_amount)}</div>
-      <span class="pi-status ${stClass}">${(p.status||'draft').replace('_',' ')}</span>
+      <span class="pi-status ${hEsc(stClass)}">${hEsc((p.status||'draft').replace('_',' '))}</span>
     </div>`;
   }).join('');
 }
@@ -28700,20 +28713,20 @@ function renderDetail(p, items){
     <div class="fm-doc-topbar">
       <div class="fm-title-block">
         <div class="fm-word">Proposal</div>
-        <input class="fm-client-input" id="pf-title" value="${(p.title||'').replace(/"/g,'&quot;')}" placeholder="Project / Job Title…" onchange="autoSave(${p.id})">
+        <input class="fm-client-input" id="pf-title" value="${hEsc(p.title)}" placeholder="Project / Job Title…" onchange="autoSave(${p.id})">
       </div>
       <div class="fm-po-block">
         <span class="fm-po-label">Proposal No.</span>
-        <span class="fm-po-num">${p.po_number||p.proposal_number||'—'}</span>
-        <span style="font-size:10px;color:rgba(255,255,255,.5);text-align:right">Rev. ${p.revision||0}</span>
+        <span class="fm-po-num">${hEsc(p.po_number||p.proposal_number||'—')}</span>
+        <span style="font-size:10px;color:rgba(255,255,255,.5);text-align:right">Rev. ${hEsc(p.revision||0)}</span>
       </div>
     </div>
     <div class="fm-meta-strip">
-      <div class="fm-mf"><label>Date</label><input id="pf-date" type="date" value="${p.proposal_date||''}" onchange="autoSave(${p.id})"></div>
-      <div class="fm-mf"><label>Valid (days)</label><input id="pf-valid" type="number" value="${p.valid_days||30}" style="width:65px" onchange="autoSave(${p.id})"></div>
+      <div class="fm-mf"><label>Date</label><input id="pf-date" type="date" value="${hEsc(p.proposal_date)}" onchange="autoSave(${p.id})"></div>
+      <div class="fm-mf"><label>Valid (days)</label><input id="pf-valid" type="number" value="${hEsc(p.valid_days||30)}" style="width:65px" onchange="autoSave(${p.id})"></div>
       <div class="fm-mf"><label>Status</label><select id="pf-status" onchange="autoSave(${p.id})">${statusOpts}</select></div>
-      <div class="fm-mf"><label>Days Allotted</label><input id="pf-days" type="number" value="${p.days_allotted||0}" style="width:65px" onchange="autoSave(${p.id})"></div>
-      <div class="fm-mf"><label>Crew Size</label><input id="pf-crew" type="number" value="${p.crew_size||1}" style="width:55px" onchange="autoSave(${p.id})"></div>
+      <div class="fm-mf"><label>Days Allotted</label><input id="pf-days" type="number" value="${hEsc(p.days_allotted||0)}" style="width:65px" onchange="autoSave(${p.id})"></div>
+      <div class="fm-mf"><label>Crew Size</label><input id="pf-crew" type="number" value="${hEsc(p.crew_size||1)}" style="width:55px" onchange="autoSave(${p.id})"></div>
       <div class="fm-actions">
         <button class="btn btn-secondary btn-sm" onclick="saveAll(${p.id})">💾 Save</button>
         <button class="btn btn-secondary btn-sm" onclick="reviseProposal(${p.id})">📝 Revise</button>
@@ -28724,21 +28737,21 @@ function renderDetail(p, items){
     ${portalsHtml}
     <div class="fm-bottom">
       <div class="fm-text-areas">
-        <div class="fm-ta-wrap"><label>Scope of Work</label><textarea id="pf-scope" oninput="autoSave(${p.id})">${p.scope_summary||''}</textarea></div>
-        <div class="fm-ta-wrap"><label>Exclusions</label><textarea id="pf-excl" oninput="autoSave(${p.id})">${p.exclusions||''}</textarea></div>
-        <div class="fm-ta-wrap"><label>Terms &amp; Conditions</label><textarea id="pf-terms" oninput="autoSave(${p.id})">${p.terms||'Payment due within 30 days of invoice.'}</textarea></div>
+        <div class="fm-ta-wrap"><label>Scope of Work</label><textarea id="pf-scope" oninput="autoSave(${p.id})">${hEsc(p.scope_summary)}</textarea></div>
+        <div class="fm-ta-wrap"><label>Exclusions</label><textarea id="pf-excl" oninput="autoSave(${p.id})">${hEsc(p.exclusions)}</textarea></div>
+        <div class="fm-ta-wrap"><label>Terms &amp; Conditions</label><textarea id="pf-terms" oninput="autoSave(${p.id})">${hEsc(p.terms||'Payment due within 30 days of invoice.')}</textarea></div>
       </div>
       <div class="fm-totals-block">
         <div class="fm-total-row"><label>Subtotal</label><span class="tr-val" id="sub-total">${fmt(p.subtotal)}</span></div>
         <div class="fm-total-row">
           <label>Markup</label>
-          <input id="pf-markup" type="number" step="0.1" value="${p.markup_pct||0}" oninput="recalcTotals(${p.id})">
+          <input id="pf-markup" type="number" step="0.1" value="${hEsc(p.markup_pct||0)}" oninput="recalcTotals(${p.id})">
           <span style="font-size:11px;color:#94a3b8">%</span>
           <span class="tr-pct-amt" id="markup-amt">${fmt(p.markup_amount)}</span>
         </div>
         <div class="fm-total-row">
           <label>Tax</label>
-          <input id="pf-tax" type="number" step="0.1" value="${p.tax_pct||0}" oninput="recalcTotals(${p.id})">
+          <input id="pf-tax" type="number" step="0.1" value="${hEsc(p.tax_pct||0)}" oninput="recalcTotals(${p.id})">
           <span style="font-size:11px;color:#94a3b8">%</span>
           <span class="tr-pct-amt" id="tax-amt">${fmt(p.tax_amount)}</span>
         </div>
@@ -28750,12 +28763,12 @@ function renderDetail(p, items){
 
 function renderItemRow(item){
   return `<tr id="row-${item.id}">
-    <td><input value="${(item.description||'').replace(/"/g,'&quot;')}" onchange="updateItem(${item.id},'description',this.value)" style="min-width:160px"></td>
+    <td><input value="${hEsc(item.description)}" onchange="updateItem(${item.id},'description',this.value)" style="min-width:160px"></td>
     <td class="td-qty" style="text-align:right"><input type="number" value="${fmtN(item.quantity)}" onchange="updateItem(${item.id},'quantity',this.value)" oninput="recalcRow(${item.id},this)" style="text-align:right"></td>
-    <td class="td-unit"><input value="${item.unit||'ea'}" onchange="updateItem(${item.id},'unit',this.value)" style="width:55px"></td>
+    <td class="td-unit"><input value="${hEsc(item.unit||'ea')}" onchange="updateItem(${item.id},'unit',this.value)" style="width:55px"></td>
     <td class="td-cost" style="text-align:right"><input type="number" step="0.01" value="${fmtN(item.unit_cost)}" onchange="updateItem(${item.id},'unit_cost',this.value)" oninput="recalcRow(${item.id},this)" style="text-align:right"></td>
     <td class="td-total" id="row-total-${item.id}">${fmt(item.total)}</td>
-    <td class="td-del"><button class="del-row" onclick="deleteItem(${item.id},'${item.category}')">✕</button></td>
+    <td class="td-del"><button class="del-row" onclick="deleteItem(${item.id},${hArg(item.category)})">✕</button></td>
   </tr>`;
 }
 
@@ -29082,7 +29095,7 @@ if(propTabBtn) propTabBtn.addEventListener('click',()=>{ if(!allProposals.length
       </div>
       <div class="form-group" style="margin-bottom:10px"><label>Crew Members</label>
         <input id="sched-crew" placeholder="e.g. John, Maria, Tom">
-        {% if crew_members %}<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">{% for cm in crew_members %}<span onclick="addCrewName('{{ cm.name }}')" style="background:#e5e7eb;padding:3px 9px;border-radius:12px;font-size:12px;cursor:pointer;user-select:none">{{ cm.name }}</span>{% endfor %}</div>{% endif %}
+        {% if crew_members %}<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">{% for cm in crew_members %}<span onclick="addCrewName({{ cm.name|tojson|forceescape }})" style="background:#e5e7eb;padding:3px 9px;border-radius:12px;font-size:12px;cursor:pointer;user-select:none">{{ cm.name }}</span>{% endfor %}</div>{% endif %}
       </div>
       <div class="form-group" style="margin-bottom:18px"><label>Notes</label><textarea id="sched-notes" rows="2"></textarea></div>
       <button class="btn btn-primary" onclick="submitSchedEntry()">Save Day ($1,850)</button>
@@ -29346,7 +29359,7 @@ select:focus,input:focus{outline:none;border-color:#1a3c5e}
     {% if day.is_saturday %}
     <td class="assign-cell sat-cell"><div class="cell-inner"><span class="cell-off">OFF</span></div></td>
     {% elif entry %}
-    <td class="assign-cell" onclick="openAssign({{ crew.id }}, '{{ crew.name }}', '{{ day.date_str }}', '{{ day.label }}')">
+    <td class="assign-cell" onclick="openAssign({{ crew.id }}, {{ crew.name|tojson|forceescape }}, '{{ day.date_str }}', '{{ day.label }}')">
       <div class="cell-inner">
         <button class="cell-remove no-print" onclick="removeEntry(event, {{ entry.id }})">×</button>
         <div>
@@ -29361,7 +29374,7 @@ select:focus,input:focus{outline:none;border-color:#1a3c5e}
       </div>
     </td>
     {% else %}
-    <td class="assign-cell" onclick="openAssign({{ crew.id }}, '{{ crew.name }}', '{{ day.date_str }}', '{{ day.label }}')">
+    <td class="assign-cell" onclick="openAssign({{ crew.id }}, {{ crew.name|tojson|forceescape }}, '{{ day.date_str }}', '{{ day.label }}')">
       <div class="cell-inner">
         <span class="cell-empty-hint no-print">+ Tap to assign</span>
       </div>
@@ -29410,7 +29423,7 @@ select:focus,input:focus{outline:none;border-color:#1a3c5e}
 </div>
 
 <script>
-const ALL_PROPOSALS = {{ proposals_json | safe }};
+const ALL_PROPOSALS = {{ proposals|tojson }};
 
 function openAssign(crewId, crewName, date, dateLabel) {
   document.getElementById('m-crew-id').value = crewId;
@@ -29552,7 +29565,7 @@ INSTALLATION_CREWS_TEMPLATE = _INST_CSS + """<!DOCTYPE html>
           <button onclick="moveCrew({{ c.id }}, 'down')" class="btn btn-secondary btn-sm">↓</button>
         </td>
         <td>
-          <button onclick="editCrewPrompt({{ c.id }}, '{{ c.name }}', {{ c.crew_size }}, '{{ c.truck_number }}')" class="btn btn-secondary btn-sm">✏️ Edit</button>
+          <button onclick="editCrewPrompt({{ c.id }}, {{ c.name|tojson|forceescape }}, {{ c.crew_size }}, {{ (c.truck_number or '')|tojson|forceescape }})" class="btn btn-secondary btn-sm">✏️ Edit</button>
           <button onclick="toggleCrew({{ c.id }}, this)" class="btn btn-danger btn-sm">Deactivate</button>
         </td>
       </tr>
@@ -30959,10 +30972,10 @@ def installation_co_send_approval():
                 msg['To'] = client_email
                 html = f"""
                 <p>You have received a change order for your review and approval.</p>
-                <p><strong>Project:</strong> {co[-2]}</p>
-                <p><strong>CO:</strong> {co[2]} — {co[3]}</p>
+                <p><strong>Project:</strong> {Markup.escape(co[-2] or '')}</p>
+                <p><strong>CO:</strong> {Markup.escape(co[2] or '')} — {Markup.escape(co[3] or '')}</p>
                 <p><strong>Amount:</strong> ${co[6]:,.2f}</p>
-                <p><strong>Description:</strong> {co[4] or ''}</p>
+                <p><strong>Description:</strong> {Markup.escape(co[4] or '')}</p>
                 <p><a href="{approval_url}" style="background:#1a3c5e;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:12px">Review & Approve Change Order</a></p>
                 """
                 msg.attach(MIMEText(html, 'html'))
@@ -31306,9 +31319,9 @@ def installation_all_change_orders():
             status = r[4] or 'draft'
             badge_cls = f"badge-{status}"
             html += f"""<tr>
-            <td style="font-weight:600">{r[1]}</td>
-            <td><a class="job-link" href="/installation/job/{r[7]}">{r[8]}</a></td>
-            <td>{r[2] or ''}</td>
+            <td style="font-weight:600">{Markup.escape(r[1] or "")}</td>
+            <td><a class="job-link" href="/installation/job/{r[7]}">{Markup.escape(r[8] or "")}</a></td>
+            <td>{Markup.escape(r[2] or '')}</td>
             <td>${r[3]:,.2f}</td>
             <td><span class="badge {badge_cls}">{status.replace('_',' ')}</span></td>
             <td style="font-size:12px;color:#9ca3af">{(r[5] or '')[:10]}</td>
@@ -31439,7 +31452,6 @@ def installation_schedule():
                 'id': p[0], 'proposal_number': p[2] or '',
                 'bid_amount': p[3] or 0, 'days_allotted': p[4] or 0
             })
-        proposals_json = _json.dumps(proposals_by_job).replace('<', r'<').replace('>', r'>').replace('&', r'&')
 
         # Crew-day assignments for this week
         week_start_str = week_start.isoformat()
@@ -31497,7 +31509,7 @@ def installation_schedule():
 
         return render_template_string(INSTALLATION_SCHEDULE_TEMPLATE,
             crews=crews, week_days=week_days, schedule=schedule,
-            all_jobs=all_jobs, proposals_json=proposals_json,
+            all_jobs=all_jobs, proposals=proposals_by_job,
             week_label=week_label, prev_week=prev_week, next_week=next_week)
     except Exception as e:
         import traceback
@@ -32322,7 +32334,7 @@ function syncProposalView(){{
   const grand  = document.getElementById('grand-total').textContent;
 
   const s = document.getElementById('vw-site');
-  if(s) s.innerHTML = (client||'') + (title ? '<br>'+title : '');
+  if(s) s.innerHTML = _escH(client) + (title ? '<br>'+_escH(title) : '');
   const vt = document.getElementById('vw-title');
   if(vt) vt.textContent = (title||client||'Project Description').toUpperCase();
   const vpo = document.getElementById('vw-po');
@@ -32355,7 +32367,7 @@ function syncProposalView(){{
         const unit = row.querySelector('td:nth-child(3) input')?.value||'';
         rows += '<tr>'
           +'<td style="color:#6b7280;font-size:12px">'+label+'</td>'
-          +'<td style="text-align:center">'+qty+(unit?' '+unit:'')+'</td>'
+          +'<td style="text-align:center">'+qty+(unit?' '+_escH(unit):'')+'</td>'
           +'<td>'+desc.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</td>'
           +'</tr>';
       }});
@@ -32625,7 +32637,7 @@ async function laborAddLineItem(){{
   location.reload();
 }}
 
-function _escH(s){{return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}}
+function _escH(s){{return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}}
 
 /* ═══ RATE CARD MODAL ═══ */
 let _rcItems=[];
@@ -32650,8 +32662,8 @@ function renderRcGrid(){{
     const sel=_rcSelected.has(item.id);
     html+='<div class="rc-card'+(sel?' selected':'')+'" onclick="toggleRc('+item.id+')">'
       +'<button class="rc-del" onclick="event.stopPropagation();deleteRcItem('+item.id+')" title="Remove from rate card">&times;</button>'
-      +'<div class="rc-desc">'+item.description+'</div>'
-      +'<div class="rc-meta">'+item.category+' &middot; per '+item.unit+'</div>'
+      +'<div class="rc-desc">'+_escH(item.description)+'</div>'
+      +'<div class="rc-meta">'+_escH(item.category)+' &middot; per '+_escH(item.unit)+'</div>'
       +'<div class="rc-price">$'+item.unit_cost.toFixed(2)+'</div>'
       +'</div>';
   }});
@@ -32738,22 +32750,22 @@ function _fuzzyRank(items, query){{
 }}
 
 function _highlightMatch(text, query){{
-  if(!query) return text.replace(/</g,'&lt;');
+  if(!query) return _escH(text);
   const lo=text.toLowerCase(), q=query.toLowerCase();
   const idx=lo.indexOf(q);
   if(idx>=0){{
-    return text.slice(0,idx).replace(/</g,'&lt;')
-      +'<mark style="background:#fef08a;border-radius:2px;padding:0 1px">'+text.slice(idx,idx+q.length).replace(/</g,'&lt;')+'</mark>'
-      +text.slice(idx+q.length).replace(/</g,'&lt;');
+    return _escH(text.slice(0,idx))
+      +'<mark style="background:#fef08a;border-radius:2px;padding:0 1px">'+_escH(text.slice(idx,idx+q.length))+'</mark>'
+      +_escH(text.slice(idx+q.length));
   }}
   // highlight individual fuzzy chars
   let out='',ti=0,qi=0,qlo=q;
   while(ti<text.length){{
     if(qi<qlo.length && text[ti].toLowerCase()===qlo[qi]){{
-      out+='<mark style="background:#fef08a;border-radius:2px;padding:0 1px">'+text[ti].replace(/</g,'&lt;')+'</mark>';
+      out+='<mark style="background:#fef08a;border-radius:2px;padding:0 1px">'+_escH(text[ti])+'</mark>';
       qi++;
     }}else{{
-      out+=text[ti].replace(/</g,'&lt;');
+      out+=_escH(text[ti]);
     }}
     ti++;
   }}
@@ -32794,7 +32806,7 @@ function _attachDescAutocomplete(input){{
       row.className='ac-row';
       row.style.cssText='padding:8px 12px;cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid #f8fafc;transition:background .1s';
       row.innerHTML='<div style="min-width:0"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_highlightMatch(item.description,query)+'</div>'
-        +'<div style="font-size:11px;color:#6b7280;margin-top:1px">'+item.category+' &middot; per '+item.unit+'</div></div>'
+        +'<div style="font-size:11px;color:#6b7280;margin-top:1px">'+_escH(item.category)+' &middot; per '+_escH(item.unit)+'</div></div>'
         +'<div style="font-weight:700;color:#059669;white-space:nowrap;font-size:14px;flex-shrink:0">$'+item.unit_cost.toFixed(2)+'</div>';
       row.addEventListener('mouseover',()=>_setActive(i));
       row.addEventListener('mousedown',e=>{{
@@ -33025,7 +33037,7 @@ def installation_rate_card_page():
         conn.close()
 
         import json as _json
-        items_json = _json.dumps(items)
+        items_json = _json.dumps(items).replace('<', '\\u003c')  # inside a <script>, so "</script>" must not appear
 
         html = _INST_CSS + """<!DOCTYPE html>
 <html lang="en">
@@ -33191,7 +33203,7 @@ function fmtC(n){return '$'+(parseFloat(n)||0).toLocaleString('en-US',{minimumFr
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
 function catBadge(c){
-  return '<span class="pc-cat-badge '+c+'">'+c+'</span>';
+  return '<span class="pc-cat-badge '+esc(c)+'">'+esc(c)+'</span>';
 }
 
 function renderTable(){
@@ -33208,7 +33220,7 @@ function renderTable(){
     return;
   }
   tbody.innerHTML = visible.map(p=>`
-    <tr id="part-row-${p.id}" data-cat="${p.category}">
+    <tr id="part-row-${p.id}" data-cat="${esc(p.category)}">
       <td>${esc(p.description)}</td>
       <td>${catBadge(p.category)}</td>
       <td class="pc-unit">${esc(p.unit)}</td>
