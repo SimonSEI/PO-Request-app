@@ -4384,9 +4384,33 @@ def _mail_preview(msg, limit=1000):
     return ''
 
 
+SCAN_RETRY_HOURS = 24
+
+
+def _scan_retry(uid, failed, done, sender, subject):
+    """An email with a file that couldn't be opened or read stays unscanned, so the next scan tries it again (Dec 2026:
+    it was marked as read, and the bill was never seen). Files already added aren't read twice. After
+    SCAN_RETRY_HOURS it's a to-do for a person. Returns True while it should be tried again."""
+    key, now = f'scan_retry:{uid}', datetime.now()
+    rec = _state_get(key) or {}
+    since = rec.get('since') or now.strftime('%Y-%m-%d %H:%M:%S')
+    if now - datetime.strptime(since, '%Y-%m-%d %H:%M:%S') < timedelta(hours=SCAN_RETRY_HOURS):
+        _state_set(key, {'since': since, 'done': sorted(done), 'failed': failed})
+        return True
+    conn = _conn()
+    try:
+        add_todo(conn, f'scan-failed:{uid}', f"Couldn't read an email to PO@ - {subject or 'no subject'}"[:200],
+                 f"From {sender or 'unknown'}. {'; '.join(failed)}. Open it in the PO@ mailbox and upload its file here.")
+        conn.execute('DELETE FROM pump_state WHERE key=?', (key,))
+        conn.commit()
+    finally:
+        conn.close()
+    return False
+
+
 def scan_mailbox(actor='system'):
     """Read new mail in the PO@ inbox for pump quotes, bills and reports.
-    Every email is looked at once (pump_email_scan_log)."""
+    Every email is looked at once (pump_email_scan_log), or again when a file in it failed (_scan_retry)."""
     with _FileLock('scan', blocking=False) as got:
         if not got:
             return {'skipped': 'a scan is already running'}
@@ -4412,7 +4436,9 @@ def scan_mailbox(actor='system'):
         for uid, msg in fetched.get('emails', []):
             summary['emails_checked'] += 1
             sender = subject = when = preview = ''
-            found = 0
+            found, failed = 0, []
+            retry = _state_get(f'scan_retry:{uid}') or {}
+            done = set(retry.get('done') or [])
             try:
                 if source == 'graph_api':
                     sender = ((msg.get('from') or {}).get('emailAddress') or {}).get('address', '')
@@ -4428,8 +4454,10 @@ def scan_mailbox(actor='system'):
                     # Our own "Vendor bills to pay" email (or a reply) back in the mailbox: its PDFs are bills we
                     # have, already sent to Christian - read again they went back on the list (Dec 2026).
                     attachments = []
-                for filename, data in attachments:
+                for n, (filename, data) in enumerate(attachments):
                     if not (filename or '').lower().endswith(('.pdf', '.docx', '.doc')) or not data:
+                        continue
+                    if f'{n}:{filename}' in done:
                         continue
                     try:
                         res = ingest_document(filename, data, source='email', actor='email scan',
@@ -4437,7 +4465,9 @@ def scan_mailbox(actor='system'):
                                                      'preview': preview})
                     except Exception as e:
                         summary['errors'].append(f'{filename}: {e}')
+                        failed.append(f'{filename}: {e}'[:200])
                         continue
+                    done.add(f'{n}:{filename}')
                     recent.append(_scan_result_line(filename, sender, res))
                     if res.get('doc_id') and not res.get('skipped'):
                         found += 1
@@ -4456,8 +4486,12 @@ def scan_mailbox(actor='system'):
                         summary.setdefault('service_calls', []).append(call)
             except Exception as e:
                 summary['errors'].append(f'Email {uid}: {e}')
+                failed.append(str(e)[:200])
+            if failed and _scan_retry(uid, failed, done, sender, subject):
+                continue
             conn = _conn()
             try:
+                conn.execute('DELETE FROM pump_state WHERE key=?', (f'scan_retry:{uid}',))
                 conn.execute('''INSERT OR IGNORE INTO pump_email_scan_log (email_uid, email_sender, email_subject,
                                   email_date, scanned_at, invoices_found, results) VALUES (?,?,?,?,?,?,?)''',
                              (str(uid), sender, subject, when, _now_text(), found, json.dumps({'documents': found})))

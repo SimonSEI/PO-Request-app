@@ -325,6 +325,15 @@ def init_db():
                    decided_by TEXT DEFAULT '',
                    decided_at TEXT DEFAULT '',
                    created_at TEXT)''')
+    # read_by: 'claude', or 'basic' when Claude was unavailable - read again once it's back (reread_received).
+    # recheck_note: that reading differs from what's on the sheet; a person looks.
+    have = {r[1] for r in c.execute('PRAGMA table_info(vib_received)')}
+    for col in ('read_by', 'recheck_note'):
+        if col not in have:
+            try:
+                c.execute(f"ALTER TABLE vib_received ADD COLUMN {col} TEXT DEFAULT ''")
+            except sqlite3.OperationalError:   # the other worker added it first
+                pass
     # Senders a person has told us about: a vendor's address, or one to ignore.
     c.execute('''CREATE TABLE IF NOT EXISTS vib_senders (
                    address TEXT PRIMARY KEY,
@@ -945,29 +954,116 @@ def add_received(uid, filename, data, sender, subject, when, fields=None, text='
     except (TypeError, ValueError):
         total = _money(total)
     rid = conn.execute('''INSERT INTO vib_received (email_uid, filename, sender, subject, received_at, vendor, inv_no,
-                            inv_date, inv_total, proposal, summary, status, created_at)
-                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                            inv_date, inv_total, proposal, summary, status, created_at, read_by)
+                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                        (str(uid), filename, sender, subject, _when_text(when), sheet_vendor or vendor, inv_no,
                         str(fields.get('invoice_date') or ''), total, str(fields.get('sei_proposal_number') or ''),
-                        str(fields.get('notes') or '')[:500], status, _stamp())).lastrowid
+                        str(fields.get('notes') or '')[:500], status, _stamp(),
+                        fields.get('read_by') or '')).lastrowid
     path = os.path.join(_files_dir(), f'{rid}.pdf')
     with open(path, 'wb') as fh:
         fh.write(data)
     conn.execute("UPDATE vib_received SET file_path=? WHERE id=?", (path, rid))
     conn.commit()
-    # Already typed on the sheet by hand? Then it's entered.
-    if inv_no:
-        for r in conn.execute("SELECT id, vendor, inv_no FROM vib_rows WHERE inv_no<>''"):
-            if _inv_key(r['inv_no']) == _inv_key(inv_no) and (
-                    not vendor_tokens(r['vendor']) or vendor_tokens(r['vendor']) &
-                    (vendor_tokens(sheet_vendor) | vendor_tokens(vendor))):
-                conn.execute("UPDATE vib_received SET status='inputted', row_id=?, decided_by='sheet', decided_at=? "
-                             "WHERE id=?", (r['id'], _stamp(), rid))
-                conn.commit()
-                status = 'inputted'
-                break
+    if _enter_if_on_sheet(conn, rid, inv_no, vendor_tokens(sheet_vendor) | vendor_tokens(vendor)):
+        status = 'inputted'
     conn.close()
     return rid, status
+
+
+def _enter_if_on_sheet(conn, rid, inv_no, tokens):
+    """Already typed on the sheet by hand? Then it's entered."""
+    if not inv_no:
+        return False
+    for r in conn.execute("SELECT id, vendor, inv_no FROM vib_rows WHERE inv_no<>''"):
+        if _inv_key(r['inv_no']) == _inv_key(inv_no) and (
+                not vendor_tokens(r['vendor']) or vendor_tokens(r['vendor']) & tokens):
+            conn.execute("UPDATE vib_received SET status='inputted', row_id=?, decided_by='sheet', decided_at=? "
+                         "WHERE id=?", (r['id'], _stamp(), rid))
+            conn.commit()
+            return True
+    return False
+
+
+REREAD_DAYS = 45
+
+
+def reread_received(limit=25):
+    """Read again with Claude the invoices the basic reader handled while Claude was unavailable (Dec 2026: the
+    account was out of credit for days). One still waiting is corrected. One already on the sheet is never changed:
+    if Claude reads a different number or total, it's listed for a person to check. Stops while Claude is down.
+    Older rows with no reader recorded are read once too."""
+    out = {'read': 0, 'corrected': 0, 'to_check': 0}
+    extract = _cfg.get('extract_fields')
+    if not extract:
+        return out
+    conn = _conn()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM vib_received WHERE COALESCE(read_by, '') IN ('', 'basic') AND status<>'ignored' "
+            "AND received_at >= ? ORDER BY id DESC LIMIT ?",
+            ((_now() - timedelta(days=REREAD_DAYS)).strftime('%Y-%m-%d'), limit))]
+        for x in rows:
+            try:
+                with open(x['file_path'], 'rb') as fh:
+                    text = _pdf_text(fh.read())
+            except Exception:
+                text = ''
+            f = (extract(text, x['sender']) or {}) if text.strip() else {}
+            if f.get('claude_down'):
+                break
+            if f.get('read_by') != 'claude':
+                # A scan with no text, a missing file, or one Claude can't make out: left as it is, not tried again.
+                conn.execute("UPDATE vib_received SET read_by='unreadable' WHERE id=?", (x['id'],))
+                conn.commit()
+                continue
+            out['read'] += 1
+            total = f.get('invoice_total')
+            total = float(total) if isinstance(total, (int, float)) else _money(total)
+            new_no = str(f.get('invoice_number') or '').strip()
+            # Decided by a person while Claude was reading? Their answer stands.
+            now = dict(conn.execute('SELECT * FROM vib_received WHERE id=?', (x['id'],)).fetchone())
+            if now['status'] == 'inputted':
+                note = _sheet_differs(conn, now, new_no, total)
+                conn.execute("UPDATE vib_received SET read_by='claude', recheck_note=? WHERE id=?", (note, x['id']))
+                conn.commit()
+                out['to_check'] += bool(note)
+                continue
+            if now['status'] == 'ignored':
+                continue
+            name = str(f.get('sub_contractor') or '').strip()
+            known = match_vendor(name) or match_vendor(name, x['sender'])
+            new = {'vendor': known or name or now['vendor'], 'inv_no': new_no or now['inv_no'],
+                   'inv_date': str(f.get('invoice_date') or '') or now['inv_date'],
+                   'inv_total': total if total is not None else now['inv_total'],
+                   'proposal': str(f.get('sei_proposal_number') or '') or now['proposal'],
+                   'summary': str(f.get('notes') or '')[:500] or now['summary'],
+                   'status': 'received' if known else now['status']}
+            changed = [k for k in new if new[k] != now[k]]
+            conn.execute(f"UPDATE vib_received SET {', '.join(k + '=?' for k in new)}, read_by='claude' "
+                         "WHERE id=? AND status IN ('received','other')", (*new.values(), x['id']))
+            conn.commit()
+            out['corrected'] += bool(changed)
+            _enter_if_on_sheet(conn, x['id'], new['inv_no'], vendor_tokens(new['vendor']) | vendor_tokens(name))
+    finally:
+        conn.close()
+    if out['corrected'] or out['to_check']:
+        _log('scan', f"Read {out['read']} invoice(s) again with Claude: {out['corrected']} corrected, "
+                     f"{out['to_check']} on the sheet to check.")
+    return out
+
+
+def _sheet_differs(conn, x, inv_no, total):
+    """How Claude's reading differs from the invoice's row on the sheet ('' when it agrees or there's no row)."""
+    r = conn.execute('SELECT inv_no, inv_total FROM vib_rows WHERE id=?', (x['row_id'],)).fetchone() if x['row_id'] else None
+    if not r:
+        return ''
+    on, diff = _money(r['inv_total']), []
+    if total is not None and (on is None or abs(on - total) > 0.01):
+        diff.append(f"total ${total:,.2f}, the sheet has {f'${on:,.2f}' if on is not None else 'none'}")
+    if _inv_key(inv_no) and _inv_key(inv_no) != _inv_key(r['inv_no']):
+        diff.append(f"invoice #{inv_no}, the sheet has {('#' + r['inv_no']) if r['inv_no'] else 'none'}")
+    return ('The PDF reads ' + '; '.join(diff)) if diff else ''
 
 
 def _when_text(when):
@@ -986,8 +1082,30 @@ def _when_text(when):
         return _now().strftime('%Y-%m-%d %H:%M')
 
 
+SCAN_RETRY_HOURS = 24
+
+
+def _scan_retry(uid, failed, done, sender, subject, when):
+    """An email with a file that couldn't be opened stays unscanned, so the next scan tries it again. After
+    SCAN_RETRY_HOURS it's put in the inbox for a person. Returns True while it should be tried again."""
+    key, now = f'retry:{uid}', _now().replace(tzinfo=None)
+    since = json.loads(_setting(key) or '{}').get('since') or now.strftime('%Y-%m-%d %H:%M:%S')
+    if now - datetime.strptime(since, '%Y-%m-%d %H:%M:%S') < timedelta(hours=SCAN_RETRY_HOURS):
+        _set_setting(key, json.dumps({'since': since, 'done': sorted(done)}))
+        return True
+    conn = _conn()
+    conn.execute('''INSERT INTO vib_received (email_uid, filename, sender, subject, received_at, summary, status,
+                      created_at, read_by) VALUES (?,?,?,?,?,?,'other',?,'unreadable')''',
+                 (str(uid), '', sender, subject, _when_text(when),
+                  f"Couldn't open this email's PDF - open it in the PO@ mailbox: {subject or 'no subject'}"[:500], _stamp()))
+    conn.commit()
+    conn.close()
+    _log('scan', f"Couldn't read an email from {sender or 'unknown'} ({subject}): {'; '.join(failed)[:300]}")
+    return False
+
+
 def scan_inbox():
-    """Read new mail in PO@ for vendor invoice PDFs (each email once, vib_email_log)."""
+    """Read new mail in PO@ for vendor invoice PDFs (each email once, vib_email_log; again when a file in it failed)."""
     summary = {'emails_checked': 0, 'added': 0, 'other': 0, 'pump': 0, 'skipped': 0, 'errors': []}
     fetch = _cfg.get('fetch_emails')
     if not fetch:
@@ -1004,7 +1122,8 @@ def scan_inbox():
     source = fetched.get('source')
     for uid, msg in fetched.get('emails', []):
         summary['emails_checked'] += 1
-        found = 0
+        found, failed = 0, []
+        done = set(json.loads(_setting(f'retry:{uid}') or '{}').get('done') or [])
         sender = subject = when = ''
         try:
             if source == 'graph_api':
@@ -1014,8 +1133,8 @@ def scan_inbox():
             else:
                 sender, subject, when = msg.get('From', ''), msg.get('Subject', ''), msg.get('Date', '')
                 attachments = _cfg['email_attachments'](msg)
-            for filename, data in attachments:
-                if not (filename or '').lower().endswith('.pdf') or not data:
+            for n, (filename, data) in enumerate(attachments):
+                if not (filename or '').lower().endswith('.pdf') or not data or f'{n}:{filename}' in done:
                     continue
                 if is_pump(sender, subject, filename):
                     summary['pump'] += 1
@@ -1031,7 +1150,13 @@ def scan_inbox():
                         fields = _cfg['extract_fields'](text, sender) or {}
                     except Exception as e:
                         summary['errors'].append(f'{filename}: {e}')
-                rid, status = add_received(uid, filename, data, sender, subject, when, fields, text)
+                try:
+                    rid, status = add_received(uid, filename, data, sender, subject, when, fields, text)
+                except Exception as e:
+                    summary['errors'].append(f'{filename}: {e}')
+                    failed.append(f'{filename}: {e}')
+                    continue
+                done.add(f'{n}:{filename}')
                 if rid is None:
                     summary['pump' if status == 'pump' else 'skipped'] += 1
                     continue
@@ -1039,7 +1164,11 @@ def scan_inbox():
                 summary['added' if status in ('received', 'inputted') else 'other'] += 1
         except Exception as e:
             summary['errors'].append(f'Email {uid}: {e}')
+            failed.append(str(e))
+        if failed and _scan_retry(uid, failed, done, sender, subject, when):
+            continue
         conn = _conn()
+        conn.execute('DELETE FROM vib_settings WHERE key=?', (f'retry:{uid}',))
         conn.execute('''INSERT OR IGNORE INTO vib_email_log (email_uid, email_sender, email_subject, email_date,
                           scanned_at, invoices_found, results) VALUES (?,?,?,?,?,?,?)''',
                      (str(uid), sender, subject, when, _stamp(), found, json.dumps({'found': found})))
@@ -1056,7 +1185,7 @@ def inbox():
     conn = _conn()
     rows = [dict(r) for r in conn.execute('''SELECT x.*, r.tab_id AS row_tab FROM vib_received x
                                              LEFT JOIN vib_rows r ON r.id=x.row_id
-                                             WHERE x.status IN ('received','other')
+                                             WHERE x.status IN ('received','other') OR COALESCE(x.recheck_note, '')<>''
                                                 OR x.decided_at >= ? ORDER BY x.received_at DESC, x.id DESC''',
                                           ((_now() - timedelta(days=14)).strftime('%Y-%m-%d'),))]
     conn.close()
@@ -1097,7 +1226,8 @@ def enter_received(rec_id, tab_id=None, by=''):
 
 def decide_received(rec_id, action, by=''):
     """vendor: it is a vendor invoice (and this sender is a vendor) / ignore: not a vendor invoice
-    (and this sender never is) / entered: it's on the sheet already / undo: back to waiting."""
+    (and this sender never is) / entered: it's on the sheet already / checked: the re-read
+    difference was looked at / undo: back to waiting."""
     conn = _conn()
     x = conn.execute("SELECT * FROM vib_received WHERE id=?", (rec_id,)).fetchone()
     if not x:
@@ -1118,8 +1248,10 @@ def decide_received(rec_id, action, by=''):
     elif action == 'entered':
         conn.execute("UPDATE vib_received SET status='inputted', decided_by=?, decided_at=? WHERE id=?",
                      (by, _stamp(), rec_id))
+    elif action == 'checked':
+        conn.execute("UPDATE vib_received SET recheck_note='' WHERE id=?", (rec_id,))
     elif action == 'undo':
-        conn.execute("UPDATE vib_received SET status=CASE WHEN status='ignored' AND ? IN "
+        conn.execute("UPDATE vib_received SET recheck_note='', status=CASE WHEN status='ignored' AND ? IN "
                      "(SELECT address FROM vib_senders WHERE kind='ignore') THEN 'other' ELSE 'received' END, "
                      "row_id=NULL, decided_by='', decided_at='' WHERE id=?", (addr, rec_id))
         conn.execute("DELETE FROM vib_senders WHERE address=? AND kind='ignore'", (addr,))
@@ -1412,7 +1544,7 @@ def run_cycle():
         except OSError:
             return
         try:
-            for step in (scan_inbox, check_jobber_paid, alert_not_inputted):
+            for step in (scan_inbox, reread_received, check_jobber_paid, alert_not_inputted):
                 try:
                     step()
                 except Exception as e:
