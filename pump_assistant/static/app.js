@@ -447,6 +447,8 @@ function speechParts(text) {
 }
 
 async function sayParts(parts, clipUrl, turn, onDone) {
+  audioMode("playback");  // stay in playback across the gap between parts (AirPods stay out of call mode)
+  speakingStart();
   const fetchClip = (part) => fetch(clipUrl(part), { headers: authHeaders(false) }).then((r) => {
     if (!r.ok) throw new Error("voice " + r.status);
     return r.blob();
@@ -459,6 +461,7 @@ async function sayParts(parts, clipUrl, turn, onDone) {
       if (turn !== sayTurn) return;
       next = i + 1 < parts.length ? fetchClip(parts[i + 1]) : null;  // made while this one plays
       if (next) next.catch(() => {});
+      audioMode("playback");
       await playUrl(URL.createObjectURL(clip));
     } catch (err) {
       if (turn !== sayTurn) { trace("say-interrupted"); return; }
@@ -988,6 +991,7 @@ let confirmFix = null;
 let intervalIds = [];
 let tapIds = [];
 let spokenIds = new Set();
+let spokenTexts = new Set();  // answers already read from POST /api/reviews, before the Office assigns an id
 let seenIds = new Set();
 let heardThread = false;
 let matchToken = 0;
@@ -1132,7 +1136,8 @@ function reviewPhotoIds() {
 // question arrives it only has the question's own words left to read (~5 s sooner). The question then goes with
 // those same photos, or the Mac would have to read a new one from scratch.
 let primed = null;  // { caseId, ids, at }
-let priming = null;  // the head start in flight, so a quick question waits for it (well under a second)
+let priming = null;  // the head start in flight; a question waits only a few hundred ms, then goes ahead
+let lastMicEndAt = 0;  // when the mic decided the tech had finished, for the send-hop timing
 function primeAnswer() {
   if (!photoConfirmed || !photoCase || priming || asking) return priming;
   if (primed && primed.caseId === photoCase.id && Date.now() - primed.at < 40000) return null;
@@ -1169,14 +1174,12 @@ async function sendReview(requestType, question) {
   if (document.activeElement === $("caption")) $("caption").blur();  // keyboard down; the mic comes back after
   showMic();
   try {
-    if (priming) await Promise.race([priming, new Promise((done) => setTimeout(done, 2500))]);
+    if (priming) await Promise.race([priming, new Promise((done) => setTimeout(done, 300))]);
     let ids;
     if (primed && primed.caseId === photoCase.id && Date.now() - primed.at < 90000) {
       ids = primed.ids.slice();  // the photos the Mac already read
     } else {
-      const fresh = await uploadStill("tap", true).catch(() => null);
-      ids = reviewPhotoIds();
-      if (fresh && !ids.includes(fresh)) ids.push(fresh);
+      ids = reviewPhotoIds();  // photos already saved; a fresh still is not worth a round trip before the question
     }
     primed = null;
     setPhotoStatus("Asked: " + String(question).slice(0, 80) + " — answering...", "ok");
@@ -1192,8 +1195,10 @@ async function sendReview(requestType, question) {
           request_type: requestType,
           question: question,
           photo_ids: ids,
+          mic_end_to_send_ms: lastMicEndAt ? Date.now() - lastMicEndAt : undefined,
         }),
       });
+      lastMicEndAt = 0;
     } catch (_err) {
       lookingEl.hidden = !threadWaiting;
       setPhotoStatus("No connection. Your question was not sent.", "error");
@@ -1211,8 +1216,9 @@ async function sendReview(requestType, question) {
       // Answered already: read it out now (the voice was started on the server), not at the next thread read.
       asking = false;
       const msg = data.message || {};
-      if (msg.text && heardThread && !spokenIds.has(msg.id)) {
+      if (msg.text && heardThread && !spokenIds.has(msg.id) && !spokenTexts.has(msg.text)) {
         if (msg.id) spokenIds.add(msg.id);
+        spokenTexts.add(msg.text);
         speakManager(msg.text);
       }
       reviewProblem = "";
@@ -1366,8 +1372,9 @@ function renderThread(thread) {
     threadEl.append(box);
     // A briefing that came in before the page was open is still read once, the first time the job is opened.
     const newBriefing = msg.request_type === "briefing" && !briefingHeard(msg.id);
-    if (msg.role === "manager" && (newBriefing || (!firstPaint && !spokenIds.has(msg.id)))) {
+    if (msg.role === "manager" && (newBriefing || (!firstPaint && !spokenIds.has(msg.id) && !spokenTexts.has(msg.text || "")))) {
       spokenIds.add(msg.id);
+      if (msg.text) spokenTexts.add(msg.text);
       if (msg.request_type === "briefing") {
         markBriefingHeard(msg.id);
         primed = null;  // the briefing is now part of what the Mac reads: read it ahead of the next question
@@ -1549,6 +1556,7 @@ async function confirmJob(job, options) {
   reviewSentAt = 0;
   reviewProblem = "";
   spokenIds = new Set();
+  spokenTexts = new Set();
   seenIds = new Set();
   threadShape = "";
   intervalIds = [];
@@ -2022,16 +2030,17 @@ function listen() {
     $("caption").value = micText = heard;
     lastSound = Date.now();
   };
-  // Watchdog: iPhone sometimes never ends a listen. Heard words then 2 s of quiet: that's the question, send it.
+  // Watchdog: iPhone sometimes never ends a listen. Heard words then ~1.3 s of quiet: that's the question, send it.
+  // A pause inside a sentence is usually under a second, so 1.3 s still waits for the rest of the thought.
   // Nothing at all for 7 s: the mic is stuck; start it again.
   const watchdog = setInterval(() => {
     if (recognizer !== r || finished) { clearInterval(watchdog); return; }
     const quiet = Date.now() - lastSound;
-    if (heard && quiet > 2000) {
+    if (heard && quiet > 1300) {
       trace("mic-watchdog", "no end after speech; sending");
       clearInterval(watchdog);
       try { r.stop(); } catch (_err) { /* already stopping */ }
-      setTimeout(() => { if (!finished) r.onend(); }, 800);  // stop() didn't bring onend: finish it ourselves
+      setTimeout(() => { if (!finished) r.onend(); }, 350);  // stop() didn't bring onend: finish it ourselves
     } else if (!heard && quiet > 7000) {  // iPhone ends a silent listen itself within ~5 s: past 7 s it is hung
       stuckCount += 1;
       trace("mic-watchdog", "stuck: nothing heard for 7 s (" + stuckCount + ")");
@@ -2051,7 +2060,7 @@ function listen() {
       micOn(false);
       setTimeout(listen, 400);
     }
-  }, 500);
+  }, 200);
   r.onerror = (ev) => {
     trace("mic-error", ev.error + (ev.message ? " " + ev.message : ""));
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed") refused = true;
@@ -2070,6 +2079,7 @@ function listen() {
       return;
     }
     if (heard && talking) {
+      lastMicEndAt = Date.now();
       setPhotoStatus("You: " + heard);
       const kind = threadEl.querySelector(".msg:not(.pending)") ? "followup" : "ask";
       sendReview(kind, heard);

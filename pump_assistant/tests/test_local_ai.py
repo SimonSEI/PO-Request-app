@@ -23,7 +23,7 @@ def big_jpeg():
     return buf.getvalue()
 
 
-def pumps_mock(actions, reviews=None, flags=None, lessons=None, rules=None):
+def pumps_handler(actions, reviews=None, flags=None, lessons=None, rules=None):
     photo = base64.b64encode(big_jpeg()).decode()
 
     def handler(request):
@@ -62,7 +62,11 @@ def pumps_mock(actions, reviews=None, flags=None, lessons=None, rules=None):
                 return httpx.Response(200, json={"success": True, "message": {"id": 90, "role": "manager",
                                                                               "text": body["text"], "source": body["source"]}})
         return httpx.Response(404, json={"success": False})
-    return httpx.MockTransport(handler)
+    return handler
+
+
+def pumps_mock(actions, reviews=None, flags=None, lessons=None, rules=None):
+    return httpx.MockTransport(pumps_handler(actions, reviews, flags, lessons, rules))
 
 
 def local_mock(calls, mode="ok"):
@@ -429,3 +433,91 @@ def test_a_handoff_left_unanswered_for_10_minutes_tells_the_tech_to_call_once(se
     fresh = [{**pending[0], "created_at": datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M:%S")}]
     assert local_ai.handoff_age_minutes({"reviews": fresh}) < 1
     assert local_ai.handoff_age_minutes({"reviews": [{**pending[0], "status": "answered"}]}) is None
+
+
+def test_job_and_scada_lookups_run_together_and_are_cached(settings):
+    import time
+    seen = []
+    inner = pumps_handler([], lessons={"job": [], "q": []})
+
+    def wrapped(request):
+        seen.append((time.monotonic(), request.url.path, dict(request.url.params)))
+        return inner(request)
+
+    settings = dataclasses.replace(settings, local_ai_url="https://mac-mini.test", local_ai_key=LOCAL_KEY)
+    app = create_app(settings, pumps_transport=httpx.MockTransport(wrapped), local_ai_transport=local_mock([]))
+    auth = {"Authorization": "Bearer " + app.state.auth.mint("Tech phone")}
+    with TestClient(app) as client:
+        assert client.post("/api/reviews", json=ASK, headers=auth).json()["answered"] is True
+        first = [p for _t, p, _q in seen]
+        seen.clear()
+        assert client.post("/api/reviews", json={**ASK, "request_type": "followup",
+                                                 "question": "The intake is clean."}, headers=auth).json()["answered"]
+    assert "/pumps/api/agent/jobs/41" in first and "/pumps/api/agent/scada" in first
+    # Second question on the same visit reuses the job card, SCADA payload and lessons.
+    second_paths = [p for _t, p, _q in seen]
+    assert second_paths.count("/pumps/api/agent/jobs/41") == 0
+    assert second_paths.count("/pumps/api/agent/scada") == 0
+
+
+def test_scada_age_still_comes_from_the_snapshot_timestamp(settings):
+    from datetime import datetime, timedelta, timezone
+    from pump_assistant.scada import PumpsAgentScadaProvider
+
+    captured = (datetime.now(timezone.utc) - timedelta(minutes=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"scada": [{"client": "Hodges Funeral Home", "live": {"pressure_psi": 58},
+                                                    "captured_at": captured}]})
+
+    from pump_assistant.pumps_api import PumpsClient
+    pumps = PumpsClient("https://pumps.test", "pump-secret-key", transport=httpx.MockTransport(handler))
+    provider = PumpsAgentScadaProvider(pumps)
+
+    async def twice():
+        first = await provider.station_live("Hodges Funeral Home")
+        second = await provider.station_live("Hodges Funeral Home")
+        return first, second
+
+    first, second = asyncio.run(twice())
+    assert calls == ["/pumps/api/agent/scada"]  # cached payload
+    assert first["age_minutes"] == second["age_minutes"]
+    assert 11 <= first["age_minutes"] <= 13  # from captured_at, not from cache time
+
+
+def test_lessons_with_a_question_are_cached(settings):
+    hits = []
+    lessons = {"job": [], "q": [{"symptom": "F004", "cause": "Clogged intake"}]}
+    inner = pumps_handler([], lessons=lessons)
+
+    def handler(request):
+        if request.url.path == "/pumps/api/agent/lessons":
+            hits.append(dict(request.url.params))
+        return inner(request)
+
+    settings = dataclasses.replace(settings, local_ai_url="https://mac-mini.test", local_ai_key=LOCAL_KEY)
+    app = create_app(settings, pumps_transport=httpx.MockTransport(handler), local_ai_transport=local_mock([]))
+    auth = {"Authorization": "Bearer " + app.state.auth.mint("Tech phone")}
+    with TestClient(app) as client:
+        client.post("/api/reviews", json=ASK, headers=auth)
+        client.post("/api/reviews", json={**ASK, "question": "Why did the drive trip?"}, headers=auth)
+    q_hits = [h for h in hits if h.get("q")]
+    assert len(q_hits) == 1
+
+
+def test_a_repeated_reply_is_replaced_without_a_second_qwen_call(settings):
+    calls = []
+
+    def qwen(request):
+        calls.append(request)
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "Photograph the keypad"}})
+
+    app, auth, actions, _calls = make(settings)
+    app.state.local_ai._client._transport = httpx.MockTransport(qwen)
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+    assert len(calls) == 1
+    assert body["message"]["text"] != "Photograph the keypad"
+    assert "repeat_replaced" in body.get("fixes", [])

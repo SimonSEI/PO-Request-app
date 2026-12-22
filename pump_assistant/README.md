@@ -149,14 +149,16 @@ Variables:
 | `LOCAL_AI_TIMEOUT_S` | `30` (default). After this, the question goes to Pump Manager instead |
 | `TTS_ENABLED` | `true` (default). `false` reads replies in the phone's own voice |
 | `TTS_VOICE` | Natural voice: `andrew` (the only one) |
-| `LOCAL_TTS_URL` | Optional. An OpenAI-style speech server on the Mac mini (`POST /v1/audio/speech`), e.g. the same Tailscale address as `LOCAL_AI_URL`. Andrew is made there in about a second; Microsoft's service, reached from Railway, took 15-25 s. Falls back to Microsoft if it doesn't answer in 8 s |
+| `LOCAL_TTS_URL` | Optional. An OpenAI-style speech server on the Mac mini (`POST /v1/audio/speech`), e.g. the same Tailscale address as `LOCAL_AI_URL`. Used as the fallback when Microsoft stalls or fails (unless `TTS_ORDER=mac,microsoft`) |
 | `LOCAL_TTS_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY` (one key proxy guards both). Never logged |
 | `LOCAL_TTS_VOICE` | Voice name sent to it (default `en-US-AndrewMultilingualNeural`) |
-| `LOCAL_TTS_FORMAT` | `mp3` (default) or `wav`. WAV skips MP3 compression, so it sounds cleaner (a short answer is still under half a megabyte) |
+| `LOCAL_TTS_FORMAT` | `wav` (default) or `mp3`. WAV skips MP3 compression, so the Mac fallback sounds cleaner. Set `mp3` only if the Mac server cannot return WAV |
 | `LOCAL_SCADA_URL` | Optional. Our Mac mini's SCADA watcher. While a tech is on a job that matches a SCADA station, Pump Assistant sends `POST /scada/watch {"station", "ttl_seconds": 300}` (again every 2 minutes from the phone) and `POST /scada/unwatch {"station"}` when they leave. The watcher keeps that station's Argos snapshot fresh (about every 15 s) by posting to the Office App, where answers already read it. Only these two notices are ever sent; jobs with no station send nothing; failures are logged and ignored (3 s timeout) |
 | `LOCAL_SCADA_KEY` | Bearer key for it; defaults to `LOCAL_AI_KEY`. Never logged |
 | `LOCAL_TTS_SPEED` | Reading speed, 0.7 to 1.4 (default 1.0) |
-| `PREMIUM_TTS` | `xai` (default when `XAI_API_KEY` is set): answers are read by xAI's clear voice first, the Mac's Kokoro voice if xAI fails. `off` to use the Mac first |
+| `PREMIUM_TTS` | Off unless set to `xai`. The paid xAI voice is never tried first by default. `xai` reads answers with xAI first, then the free voices in `TTS_ORDER` |
+| `TTS_ORDER` | `microsoft,mac` (default): Microsoft's free neural voice first, the Mac as fallback, then the phone. `mac,microsoft` restores the old Mac-first order |
+| `TTS_FIRST_AUDIO_S` | Seconds to wait for Microsoft's first audio chunk (default 3.5). After that the Mac, then the phone, speaks |
 | `XAI_TTS_VOICE` | xAI voice name (default `rex`; an unknown name switches to `eve`) |
 | `PRE_ARRIVAL_BRIEFING` | `true` (default): picking a job asks Pump Manager for a pre-arrival briefing. `false`: never asked |
 | `LOCAL_AI_PRIME` | `true` (default): when the tech starts talking or typing, the Mac starts reading the job and the newest photo (one token out), and the question then only reads its own words. Needs Ollama to reuse its cache (one model slot, `OLLAMA_NUM_PARALLEL=1`). Set `false` if the log's "prompt tokens read" doesn't drop on primed questions |

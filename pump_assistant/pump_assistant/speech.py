@@ -71,6 +71,29 @@ def media_type(audio: bytes) -> str:
     return "audio/mpeg"
 
 
+def sample_rate(audio: bytes) -> int | None:
+    """WAV sample rate from the header, or None when the clip isn't WAV."""
+    data = bytes(audio or b"")
+    if data[:4] == b"RIFF" and len(data) >= 28:
+        rate = int.from_bytes(data[24:28], "little")
+        return rate or None
+    return None
+
+
+def parse_tts_order(raw: str | None) -> tuple[str, ...]:
+    """microsoft,mac (default) or mac,microsoft. Unknown names are dropped; missing ones are appended."""
+    allowed = ("microsoft", "mac")
+    seen: list[str] = []
+    for part in str(raw or "microsoft,mac").split(","):
+        name = part.strip().lower()
+        if name in allowed and name not in seen:
+            seen.append(name)
+    for name in allowed:
+        if name not in seen:
+            seen.append(name)
+    return tuple(seen)
+
+
 _MP3_KBPS = {  # Layer III bitrates by bitrate index: MPEG-1, then MPEG-2 / 2.5
     3: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
     2: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
@@ -216,24 +239,28 @@ class XaiVoice:
 class Speech:
     def __init__(self, *, enabled: bool = True, default: str = DEFAULT_VOICE, synth: Synth | None = None,
                  timeout_s: float = 30.0, cache_size: int = 48, local: LocalVoice | None = None,
-                 premium: XaiVoice | None = None):
+                 premium: XaiVoice | None = None, order: str | tuple[str, ...] = "microsoft,mac",
+                 first_audio_s: float = 3.5):
         self.enabled = enabled
         self.local = local
         self.premium = premium
         self.default = voice_id(default)
+        self.order = parse_tts_order(order if isinstance(order, str) else ",".join(order))
         self._synth = synth or edge_synth
         self._streams = synth is None  # a test's stand-in synth is played whole
         self._timeout = timeout_s
+        self._first_audio_s = max(0.05, float(first_audio_s or 3.5))
         self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._sources: dict[tuple[str, str], str] = {}  # which voice made each cached clip: xai, mac, microsoft
         self._cache_size = cache_size
         self._pending: dict[tuple[str, str], asyncio.Task] = {}
 
     def voices(self) -> list[dict]:
-        """The voice the tech hears, by name: xAI's (rex -> Rex), else the Mac mini's (am_michael -> Michael)."""
+        """The voice the tech hears, by name: xAI's only when it is explicitly on, else Andrew (Microsoft)
+        when Microsoft is first, else the Mac mini's (am_michael -> Michael)."""
         if self.premium:
             return [{"id": DEFAULT_VOICE, "name": self.premium.voice.title()}]
-        if self.local:
+        if self.order[0] == "mac" and self.local:
             name = self.local.voice.split("_", 1)[-1].split("-")[-1].replace("MultilingualNeural", "")
             name = name.replace("Neural", "").strip().title() or "Andrew"
             return [{"id": DEFAULT_VOICE, "name": name}]
@@ -264,31 +291,75 @@ class Speech:
         task = asyncio.ensure_future(self.mp3(text, voice))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # failures are logged in mp3
 
+    def _log_voice(self, source: str, words: str, started: float, audio: bytes, first_ms: float | None = None) -> None:
+        log.info("Voice: provider=%s first_audio_ms=%d format=%s sample_rate=%s chars=%d audio_ms=%s",
+                 source, int(first_ms if first_ms is not None else (time.monotonic() - started) * 1000),
+                 media_type(audio), sample_rate(audio), len(words), audio_ms(audio))
+
     async def _make(self, key: tuple[str, str], words: str, vid: str) -> bytes:
         audio = await self._premium_mp3(words)
-        source = "xai"
-        if not audio:
-            audio, source = await self._local_mp3(words), "mac"
         if audio:
-            self._keep(key, audio, source)
+            self._keep(key, audio, "xai")
             return audio
+        for name in self.order:
+            if name == "mac":
+                audio = await self._local_mp3(words)
+                if audio:
+                    self._keep(key, audio, "mac")
+                    return audio
+            elif name == "microsoft":
+                audio = await self._microsoft_mp3(words, vid)
+                if audio:
+                    self._keep(key, audio, "microsoft")
+                    return audio
+        raise SpeechError("The natural voice is unavailable right now")
+
+    async def _microsoft_mp3(self, words: str, vid: str) -> bytes | None:
+        """Microsoft's free neural voice, or None so the next voice (or the phone) can speak."""
         started = time.monotonic()
         try:
-            audio = await asyncio.wait_for(self._synth(words, VOICES[vid][0]), self._timeout)
+            if self._streams:
+                audio, first_ms = await self._microsoft_collect(words, vid)
+            else:
+                audio = await asyncio.wait_for(self._synth(words, VOICES[vid][0]), self._first_audio_s)
+                first_ms = (time.monotonic() - started) * 1000
         except asyncio.TimeoutError:
-            log.warning("Natural voice timed out on %d characters", len(words))
-            raise SpeechError("The voice took too long") from None
-        except Exception as exc:  # network, service or package trouble: the phone uses its own voice
+            log.warning("Microsoft voice: no first audio in %d ms; trying the next voice",
+                        int(self._first_audio_s * 1000))
+            return None
+        except Exception as exc:  # network, service or package trouble: fall back, never fail the answer here
             log.warning("Natural voice failed: %s", type(exc).__name__)
-            raise SpeechError("The natural voice is unavailable right now") from None
+            return None
         if not playable(audio):
-            log.warning("Microsoft voice returned %d bytes (%s ms of audio); the phone reads it", len(audio or b""),
-                        audio_ms(audio))
-            raise SpeechError("The voice returned no audio")
-        log.info("Voice: %d characters in %d ms (Microsoft), audio %s ms", len(words),
-                 (time.monotonic() - started) * 1000, audio_ms(audio))
-        self._keep(key, audio, "microsoft")
+            log.warning("Microsoft voice returned %d bytes (%s ms of audio); trying the next voice",
+                        len(audio or b""), audio_ms(audio))
+            return None
+        self._log_voice("microsoft", words, started, audio, first_ms)
         return audio
+
+    async def _microsoft_collect(self, words: str, vid: str) -> tuple[bytes, float]:
+        """Whole Microsoft clip, with a short wait for the first chunk."""
+        started = time.monotonic()
+        parts: list[bytes] = []
+        agen = edge_stream(words, VOICES[vid][0])
+        try:
+            first = await asyncio.wait_for(agen.__anext__(), self._first_audio_s)
+        except StopAsyncIteration:
+            raise SpeechError("The voice returned no audio") from None
+        first_ms = (time.monotonic() - started) * 1000
+        parts.append(first)
+        deadline = started + self._timeout
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise asyncio.TimeoutError
+                parts.append(await asyncio.wait_for(agen.__anext__(), left))
+        except StopAsyncIteration:
+            pass
+        finally:
+            await agen.aclose()
+        return b"".join(parts), first_ms
 
     async def _premium_mp3(self, words: str) -> bytes | None:
         """xAI's clear voice, or None (then the Mac's) if it isn't set up or doesn't answer."""
@@ -298,15 +369,14 @@ class Speech:
         try:
             audio = await self.premium.mp3(words)
         except Exception as exc:  # timeout, outage, bad key: fall back, never fail the answer
-            log.warning("xAI voice failed after %d ms (%s); using the Mac's", (time.monotonic() - started) * 1000,
+            log.warning("xAI voice failed after %d ms (%s); using a free voice", (time.monotonic() - started) * 1000,
                         exc if isinstance(exc, SpeechError) else type(exc).__name__)
             return None
         if not playable(audio):
-            log.warning("xAI voice returned %d bytes (%s ms of audio); using the Mac's", len(audio or b""),
+            log.warning("xAI voice returned %d bytes (%s ms of audio); using a free voice", len(audio or b""),
                         audio_ms(audio))
             return None
-        log.info("Voice: %d characters in %d ms (xAI %s), audio %s ms", len(words),
-                 (time.monotonic() - started) * 1000, self.premium.voice, audio_ms(audio))
+        self._log_voice("xai", words, started, audio)
         return audio
 
     async def _local_mp3(self, words: str) -> bytes | None:
@@ -317,15 +387,14 @@ class Speech:
         try:
             audio = await self.local.mp3(words)
         except Exception as exc:  # timeout, Mac asleep, server down: fall back, never fail the answer
-            log.warning("Local voice failed after %d ms (%s); using Microsoft's",
+            log.warning("Local voice failed after %d ms (%s); trying the next voice",
                         (time.monotonic() - started) * 1000, type(exc).__name__)
             return None
         if not playable(audio):
-            log.warning("Local voice returned %d bytes (%s ms of audio); using Microsoft's", len(audio or b""),
+            log.warning("Local voice returned %d bytes (%s ms of audio); trying the next voice", len(audio or b""),
                         audio_ms(audio))
             return None
-        log.info("Voice: %d characters in %d ms (Mac mini), audio %s ms", len(words),
-                 (time.monotonic() - started) * 1000, audio_ms(audio))
+        self._log_voice("mac", words, started, audio)
         return audio
 
     def _keep(self, key: tuple[str, str], audio: bytes, source: str = "") -> None:
@@ -358,20 +427,43 @@ class Speech:
             raise SpeechError("Nothing to read")
         vid = voice_id(voice, self.default)
         key = (vid, words)
-        if key in self._cache or key in self._pending or not self._streams or self.local or self.premium:
+        if key in self._cache or key in self._pending or not self._streams:
             yield await self.mp3(words, vid)
             return
-        parts: list[bytes] = []
-        started = time.monotonic()
-        try:
-            async for chunk in edge_stream(words, VOICES[vid][0]):
-                parts.append(chunk)
-                yield chunk
-        except Exception as exc:
-            log.warning("Natural voice stream failed after %d bytes: %s", sum(map(len, parts)), type(exc).__name__)
-            if not parts:
+        # Microsoft first: stream chunks as they arrive so the phone can start in about a second, even when
+        # the Mac voice is also configured. A stall before the first chunk falls back; never silent.
+        if self.order[0] == "microsoft" and not self.premium:
+            parts: list[bytes] = []
+            started = time.monotonic()
+            agen = edge_stream(words, VOICES[vid][0])
+            try:
+                first = await asyncio.wait_for(agen.__anext__(), self._first_audio_s)
+            except Exception as exc:
+                await agen.aclose()
+                log.warning("Microsoft stream: no first audio (%s); falling back", type(exc).__name__)
+                audio = await self._local_mp3(words)
+                if audio:
+                    self._keep(key, audio, "mac")
+                    yield audio
+                    return
                 raise SpeechError("The natural voice is unavailable right now") from None
+            first_ms = (time.monotonic() - started) * 1000
+            parts.append(first)
+            yield first
+            try:
+                async for chunk in agen:
+                    parts.append(chunk)
+                    yield chunk
+            except Exception as exc:
+                log.warning("Natural voice stream failed after %d bytes: %s", sum(map(len, parts)), type(exc).__name__)
+                if parts:
+                    self._keep(key, b"".join(parts), "microsoft")
+                return
+            finally:
+                await agen.aclose()
+            audio = b"".join(parts)
+            if playable(audio):
+                self._log_voice("microsoft", words, started, audio, first_ms)
+                self._keep(key, audio, "microsoft")
             return
-        if parts:
-            log.info("Voice: %d characters in %d ms (Microsoft, streamed)", len(words), (time.monotonic() - started) * 1000)
-            self._keep(key, b"".join(parts), "microsoft")
+        yield await self.mp3(words, vid)

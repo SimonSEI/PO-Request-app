@@ -229,3 +229,94 @@ def test_voice_is_off_unless_the_env_turns_it_on(monkeypatch):
     for value, expected in (("true", True), ("1", True), ("false", False), ("no", False)):
         monkeypatch.setenv("XAI_VOICE_ENABLED", value)
         assert Settings.from_env().xai_voice_enabled is expected
+
+
+def _wait_saves(app, n=1):
+    import time as _time
+    end = _time.monotonic() + 2
+    while _time.monotonic() < end:
+        pending = [t for t in app.state.save_tasks if not t.done()]
+        if not pending and n:
+            return
+        _time.sleep(0.01)
+
+
+def test_reviews_return_before_office_saves_finish(settings):
+    import asyncio
+    import time
+
+    import httpx
+
+    from tests.test_local_ai import ASK, make
+
+    app, auth, actions, calls = make(settings)
+    original = app.state.pumps.request_review
+    finished = []
+
+    async def slow(**kwargs):
+        await asyncio.sleep(0.4)
+        result = await original(**kwargs)
+        finished.append(time.monotonic())
+        return result
+
+    app.state.pumps.request_review = slow
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                t0 = time.monotonic()
+                response = await client.post("/api/reviews", json=ASK, headers=auth)
+                returned = time.monotonic()
+                body = response.json()
+                end = time.monotonic() + 2
+                while not finished and time.monotonic() < end:
+                    await asyncio.sleep(0.02)
+                return body, returned - t0, finished[0] - t0 if finished else None
+
+    body, elapsed, saved_at = asyncio.run(run())
+    assert body["answered"] is True and body["message"]["text"]
+    assert saved_at is not None and elapsed < saved_at  # the phone has the answer before the Office save finishes
+    assert [a["type"] for a in actions] == ["request_review", "reply_to_tech"]
+
+
+def test_a_background_save_failure_is_flagged_and_kept_on_the_thread(settings):
+    from tests.test_local_ai import ASK, make, wait_for
+    from pump_assistant.pumps_api import PumpsError
+
+    app, auth, actions, calls = make(settings)
+
+    async def broken(**_kw):
+        raise PumpsError("Office down")
+
+    app.state.pumps.request_review = broken
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json=ASK, headers=auth).json()
+        _wait_saves(app)
+        flags = wait_for(app.state.flags_seen)
+        thread = client.get("/api/thread?case_id=41", headers=auth).json()
+    assert body["answered"] is True and body["message"]["text"]
+    assert any(f["kind"] == "error" and "answer not saved" in f["detail"] for f in flags)
+    messages = (thread.get("thread") or thread).get("messages") or []
+    assert any(m.get("text") == body["message"]["text"] for m in messages)
+
+
+def test_handoff_wording_still_requires_the_webhook(settings):
+    from tests.test_local_ai import ASK, make
+
+    app, auth, actions, calls = make(settings, mode="handoff")
+    original = app.state.pumps.request_review
+
+    async def no_webhook(**kwargs):
+        saved = await original(**kwargs)
+        saved["webhook"] = "error"
+        return saved
+
+    app.state.pumps.request_review = no_webhook
+    with TestClient(app) as client:
+        body = client.post("/api/reviews", json={**ASK, "question": "What's the part number for this seal?"},
+                           headers=auth).json()
+        _wait_saves(app)
+    assert body["handoff"] is False
+    assert "Pump Manager is working" not in body["message"]["text"]
+    assert "couldn't reach the office" in body["message"]["text"]

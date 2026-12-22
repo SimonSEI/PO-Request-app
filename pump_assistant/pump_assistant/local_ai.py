@@ -507,6 +507,7 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
         if similar:
             similar.cancel()
         raise
+    gather_ms = int((time.monotonic() - started) * 1000)
     # What changes with each question comes last: the library hits for it, then the question.
     tail: list[str] = []
     hits = (library.search(question, limit=2) or {}).get("results") or []
@@ -565,14 +566,12 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
                   just_said=said_it, lead=lead, said_before=said_before, tech_lines=list(extra["tech_lines"]),
                   pm_answered=bool(extra.get("pm_answered")), scada_missing=bool(extra.get("scada_missing")),
                   argos_asked=argos_asked)
+    qwen_started = time.monotonic()
     raw = await local.chat(system, user, images)
+    qwen_ms = int((time.monotonic() - qwen_started) * 1000)
     checked = guard(raw, ctx)
-    if "repeat" in checked.fixes:  # said word for word last time: ask once more for a different next step
-        again = await local.chat(system, user + "\n\nYour last reply was: \"" + extra["previous_reply"][:300] +
-                                 "\". Don't repeat it; respond to what the tech just said with a new next step.", images)
-        checked = guard(again, ctx)
-        if "repeat" in checked.fixes:
-            checked.text, checked.fixes = next_ask(ctx), checked.fixes + ["repeat_replaced"]
+    if "repeat" in checked.fixes:  # word-for-word repeat: give the next unused check, without a second Qwen call
+        checked.text, checked.fixes = next_ask(ctx), list(checked.fixes) + ["repeat_replaced"]
     handoff, answer = checked.handoff, checked.text
     if answer == GUARD_FALLBACK:
         handoff = True  # the model gave nothing usable: the office is told, as the fallback line says
@@ -585,7 +584,9 @@ async def answer_question(local: LocalAI, *, pumps, library, scada, case_id: int
     if checked.fixes:
         log.info("Reply checks changed job %s's answer: %s", case_id, ", ".join(sorted(set(checked.fixes))))
     from pump_assistant.scada import stations_for
-    return answer, {"elapsed_ms": int((time.monotonic() - started) * 1000), "photos": len(images),
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    log.info("Ask hops job %s: gather %d ms, Qwen %d ms, total %d ms", case_id, gather_ms, qwen_ms, elapsed_ms)
+    return answer, {"elapsed_ms": elapsed_ms, "gather_ms": gather_ms, "qwen_ms": qwen_ms, "photos": len(images),
                     "stations": stations_for(prop.get("scada")), "handoff": handoff, "fixes": checked.fixes,
                     "black_photo": extra["black"], "summary": handoff_summary(prop, extra, question)}
 

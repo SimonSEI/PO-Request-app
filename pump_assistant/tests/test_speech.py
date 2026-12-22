@@ -117,7 +117,7 @@ def test_the_page_always_loads_this_builds_script(settings):
 
 def _mac_settings(settings):
     return dataclasses.replace(settings, local_tts_url="https://mac.test", local_tts_key="mac-secret",
-                               local_tts_voice="en-US-AndrewMultilingualNeural")
+                               local_tts_voice="en-US-AndrewMultilingualNeural", tts_order="mac,microsoft")
 
 
 def test_andrew_comes_from_the_mac_mini_when_it_is_set_up(settings, caplog):
@@ -146,7 +146,7 @@ def test_andrew_comes_from_the_mac_mini_when_it_is_set_up(settings, caplog):
     assert request.headers["authorization"] == "Bearer mac-secret"
     body = __import__("json").loads(request.content)
     assert body["input"] == "Check the intake." and body["voice"] == "en-US-AndrewMultilingualNeural"
-    assert body["response_format"] == "mp3"
+    assert body["response_format"] == "wav"  # default: skip MP3 hiss unless LOCAL_TTS_FORMAT is set
     assert "mac-secret" not in caplog.text
 
 
@@ -236,7 +236,7 @@ def test_the_clear_xai_voice_reads_first_and_the_mac_is_not_asked(settings, capl
     body = json.loads(request.content)
     assert body["voice_id"] == "rex" and body["language"] == "en"
     assert "intake" in body["text"] and "*" not in body["text"]
-    assert "xai-test-key" not in caplog.text and "(xAI rex)" in caplog.text
+    assert "xai-test-key" not in caplog.text and "provider=xai" in caplog.text
 
 
 def test_an_unknown_xai_voice_switches_to_eve_once(settings, caplog):
@@ -278,13 +278,19 @@ def test_the_mac_reads_it_when_xai_is_down(settings, caplog):
     assert "xAI voice failed" in caplog.text and "xai-test-key" not in caplog.text
 
 
-def test_the_xai_voice_is_on_by_default_when_the_key_is_set(monkeypatch):
+def test_the_xai_voice_is_off_unless_premium_tts_is_explicitly_xai(monkeypatch):
     from pump_assistant.config import Settings
     monkeypatch.setenv("XAI_API_KEY", "k")
     monkeypatch.delenv("PREMIUM_TTS", raising=False)
-    assert Settings.from_env().premium_tts == "xai"
+    assert Settings.from_env().premium_tts == ""
     monkeypatch.setenv("PREMIUM_TTS", "off")
     assert Settings.from_env().premium_tts == ""
+    monkeypatch.setenv("PREMIUM_TTS", "xai")
+    assert Settings.from_env().premium_tts == "xai"
+    monkeypatch.delenv("TTS_ORDER", raising=False)
+    monkeypatch.delenv("LOCAL_TTS_FORMAT", raising=False)
+    env = Settings.from_env()
+    assert env.tts_order == "microsoft,mac" and env.local_tts_format == "wav"
 
 
 def test_no_xai_credit_rests_the_xai_voice_and_the_mac_reads(settings, caplog):
@@ -308,3 +314,129 @@ def test_no_xai_credit_rests_the_xai_voice_and_the_mac_reads(settings, caplog):
         assert client.post("/api/speech", json={"text": "Two"}, headers=auth).content == b"ID3-mac"
     assert calls == [1]  # the second answer didn't wait on another refusal
     assert "no credit on the xAI account" in caplog.text and "xai-test-key" not in caplog.text
+
+
+def _wav(ms=200, rate=24000):
+    samples = int(rate * ms / 1000)
+    data = b"\x00\x00" * samples
+    byte_rate = rate * 2
+    header = (b"RIFF" + (36 + len(data)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little")
+              + (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + rate.to_bytes(4, "little")
+              + byte_rate.to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+              + b"data" + len(data).to_bytes(4, "little"))
+    return header + data
+
+
+def test_default_order_uses_microsoft_and_never_calls_xai_unless_premium_is_set(settings):
+    import httpx
+
+    microsoft = []
+
+    async def edge(text, _neural):
+        microsoft.append(text)
+        return b"ID3-edge-" + text.encode()
+
+    def xai(_request):
+        raise AssertionError("xAI must not be asked unless PREMIUM_TTS=xai")
+
+    def mac(_request):
+        raise AssertionError("Mac must not be asked when Microsoft answers")
+
+    application = create_app(dataclasses.replace(_mac_settings(settings), tts_order="microsoft,mac"),
+                             speech_synth=edge, local_tts_transport=httpx.MockTransport(mac),
+                             premium_tts_transport=httpx.MockTransport(xai))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        assert client.get("/health").json()["tts_order"] == ["microsoft", "mac"]
+        assert client.get("/health").json()["premium_voice_configured"] is False
+        r = client.post("/api/speech", json={"text": "Hello"}, headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 200 and r.content == b"ID3-edge-Hello"
+    assert microsoft == ["Hello"]
+
+
+def test_microsoft_stall_falls_back_to_the_mac_then_the_phone(settings):
+    import httpx
+
+    async def slow(_text, _neural):
+        await asyncio.sleep(1)
+        return b"ID3-too-late"
+
+    def mac(_request):
+        return httpx.Response(200, content=_wav())
+
+    application = create_app(dataclasses.replace(_mac_settings(settings), tts_order="microsoft,mac",
+                                                 tts_first_audio_s=0.1),
+                             speech_synth=slow, local_tts_transport=httpx.MockTransport(mac))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        r = client.post("/api/speech", json={"text": "Hello"}, headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content[:4] == b"RIFF"
+
+    def mac_down(_request):
+        raise httpx.ConnectError("Mac asleep")
+
+    application = create_app(dataclasses.replace(_mac_settings(settings), tts_order="microsoft,mac",
+                                                 tts_first_audio_s=0.1),
+                             speech_synth=slow, local_tts_transport=httpx.MockTransport(mac_down))
+    token = application.state.auth.mint("Tech phone 2")
+    with TestClient(application) as client:
+        r = client.post("/api/speech", json={"text": "Hello"}, headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 503  # phone reads it; never silent
+
+
+def test_streaming_works_when_the_mac_voice_is_configured(settings, monkeypatch):
+    import pump_assistant.speech as speech_mod
+
+    async def chunks(_text, _voice):
+        yield b"ID3-stream-"
+        yield b"more"
+
+    monkeypatch.setattr(speech_mod, "edge_stream", chunks)
+    application = create_app(dataclasses.replace(settings, local_tts_url="https://mac.test", local_tts_key="k",
+                                                 tts_order="microsoft,mac"))
+    token = application.state.auth.mint("Tech phone")
+    with TestClient(application) as client:
+        client.get("/api/me", headers={"Authorization": "Bearer " + token})
+        r = client.get("/api/speech/stream", params={"text": "Check the screen.", "voice": "andrew"})
+    assert r.status_code == 200 and r.content == b"ID3-stream-more"
+
+
+def test_mac_wav_is_served_as_wav_and_length_is_read():
+    from pump_assistant.speech import audio_ms, media_type, sample_rate
+    clip = _wav(ms=250, rate=24000)
+    assert media_type(clip) == "audio/wav" and sample_rate(clip) == 24000
+    assert 240 <= audio_ms(clip) <= 260
+
+
+def test_prepared_clip_is_reused_and_never_silent():
+    calls = []
+
+    async def synth(text, _neural):
+        calls.append(text)
+        return b"ID3-" + text.encode()
+
+    async def run():
+        speech = Speech(synth=synth, order="microsoft,mac")
+        speech.prepare("Check the intake.")
+        await asyncio.sleep(0.01)
+        first = await speech.mp3("Check the intake.")
+        second = b"".join([chunk async for chunk in speech.stream("Check the intake.")])
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert first == second == b"ID3-Check the intake." and calls == ["Check the intake."]
+
+
+def test_end_of_speech_wait_is_shorter_and_mic_stays_off_across_parts():
+    """Documented iPhone check: say a sentence with a pause under a second in the middle; the question
+    must not send until about 1.3 s of quiet. With AirPods, the mic stays off between sayParts clips."""
+    js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
+    assert "quiet > 1300" in js and "}, 200);" in js
+    assert "setTimeout(() => { if (!finished) r.onend(); }, 350)" in js
+    assert "setTimeout(done, 300)" in js  # priming wait capped
+    send = js[js.index("async function sendReview("):js.index("function primeSpeech(")]
+    assert "uploadStill(\"tap\", true)" not in send
+    parts = js[js.index("async function sayParts("):js.index("configReady.then")]
+    assert 'audioMode("playback")' in parts and "speakingStart();" in parts
+    assert "function voiceScore(" in js and "chosenVoice()" in js
+    assert "keepTalking" in js and "setTimeout(listen, 600)" in js  # iPhone still needs this pause

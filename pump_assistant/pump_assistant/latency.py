@@ -32,6 +32,13 @@ class LatencyLog:
         "vision_ms",
         "inject_ms",
         "inject_to_first_audio_ms",
+        # Ask Pump Manager hops (POST /api/reviews and the voice that reads the answer).
+        "mic_end_to_send_ms",
+        "gather_ms",
+        "qwen_ms",
+        "office_save_ms",
+        "return_ms",
+        "voice_first_audio_ms",
     )
 
     def __init__(self, db: Database):
