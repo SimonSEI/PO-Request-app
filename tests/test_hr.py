@@ -6,6 +6,7 @@ forgot/reset password by email, change password, other devices signed out.
 """
 import io
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -59,7 +60,9 @@ class Base(unittest.TestCase):
              (2, 'ramon', pw, 'technician', 'Ramon Diaz', 'ramon@example.com', 'service'),
              (3, 'pm1', pw, 'property_manager', 'Pat Manager', 'pm@example.com', None),
              (4, 'office2', pw, 'office', 'Olga Two', 'olga@example.com', None),
-             (5, 'nomail', pw, 'technician', 'No Mail', None, 'install')])
+             (5, 'nomail', pw, 'technician', 'No Mail', None, 'install'),
+             (6, 'root', pw, 'admin', 'Root Admin', 'root@example.com', None)])
+        conn.execute("INSERT INTO hr_admins (username, added_by) VALUES ('boss', 'setup')")
         conn.commit()
         conn.close()
         self.sent = []
@@ -223,15 +226,57 @@ class HrAccessTest(Base):
         self.assertIn('id="sw-admin"', boss.get('/hr').get_data(as_text=True))
         self.assertTrue(boss.get('/hr/api/admin/overview').get_json()['success'])
 
-    def test_naming_hr_admins_narrows_the_admin_side(self):
-        boss, olga = self.client('boss'), self.client('office2')
+    def test_only_named_people_are_hr_admins(self):
+        boss, olga, root = self.client('boss'), self.client('office2'), self.client('root')
+        for c in (olga, root):                                                      # office and admin roles
+            self.assertEqual(c.get('/hr/api/admin/overview').status_code, 403)
+            self.assertNotIn('id="sw-admin"', c.get('/hr').get_data(as_text=True))
+            self.assertEqual(c.post('/hr/api/admin/admins', json={'username': 'office2'}).status_code, 403)
+        self.assertTrue(boss.post('/hr/api/admin/admins', json={'username': 'office2'}).get_json()['success'])
         self.assertEqual(olga.get('/hr/api/admin/overview').status_code, 200)
-        self.assertTrue(boss.post('/hr/api/admin/admins', json={'username': 'ramon'}).get_json()['success'])
-        self.assertEqual(olga.get('/hr/api/admin/overview').status_code, 403)       # office, not listed
-        self.assertEqual(boss.get('/hr/api/admin/overview').status_code, 200)       # added with the first one
-        self.assertEqual(self.client('ramon').get('/hr/api/admin/overview').status_code, 200)
-        r = boss.post('/hr/api/admin/admins', json={'username': 'boss', 'remove': True})
+        self.assertEqual(boss.post('/hr/api/admin/admins', json={'username': 'boss', 'remove': True}).status_code, 400)
+
+    def test_nobody_is_hr_admin_until_named_and_env_names_work(self):
+        conn = sqlite3.connect(A.DB_PATH)
+        conn.execute("DELETE FROM hr_admins")
+        conn.commit()
+        conn.close()
+        boss = self.client('boss')
+        self.assertEqual(boss.get('/hr/api/admin/employees').status_code, 403)
+        self.client('ramon').post('/hr/api/me/requests', json={'subject': 'Hi', 'body': 'x'})
+        self.assertEqual(self.sent, [])
+        with mock.patch.object(H, 'HR_ADMINS_ENV', {'boss'}):
+            self.assertEqual(boss.get('/hr/api/admin/employees').status_code, 200)
+
+    def test_others_cannot_take_over_an_hr_admins_login(self):
+        olga, root = self.client('office2'), self.client('root')
+        before = [r[:4] for r in self.q("SELECT id, username, password, role FROM users ORDER BY id")]
+        for url, body in (('/edit_office_admin_password', {'admin_id': 1, 'password': 'Taken-123'}),
+                          ('/delete_office_admin', {'admin_id': 1}), ('/delete_tech', {'user_id': 1}),
+                          ('/office_admin/rename_user', {'user_id': 1, 'username': 'other'})):
+            r = olga.post(url, json=body).get_json()
+            self.assertFalse(r['success'], url)
+            self.assertIn('HR admin', r['error'])
+        root.post('/admin/users/edit/1', data={'username': 'boss', 'password': 'Taken-123', 'role': 'office',
+                                               'email': 'root@example.com', 'full_name': 'B'})
+        root.post('/admin/users/delete/1')
+        self.assertEqual([r[:4] for r in self.q("SELECT id, username, password, role FROM users ORDER BY id")], before)
+        # a listed name with no login yet can't be claimed either
+        with mock.patch.object(H, 'HR_ADMINS_ENV', {'christian'}):
+            self.assertFalse(olga.post('/office_admin/rename_user', json={'user_id': 4, 'username': 'Christian'}).get_json()['success'])
+        # an HR admin still can, and a rename keeps their access
+        boss = self.client('boss')
+        self.assertTrue(boss.post('/office_admin/rename_user', json={'user_id': 1, 'username': 'Bea'}).get_json()['success'])
+        self.assertEqual(self.client('bea').get('/hr/api/admin/overview').status_code, 200)
+
+    def test_hr_cannot_make_admin_logins(self):
+        boss = self.client('boss')
+        r = boss.post('/hr/api/admin/employees', json={'first_name': 'New', 'last_name': 'Boss', 'create_login': True,
+                                                       'login_role': 'admin'})
         self.assertEqual(r.status_code, 400)
+        eid = boss.post('/hr/api/admin/employees', json={'first_name': 'New', 'last_name': 'Boss'}).get_json()['id']
+        self.assertFalse(boss.post(f'/hr/api/admin/employees/{eid}/login', json={'role': 'admin'}).get_json()['success'])
+        self.assertEqual(self.q("SELECT COUNT(*) FROM users WHERE role='admin'")[0][0], 1)
 
     def test_employee_never_sees_pay_or_private_notes(self):
         boss, tech = self.client('boss'), self.client('ramon')
@@ -267,7 +312,7 @@ class HrEmployeeSideTest(Base):
         r = tech.post('/hr/api/me/leave', json={'type': 'Vacation', 'start_date': mon.isoformat(),
                                                 'end_date': (mon + timedelta(days=6)).isoformat(), 'note': 'family trip'})
         self.assertTrue(r.get_json()['success'])
-        self.assertEqual(sorted(t for t, *_ in self.sent), ['beatriz@example.com', 'olga@example.com'])
+        self.assertEqual(sorted(t for t, *_ in self.sent), ['beatriz@example.com'])
         lid = r.get_json()['id']
         self.assertEqual(self.q("SELECT days, status FROM hr_leave WHERE id=?", lid)[0], (5.0, 'Pending'))
         r = tech.post('/hr/api/me/leave', json={'type': 'Personal', 'start_date': mon.isoformat()})
@@ -297,7 +342,8 @@ class HrEmployeeSideTest(Base):
                                                   'half_day': True}).get_json()['id']
         self.assertEqual(self.q("SELECT days FROM hr_leave WHERE id=?", lid)[0][0], 0.5)
         boss.post(f'/hr/api/admin/leave/{lid}', json={'status': 'Approved'})
-        off = self.client('office2').get('/hr/api/me').get_json()['whos_off']
+        self.assertEqual(self.client('office2').get('/hr/api/me').get_json()['whos_off'][0]['type'], 'Out')
+        off = boss.get('/hr/api/me').get_json()['whos_off']
         self.assertEqual(off, [{'name': 'Ramon Diaz', 'until': today.isoformat(), 'type': 'Sick'}])
         off = self.client('nomail').get('/hr/api/me').get_json()['whos_off']
         self.assertEqual(off[0]['type'], 'Out')                 # coworkers don't see why
@@ -362,11 +408,39 @@ class HrAdminSideTest(Base):
         names = [p['name'] for p in boss.get('/hr/api/directory').get_json()['people']]
         self.assertNotIn('Ramon Diaz', names)
 
+    def test_turned_off_login_cannot_come_back_until_rehired(self):
+        boss, tech = self.client('boss'), self.client('ramon')
+        eid = tech.get('/hr/api/me').get_json()['me']['id']
+        with tech.session_transaction() as s:
+            token = s['session_id']
+        self.client('office2').post('/send_tech_setup_link', json={'tech_id': 2})
+        link = re.search(r'/reset_password/[\w-]+', self.sent[-1][2])[0]
+        boss.post(f'/hr/api/admin/employees/{eid}/terminate', json={'disable_login': True})
+        self.sent.clear()
+        out = A.app.test_client()
+        for who in ('ramon', 'ramon@example.com'):
+            out.post('/forgot_password', data={'email': who})
+        self.assertEqual(self.sent, [])
+        self.assertIn('/forgot_password', out.post(link, data={'password': 'Back-1234', 'confirm_password': 'Back-1234'}).headers['Location'])
+        self.assertIn('/login', out.get(f'/login_with_token/{token}').headers['Location'])
+        for url in ('/reset_tech_password', '/send_tech_setup_link'):
+            self.assertFalse(boss.post(url, json={'tech_id': 2, 'password': 'Back-1234'}).get_json()['success'])
+        self.assertFalse(boss.post(f'/hr/api/admin/employees/{eid}/login', json={}).get_json()['success'])
+        self.assertTrue(boss.get(f'/hr/api/admin/employees/{eid}').get_json()['employee']['login_off'])
+        # a session from before password fingerprints is signed out too
+        with tech.session_transaction() as s:
+            s.pop('pwfp')
+            s['seen'] = int(time.time()) - 600
+        self.assertEqual(tech.get('/hr').status_code, 302)
+        self.assertIn('back on', boss.post(f'/hr/api/admin/employees/{eid}/rehire').get_json()['message'])
+        out.post('/forgot_password', data={'email': 'ramon'})
+        self.assertEqual(self.sent[-1][0], 'ramon@example.com')
+
     def test_import_logins_and_csv_export(self):
         boss = self.client('boss')
         d = boss.get('/hr/api/admin/employees').get_json()
-        self.assertEqual({u['username'] for u in d['unlinked_logins']}, {'boss', 'ramon', 'office2', 'nomail'})
-        self.assertEqual(boss.post('/hr/api/admin/import-logins').get_json()['added'], 4)
+        self.assertEqual({u['username'] for u in d['unlinked_logins']}, {'boss', 'ramon', 'office2', 'nomail', 'root'})
+        self.assertEqual(boss.post('/hr/api/admin/import-logins').get_json()['added'], 5)
         self.assertEqual(boss.get('/hr/api/admin/employees').get_json()['unlinked_logins'], [])
         eid = self.q("SELECT id FROM hr_employees WHERE username='nomail'")[0][0]
         boss.post(f'/hr/api/admin/employees/{eid}', json={'job_title': '=HYPERLINK("x")'})
@@ -425,7 +499,7 @@ class HrAdminSideTest(Base):
         self.sent.clear()
         boss.post('/hr/api/admin/announcements', json={'title': 'Holiday party', 'body': 'Friday 5pm', 'email': True})
         self.assertEqual(sorted(t for t, *_ in self.sent),
-                         ['beatriz@example.com', 'olga@example.com', 'ramon@example.com'])
+                         ['beatriz@example.com', 'olga@example.com', 'ramon@example.com', 'root@example.com'])
         self.assertEqual(self.client('ramon').get('/hr/api/me').get_json()['announcements'][0]['title'], 'Holiday party')
 
 

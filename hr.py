@@ -12,10 +12,9 @@ Two sides, one page (/hr):
     announcements, reports/CSV export and an audit trail.
 
 Who is an HR admin (see hr_admin()):
-  * role 'admin', always;
   * usernames in the HR_ADMINS Railway variable (comma-separated);
-  * usernames added on the admin side (Settings -> HR admins);
-  * while neither list names anyone, every 'office' login (so the app works on day one).
+  * usernames added on the admin side (Settings -> HR admins).
+Nobody else, whatever their role: while neither list names anyone, nobody has the admin side.
 Property-manager logins never see HR.
 
 Code: this file + hr_page.py (the page). Hooked into app.py with init_hr(...). Tables are in
@@ -41,6 +40,7 @@ bp = Blueprint('hr', __name__)
 _cfg = {}
 
 STAFF_ROLES = ('office', 'admin', 'technician')
+LOGIN_ROLES = ('technician', 'office')         # what HR may create; never a full 'admin' login
 HR_ADMINS_ENV = {u.strip().lower() for u in os.environ.get('HR_ADMINS', '').split(',') if u.strip()}
 
 LEAVE_TYPES = ['Vacation', 'Sick', 'Personal', 'Bereavement', 'Jury duty', 'Unpaid']
@@ -197,16 +197,12 @@ def hr_allowed():
     return 'username' in session and session.get('role') in STAFF_ROLES
 
 
+def is_hr_admin_username(username):
+    return bool(username) and username.lower() in _listed_admins()
+
+
 def hr_admin():
-    if not hr_allowed():
-        return False
-    role = session.get('role')
-    if role == 'admin':
-        return True
-    listed = _listed_admins()
-    if listed:
-        return session['username'].lower() in listed
-    return role == 'office'
+    return hr_allowed() and is_hr_admin_username(session['username'])
 
 
 def _admin_emails():
@@ -214,15 +210,12 @@ def _admin_emails():
     c = _conn()
     try:
         listed = _listed_admins(c)
-        rows = c.execute("SELECT username, role, email FROM users WHERE email IS NOT NULL AND email != ''").fetchall()
+        rows = c.execute("SELECT username, role, email FROM users WHERE email IS NOT NULL AND email != '' "
+                         "AND COALESCE(login_disabled, 0)=0").fetchall()
     finally:
         c.close()
-    out = []
-    for r in rows:
-        u = (r['username'] or '').lower()
-        if r['role'] == 'admin' or (u in listed if listed else r['role'] == 'office'):
-            out.append(r['email'])
-    return sorted(set(out))
+    return sorted({r['email'] for r in rows
+                   if r['role'] in STAFF_ROLES and (r['username'] or '').lower() in listed})
 
 
 def _notify(to, subject, body):
@@ -398,8 +391,10 @@ def _employee_detail(c, emp_id):
     d['acks_missing'] = [dict(r) for r in c.execute(
         """SELECT d.id, d.title FROM hr_documents d WHERE d.employee_id IS NULL AND d.requires_ack=1
            AND NOT EXISTS (SELECT 1 FROM hr_acks a WHERE a.document_id=d.id AND a.employee_id=?)""", (emp_id,))]
-    d['has_login'] = bool(emp['username'] and c.execute(
-        "SELECT 1 FROM users WHERE LOWER(username)=?", (emp['username'].lower(),)).fetchone())
+    login = c.execute("SELECT login_disabled FROM users WHERE LOWER(username)=?",
+                      ((emp['username'] or '').lower(),)).fetchone()
+    d['has_login'] = bool(login)
+    d['login_off'] = bool(login and login['login_disabled'])
     return d
 
 
@@ -800,6 +795,8 @@ def api_admin_employee_create():
     if (r := _admin_guard()):
         return r
     data = request.get_json(silent=True) or {}
+    if data.get('create_login') and (data.get('login_role') or 'technician') not in LOGIN_ROLES:
+        return _bad('HR can make technician and office logins only')
     c = _conn()
     try:
         upd, errors = _validate_employee(data, c=c)
@@ -895,9 +892,12 @@ def api_admin_rehire(eid):
         _add_checklist(c, eid, 'Onboarding')
         _audit(c, 'employee.rehire', display_name(dict(emp)))
         c.commit()
-        return jsonify({'success': True})
     finally:
         c.close()
+    msg = 'Rehired'
+    if emp['username'] and _cfg.get('enable_login') and _cfg['enable_login'](emp['username']):
+        msg += '. Their login is back on - email them a set-password link from Login & status.'
+    return jsonify({'success': True, 'message': msg})
 
 
 def _create_login_for(eid, role):
@@ -909,6 +909,10 @@ def _create_login_for(eid, role):
         c.close()
     if not emp:
         return False, 'Employee not found'
+    if role not in LOGIN_ROLES:
+        return False, 'HR can make technician and office logins only'
+    if emp['status'] == 'Terminated':
+        return False, 'They no longer work here - use Rehire first'
     if not _cfg.get('create_login'):
         return False, 'Logins cannot be made from HR on this server'
     username = (emp['username'] or '').strip().lower()
@@ -926,12 +930,13 @@ def _create_login_for(eid, role):
             c.commit()
         finally:
             c.close()
-    role = role if role in STAFF_ROLES else 'technician'
     tech_type = 'install' if (emp['department'] or '').lower().startswith('install') else 'service'
     ok, info = _cfg['create_login'](username, display_name(dict(emp)), emp['email'] or '', role,
                                     tech_type if role == 'technician' else None)
     if not ok:
         return False, info
+    if _cfg.get('enable_login'):
+        _cfg['enable_login'](username)
     if emp['email'] and _cfg.get('send_setup_link'):
         sent, smsg = _cfg['send_setup_link'](username)
         return True, f'Login "{username}" is ready. ' + (smsg if sent else f'The setup email did not send: {smsg}')
@@ -1399,13 +1404,10 @@ def api_admin_settings():
     c = _conn()
     try:
         listed = [dict(r) for r in c.execute("SELECT * FROM hr_admins ORDER BY username")]
-        role_admins = [r[0] for r in c.execute("SELECT username FROM users WHERE role='admin' ORDER BY username")]
-        office = [r[0] for r in c.execute("SELECT username FROM users WHERE role='office' ORDER BY username")]
         staff = [dict(r) for r in c.execute(
             "SELECT username, full_name, role FROM users WHERE role IN ('office','admin','technician') ORDER BY full_name")]
         audit = [dict(r) for r in c.execute("SELECT * FROM hr_audit ORDER BY id DESC LIMIT 200")]
-        return jsonify({'success': True, 'listed': listed, 'env': sorted(HR_ADMINS_ENV), 'role_admins': role_admins,
-                        'office_fallback': office if not (listed or HR_ADMINS_ENV) else [],
+        return jsonify({'success': True, 'listed': listed, 'env': sorted(HR_ADMINS_ENV),
                         'staff': staff, 'audit': audit})
     finally:
         c.close()
@@ -1420,23 +1422,15 @@ def api_admin_admins():
     c = _conn()
     try:
         if data.get('remove'):
-            listed = _listed_admins(c)
-            if username == session['username'].lower() and session.get('role') != 'admin' and \
-                    username not in HR_ADMINS_ENV:
+            if username == session['username'].lower() and username not in HR_ADMINS_ENV:
                 return _bad('You cannot remove yourself - ask another HR admin')
             c.execute("DELETE FROM hr_admins WHERE username=?", (username,))
             _audit(c, 'admins.remove', username)
         else:
             if not c.execute("SELECT 1 FROM users WHERE LOWER(username)=?", (username,)).fetchone():
                 return _bad('No login with that username')
-            first = not _listed_admins(c)
             c.execute("INSERT OR IGNORE INTO hr_admins (username, added_by, added_at) VALUES (?,?,?)",
                       (username, session['username'], _now()))
-            # Starting the list narrows HR admin to the list, so the person doing it stays on it.
-            me = session['username'].lower()
-            if first and me != username and session.get('role') != 'admin':
-                c.execute("INSERT OR IGNORE INTO hr_admins (username, added_by, added_at) VALUES (?,?,?)",
-                          (me, session['username'], _now()))
             _audit(c, 'admins.add', username)
         c.commit()
         return jsonify({'success': True})
@@ -1477,11 +1471,13 @@ def api_admin_export():
 # ── setup ────────────────────────────────────────────────────────────────────
 
 def init_hr(app, csrf, db_path, data_dir, notify=None, create_login=None, send_setup_link=None,
-            disable_login=None, website_url=''):
+            disable_login=None, website_url='', enable_login=None):
     """create_login(username, full_name, email, role, tech_type) -> (ok, message)
     send_setup_link(username) -> (ok, message); disable_login(username) -> (ok, message)
+    enable_login(username) -> True if the login had been turned off
     notify(to, subject, html) -> (ok, error)"""
     _cfg.update(db_path=db_path, data_dir=data_dir, notify=notify, create_login=create_login,
-                send_setup_link=send_setup_link, disable_login=disable_login, website_url=website_url.rstrip('/'))
+                send_setup_link=send_setup_link, disable_login=disable_login, enable_login=enable_login,
+                website_url=website_url.rstrip('/'))
     init_db()
     app.register_blueprint(bp)

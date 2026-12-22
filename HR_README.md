@@ -11,13 +11,16 @@ The **HR** tile on the dashboard (under *People & admin*) opens `/hr`. It has tw
 | Property managers | — | — |
 
 **HR admins** are:
-- every login with the `admin` role;
 - usernames in the `HR_ADMINS` Railway variable (comma-separated, e.g. `simon,beatriz`);
 - people added in HR → Admin → *Settings & audit* → *HR admins*.
 
-Until anyone is named in that list or in `HR_ADMINS`, every **office** login is an HR admin, so HR
-works on day one. Naming the first HR admin narrows the admin side to the list (the person who adds
-it is added too). Everyone else only ever gets the employee side, and the admin API answers 403.
+Nobody else, whatever their role. Until someone is named, **nobody** has the admin side, so set
+`HR_ADMINS` first. Everyone else only ever gets the employee side, and the admin API answers 403.
+
+An HR admin's login can only be changed, renamed, deleted or given a new password by themselves or
+another HR admin - other office and admin logins are refused. A named username that has no login yet
+can't be created by them either: make the login first, then name it. HR can create technician and
+office logins, never `admin` ones.
 
 Employees never see pay, private HR notes, the termination reason, hidden documents, or why a
 coworker is out (coworkers see "Out", not "Sick").
@@ -48,8 +51,9 @@ coworker is out (coworkers see "Out", not "Sick").
   - *Add employee* can create their Office App login and email them a link to set their password.
   - *Create records for them* makes an employee record for every existing login that lacks one.
   - *End employment* records the last day and reason, cancels pending time off, adds the
-    offboarding checklist and can turn off their login (which also signs out their devices).
-  - *Rehire* brings a former employee back with a fresh onboarding checklist.
+    offboarding checklist and can turn off their login: no sign-in, no password reset, and their
+    devices are signed out (`users.login_disabled`).
+  - *Rehire* brings a former employee back with a fresh onboarding checklist and turns their login back on.
   - *CSV* downloads every employee record with balances.
 - **Time off**: every request by status and year, add time off for someone, and everyone's balances.
 - **Documents**: company documents, who has and hasn't acknowledged each one.
