@@ -222,7 +222,7 @@ def before_request():
             session.clear()           # idle too long without "Keep me signed in"
         elif not seen or now - seen > 300:
             session['seen'] = now
-            if session.get('pwfp') and not _session_still_valid():
+            if not _session_still_valid():
                 session.clear()       # password changed elsewhere, or the login was turned off
 
 def _pw_fp(stored_pw):
@@ -234,11 +234,16 @@ def _session_still_valid():
     try:
         conn = sqlite3.connect(DB_PATH, timeout=5)
         try:
-            row = conn.execute("SELECT password FROM users WHERE username=?", (session['username'],)).fetchone()
+            row = conn.execute("SELECT password, login_disabled FROM users WHERE username=?",
+                               (session['username'],)).fetchone()
         finally:
             conn.close()
     except sqlite3.Error:
         return True                    # never sign people out because the database was busy
+    if row and row[1]:
+        return False                   # the login was turned off
+    if not session.get('pwfp'):
+        return True                    # signed in before password fingerprints existed
     return bool(row) and _pw_fp(row[0]) == session.get('pwfp')
 
 
@@ -1900,6 +1905,17 @@ def init_db():
     except sqlite3.OperationalError:
         c.execute("ALTER TABLE users ADD COLUMN preferred_language TEXT DEFAULT 'en'")
 
+    # Migrate: login_disabled=1 means nobody can sign in or reset the password on this login
+    try:
+        c.execute("ALTER TABLE users ADD COLUMN login_disabled INTEGER DEFAULT 0")
+        # Logins HR turned off before this column existed only had their password scrambled.
+        c.execute("""UPDATE users SET login_disabled=1 WHERE LOWER(username) IN
+                         (SELECT LOWER(username) FROM hr_employees WHERE status='Terminated' AND username IS NOT NULL)
+                     AND EXISTS (SELECT 1 FROM activity_log a WHERE a.action='DISABLE_USER'
+                         AND LOWER(a.details)=LOWER('Login ' || users.username || ' turned off from HR'))""")
+    except sqlite3.OperationalError:
+        pass  # Column already exists, or HR has never run on this database
+
     # Migrate: Add install_rate to rate card for labor calculator (units installable per day)
     try:
         c.execute("SELECT install_rate FROM install_rate_card LIMIT 1")
@@ -2996,15 +3012,16 @@ RESET_LINK_HOURS = 1
 
 
 def _user_by_login(c, ident):
-    """Find a login by username or email (either may be typed in). Returns rows, best match first."""
+    """Find a login by username or email (either may be typed in). Returns rows, best match first.
+    Logins that are turned off are never found, so they can't sign in or ask for a reset link."""
     ident = (ident or '').strip().lower()
     if not ident:
         return []
     rows = c.execute("SELECT id, username, password, role, email, full_name, tech_type FROM users "
-                     "WHERE LOWER(username)=?", (ident,)).fetchall()
+                     "WHERE LOWER(username)=? AND COALESCE(login_disabled, 0)=0", (ident,)).fetchall()
     if not rows and '@' in ident:
         rows = c.execute("SELECT id, username, password, role, email, full_name, tech_type FROM users "
-                         "WHERE LOWER(TRIM(email))=? ORDER BY last_login DESC", (ident,)).fetchall()
+                         "WHERE LOWER(TRIM(email))=? AND COALESCE(login_disabled, 0)=0 ORDER BY last_login DESC", (ident,)).fetchall()
     return rows
 
 
@@ -3078,7 +3095,8 @@ def reset_password(token):
     try:
         c = conn.cursor()
         c.execute("""SELECT rt.id, rt.user_id, rt.expires_at, rt.used, rt.created_at, u.username, u.email
-                     FROM password_reset_tokens rt JOIN users u ON rt.user_id = u.id WHERE rt.token=?""", (token,))
+                     FROM password_reset_tokens rt JOIN users u ON rt.user_id = u.id
+                     WHERE rt.token=? AND COALESCE(u.login_disabled, 0)=0""", (token,))
         result = c.fetchone()
         if not result:
             flash('That link is not valid. Ask for a new one below.', 'error')
@@ -3412,6 +3430,8 @@ def add_office_admin():
 
         if len(password) < 6:
             return jsonify({'success': False, 'error': 'Password must be at least 6 characters'})
+        if (locked := _hr_login_locked(username)):
+            return jsonify({'success': False, 'error': locked})
 
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -3433,6 +3453,24 @@ def add_office_admin():
         return jsonify({'success': True, 'message': f'Office administrator {full_name} added successfully'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
+
+LOGIN_OFF_MESSAGE = 'This login is turned off because they left. An HR admin can turn it back on in HR (Rehire).'
+
+
+def _hr_login_locked(username):
+    """An HR admin's login opens everyone's HR records, so only they or another HR admin may
+    change, delete, rename or re-create it. Returns the reason it is locked, or None."""
+    username = (username or '').strip().lower()
+    if is_hr_admin_username(username) and username != session.get('username', '').lower() and not hr_admin():
+        return ('That is an HR admin\'s login, so only an HR admin can change it. They can reset their own '
+                'password with "Forgot password?" on the sign-in page.')
+    return None
+
+
+def _login_is_off(c, user_id):
+    row = c.execute("SELECT login_disabled FROM users WHERE id=?", (user_id,)).fetchone()
+    return bool(row and row[0])
+
 
 @app.route('/delete_office_admin', methods=['POST'])
 def delete_office_admin():
@@ -3457,6 +3495,9 @@ def delete_office_admin():
         if not admin:
             conn.close()
             return jsonify({'success': False, 'error': 'Administrator not found'})
+        if (locked := _hr_login_locked(admin[0])):
+            conn.close()
+            return jsonify({'success': False, 'error': locked})
 
         # Prevent deleting the last admin
         c.execute("SELECT COUNT(*) FROM users WHERE role = 'office'")
@@ -3492,6 +3533,9 @@ def reset_tech_password():
         tech = c.fetchone()
         if not tech:
             return jsonify({'success': False, 'error': 'Technician not found'})
+        blocked = _hr_login_locked(tech[0]) or (LOGIN_OFF_MESSAGE if _login_is_off(c, data.get('tech_id')) else None)
+        if blocked:
+            return jsonify({'success': False, 'error': blocked})
         c.execute("UPDATE users SET password = ? WHERE id = ?", (generate_password_hash(new_password), data.get('tech_id')))
         conn.commit()
     finally:
@@ -3572,6 +3616,8 @@ def send_tech_setup_link():
         if not tech:
             return jsonify({'success': False, 'error': 'Technician not found'})
         user_id, username, full_name, email_addr = tech
+        if _login_is_off(c, user_id):
+            return jsonify({'success': False, 'error': LOGIN_OFF_MESSAGE})
         email_addr = (email_addr or '').strip()
         if not email_addr:
             return jsonify({'success': False, 'error': 'This technician has no email on file'})
@@ -3617,6 +3663,10 @@ def edit_office_admin_password():
         if not admin:
             conn.close()
             return jsonify({'success': False, 'error': 'Administrator not found'})
+        blocked = _hr_login_locked(admin[0]) or (LOGIN_OFF_MESSAGE if _login_is_off(c, admin_id) else None)
+        if blocked:
+            conn.close()
+            return jsonify({'success': False, 'error': blocked})
 
         # Update the password
         c.execute("UPDATE users SET password = ? WHERE id = ?", (generate_password_hash(new_password), admin_id))
@@ -3637,7 +3687,7 @@ USERNAME_COLUMNS = [('po_requests', 'tech_username'),
 
 # Env lists that give named usernames access to an app (Railway variables).
 _ACCESS_LISTS = {'Cash Flow': 'CASHFLOW_USERS', 'FileMaker': 'FILEMAKER_USERS', 'Pumps': 'PUMPS_USERS',
-                 'Time Off': 'TIMEOFF_USERS', 'Vendor Invoices': 'VI_USERS'}
+                 'Time Off': 'TIMEOFF_USERS', 'Vendor Invoices': 'VI_USERS', 'HR admin': 'HR_ADMINS'}
 
 
 @app.route('/office_admin/rename_user', methods=['POST'])
@@ -3662,6 +3712,9 @@ def office_admin_rename_user():
         old_username = user[0]
         if new_username == old_username:
             return jsonify({'success': True, 'message': 'Username unchanged'})
+        locked = _hr_login_locked(old_username) or _hr_login_locked(new_username)
+        if locked:
+            return jsonify({'success': False, 'error': locked})
         # Login matches usernames ignoring case, so two can't differ only by case.
         c.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?) AND id != ?",
                   (new_username, data.get('user_id')))
@@ -3672,6 +3725,11 @@ def office_admin_rename_user():
         for table, column in USERNAME_COLUMNS:
             if table in tables:
                 c.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?", (new_username, old_username))
+        # HR stores usernames in lower case.
+        for table in ('hr_employees', 'hr_admins'):
+            if table in tables:
+                c.execute(f"UPDATE OR REPLACE {table} SET username = ? WHERE LOWER(username) = ?",
+                          (new_username.lower(), old_username.lower()))
         conn.commit()
     finally:
         conn.close()
@@ -4858,6 +4916,16 @@ def login_with_token(token):
     """Login using a session token from URL"""
     if token in active_sessions:
         user_data = active_sessions[token]
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        try:
+            on = conn.execute("SELECT 1 FROM users WHERE username=? AND COALESCE(login_disabled, 0)=0",
+                              (user_data['username'],)).fetchone()
+        finally:
+            conn.close()
+        if not on:
+            active_sessions.pop(token, None)
+            flash('Invalid or expired session')
+            return redirect(url_for('login'))
         session['session_id'] = token
         session['username'] = user_data['username']
         session['role'] = user_data['role']
@@ -5198,6 +5266,8 @@ def add_tech():
 
         if len(password) < 6:
             return jsonify({'success': False, 'error': 'Password must be at least 6 characters'})
+        if (locked := _hr_login_locked(username)):
+            return jsonify({'success': False, 'error': locked})
 
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -5238,6 +5308,9 @@ def delete_tech():
 
         if not user_info:
             return jsonify({'success': False, 'error': 'Technician not found'})
+        if (locked := _hr_login_locked(user_info[0])):
+            conn.close()
+            return jsonify({'success': False, 'error': locked})
 
         # Delete the user account (POs will remain for historical reference)
         c.execute("DELETE FROM users WHERE id=?", (user_id,))
@@ -15482,6 +15555,13 @@ def admin_edit_user(user_id):
         email = request.form['email'].strip()
         full_name = request.form['full_name'].strip()
 
+        current = c.execute("SELECT username FROM users WHERE id=?", (user_id,)).fetchone()
+        locked = _hr_login_locked(current[0] if current else '') or _hr_login_locked(username)
+        if locked:
+            conn.close()
+            flash(f'✗ {locked}')
+            return redirect(url_for('admin_users'))
+
         try:
             # Update user (only update password if provided)
             if password:
@@ -15539,6 +15619,10 @@ def admin_delete_user(user_id):
             flash('⚠ You cannot delete your own account!')
             conn.close()
             return redirect(url_for('admin_users'))
+        if (locked := _hr_login_locked(username)):
+            conn.close()
+            flash(f'✗ {locked}')
+            return redirect(url_for('admin_users'))
 
         c.execute("DELETE FROM users WHERE id=?", (user_id,))
         conn.commit()
@@ -15564,6 +15648,9 @@ def admin_create_user():
         role = request.form['role']
         email = request.form['email'].strip()
         full_name = request.form['full_name'].strip()
+        if (locked := _hr_login_locked(username)):
+            flash(f'✗ {locked}')
+            return redirect(url_for('admin_users'))
 
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -39724,7 +39811,7 @@ init_quotes(app, csrf, DB_PATH, data_dir=DATA_DIR, secret_key=app.secret_key, we
 
 # HR (employee records, time off, documents, onboarding, requests) lives in hr.py + hr_page.py.
 # Every staff login gets the employee side; HR admins also get the admin side. See HR_README.md.
-from hr import init_hr, hr_allowed, hr_admin
+from hr import init_hr, hr_allowed, hr_admin, is_hr_admin_username
 
 
 def _hr_create_login(username, full_name, email_addr, role, tech_type):
@@ -39763,13 +39850,14 @@ def _hr_send_setup_link(username):
 
 
 def _hr_disable_login(username):
-    """Someone left: their password stops working and every device they're signed in on is signed out."""
+    """Someone left: no sign-in, no password reset, and every device they're signed in on is signed out."""
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
         row = conn.execute("SELECT id FROM users WHERE LOWER(username)=?", (username.lower(),)).fetchone()
         if not row:
             return True, 'They had no login.'
-        conn.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(secrets.token_urlsafe(32)), row[0]))
+        conn.execute("UPDATE users SET login_disabled=1, password=? WHERE id=?",
+                     (generate_password_hash(secrets.token_urlsafe(32)), row[0]))
         conn.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (row[0],))
         conn.commit()
     finally:
@@ -39780,9 +39868,24 @@ def _hr_disable_login(username):
     return True, 'Their login no longer works.'
 
 
+def _hr_enable_login(username):
+    """Rehired: the login works again once they choose a new password. True if it had been turned off."""
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        n = conn.execute("UPDATE users SET login_disabled=0 WHERE LOWER(username)=? AND login_disabled=1",
+                         (username.lower(),)).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    if n:
+        log_activity(session.get('username', 'hr'), 'ENABLE_USER', 'user', None, f'Login {username} turned on from HR')
+    return bool(n)
+
+
 init_hr(app, csrf, DB_PATH, data_dir=DATA_DIR, website_url=OFFICE_APP_URL,
         notify=lambda to, subject, body: send_app_email(to, subject, body),
-        create_login=_hr_create_login, send_setup_link=_hr_send_setup_link, disable_login=_hr_disable_login)
+        create_login=_hr_create_login, send_setup_link=_hr_send_setup_link, disable_login=_hr_disable_login,
+        enable_login=_hr_enable_login)
 
 # Off-site backups (database every few minutes + uploaded files) live in backups.py.
 # Same people as full backup downloads: office, and only Cash Flow users once that list is set.
