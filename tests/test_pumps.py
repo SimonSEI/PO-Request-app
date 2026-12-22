@@ -2174,6 +2174,35 @@ class PumpsTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
+    def test_visit_dates_are_read_from_jobber(self):
+        # Jobber's own answer, not a stand-in for the function: the dates were read under the wrong name (Dec 2026).
+        saved = (P.jobber_status, P.accounts, P._gql_tolerant)
+        down = []
+
+        def gql(make, spec, variables, required=()):
+            if variables['id'] in down:
+                raise P.JobberError('maintenance')
+            return {'job': {'visits': {'nodes': [{'id': 'V0', 'startAt': '2026-11-20T14:00:00Z'},
+                                                 {'id': 'V1', 'startAt': '2026-12-25T14:00:00Z'}]}}}, spec
+        P.jobber_status = lambda: {'connected': True}
+        P.accounts = lambda conn: [{'name': 'Visitlater Run', 'pump': {'jobber_job_id': 'J-VD1'}}]
+        P._gql_tolerant = gql
+        conn = P._conn()
+        month, key = date(2026, 12, 1), 'maint_visit_dates:2026-12'
+        try:
+            P._state_set(key, {}, conn=conn)
+            want = {'Visitlater Run': '2026-12-25'}
+            self.assertEqual(P.maint_visit_dates(conn, month, date(2026, 12, 21)), want)
+            # Jobber down the next day: the last known date is kept, and the failed read isn't saved as the day's answer.
+            down.append('J-VD1')
+            self.assertEqual(P.maint_visit_dates(conn, month, date(2026, 12, 22)), want)
+            self.assertEqual(P._state_get(key, conn=conn)['day'], '')
+        finally:
+            P.jobber_status, P.accounts, P._gql_tolerant = saved
+            P._state_set(key, {}, conn=conn)
+            conn.commit()
+            conn.close()
+
     def test_scada_last_renewal_is_the_real_issue_date(self):
         conn = P._conn()
         try:

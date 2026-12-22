@@ -19426,7 +19426,7 @@ def maint_visit_dates(conn, month_date, today=None):
         return cached.get('dates') or {}
     if not jobber_status()['connected']:
         return cached.get('dates') or {}
-    dates = {}
+    dates, failed = {}, False
     for a in accounts(conn):
         job_id = (a.get('pump') or {}).get('jobber_job_id')
         if not job_id:
@@ -19434,11 +19434,15 @@ def maint_visit_dates(conn, month_date, today=None):
         try:
             visits = job_visits(job_id)
         except JobberError:
+            # Not read this time: its last known date still counts, and it's tried again on the next check.
+            failed = True
+            if (cached.get('dates') or {}).get(a['name']):
+                dates[a['name']] = cached['dates'][a['name']]
             continue
-        days = sorted((v.get('startAt') or '')[:10] for v in visits if (v.get('startAt') or '')[:7] == ym)
+        days = sorted(v['date'] for v in visits if (v.get('date') or '')[:7] == ym)
         if days:
             dates[a['name']] = days[0]
-    _state_set(key, {'day': today.isoformat(), 'dates': dates}, conn=conn)
+    _state_set(key, {'day': '' if failed else today.isoformat(), 'dates': dates}, conn=conn)
     return dates
 
 
