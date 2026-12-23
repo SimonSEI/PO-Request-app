@@ -15,6 +15,7 @@ Who is an HR admin (see hr_admin()):
   * usernames in the HR_ADMINS Railway variable (comma-separated);
   * usernames added on the admin side (Settings -> HR admins).
 Nobody else, whatever their role: while neither list names anyone, nobody has the admin side.
+Technicians have no HR at all until HR_TECHS=true is set, unless they are an HR admin.
 Property-manager logins never see HR.
 
 Code: this file + hr_page.py (the page). Hooked into app.py with init_hr(...). Tables are in
@@ -42,6 +43,9 @@ _cfg = {}
 STAFF_ROLES = ('office', 'admin', 'technician')
 LOGIN_ROLES = ('technician', 'office')         # what HR may create; never a full 'admin' login
 HR_ADMINS_ENV = {u.strip().lower() for u in os.environ.get('HR_ADMINS', '').split(',') if u.strip()}
+
+# Technicians have no HR yet. Set HR_TECHS=true on Railway to open the employee side to them.
+TECHS_ALLOWED = os.environ.get('HR_TECHS', '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 LEAVE_TYPES = ['Vacation', 'Sick', 'Personal', 'Bereavement', 'Jury duty', 'Unpaid']
 PTO_TYPES = ('Vacation', 'Personal')          # come out of the PTO balance
@@ -194,7 +198,38 @@ def _listed_admins(c=None):
 
 
 def hr_allowed():
-    return 'username' in session and session.get('role') in STAFF_ROLES
+    if 'username' not in session or session.get('role') not in STAFF_ROLES:
+        return False
+    return session['role'] != 'technician' or TECHS_ALLOWED or is_hr_admin_username(session['username'])
+
+
+def _no_page():
+    """Where /hr sends people it isn't for. Signed-in ones go to the dashboard: /login would send them back here."""
+    return redirect('/dashboard' if 'username' in session else '/login?next=/hr')
+
+
+def _no_api():
+    if 'username' in session:
+        return _bad('HR is not open to your login.', 403)
+    return _bad('Please sign in again.', 401)
+
+
+def _closed_emails():
+    """Addresses of technicians who can't open HR, so HR emails don't send them to a page they can't use."""
+    if TECHS_ALLOWED:
+        return set()
+    c = _conn()
+    try:
+        listed = _listed_admins(c)
+        rows = c.execute("""SELECT u.username, u.role, u.email, e.email AS hr_email FROM users u
+                            LEFT JOIN hr_employees e ON LOWER(e.username)=LOWER(u.username)""").fetchall()
+    finally:
+        c.close()
+    shut, open_ = set(), set()
+    for r in rows:
+        closed = r['role'] == 'technician' and (r['username'] or '').lower() not in listed
+        (shut if closed else open_).update(x.strip().lower() for x in (r['email'], r['hr_email']) if x)
+    return shut - open_
 
 
 def is_hr_admin_username(username):
@@ -223,7 +258,8 @@ def _notify(to, subject, body):
     fn = _cfg.get('notify')
     if not fn or not to:
         return
-    recipients = [to] if isinstance(to, str) else list(to)
+    closed = _closed_emails()
+    recipients = [r for r in ([to] if isinstance(to, str) else to) if r.strip().lower() not in closed]
     html = ('<html><body style="font-family:Arial,sans-serif;color:#0F172A;padding:16px">'
             '<div style="max-width:600px;margin:0 auto;background:#F8FAFC;padding:24px;border-radius:10px">'
             f'<h2 style="color:#1E3A8A;margin-top:0">{_esc(subject)}</h2>{body}'
@@ -253,7 +289,7 @@ def _bad(msg, code=400):
 
 def _need_login():
     if not hr_allowed():
-        return jsonify({'success': False, 'error': 'Please sign in again.'}), 401
+        return _no_api()
     return None
 
 
@@ -421,7 +457,7 @@ def _add_checklist(c, emp_id, kind):
 @bp.route('/hr')
 def page():
     if not hr_allowed():
-        return redirect('/login?next=/hr')
+        return _no_page()
     from hr_page import HR_TEMPLATE
     return render_template_string(HR_TEMPLATE, is_admin=hr_admin(), full_name=session.get('full_name') or
                                   session['username'], username=session['username'],
@@ -655,7 +691,7 @@ def api_directory():
 @bp.route('/hr/files/<int:doc_id>')
 def download(doc_id):
     if not hr_allowed():
-        return redirect('/login?next=/hr')
+        return _no_page()
     c = _conn()
     try:
         doc = c.execute("SELECT * FROM hr_documents WHERE id=?", (doc_id,)).fetchone()
@@ -678,7 +714,7 @@ def download(doc_id):
 
 def _admin_guard():
     if not hr_allowed():
-        return jsonify({'success': False, 'error': 'Please sign in again.'}), 401
+        return _no_api()
     if not hr_admin():
         return _deny()
     return None

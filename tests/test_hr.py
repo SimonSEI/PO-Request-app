@@ -70,6 +70,9 @@ class Base(unittest.TestCase):
                                        lambda to, subj, body: self.sent.append((to, subj, body)) or (True, ''))
         self._mail.start()
         self.addCleanup(self._mail.stop)
+        techs = mock.patch.object(H, 'TECHS_ALLOWED', True)      # HrClosedToTechsTest covers the switch being off
+        techs.start()
+        self.addCleanup(techs.stop)
 
     def client(self, username, password='Secret-123', **extra):
         c = A.app.test_client()
@@ -208,12 +211,46 @@ class SignInTest(Base):
         self.assertNotIn('href="/hr"', pm)
 
 
+class HrClosedToTechsTest(Base):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(H, 'TECHS_ALLOWED', False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_techs_have_no_hr_and_office_keeps_it(self):
+        tech = self.client('ramon')
+        dash = tech.get('/dashboard')
+        self.assertEqual(dash.status_code, 200)
+        self.assertNotIn('href="/hr', dash.get_data(as_text=True))
+        for url in ('/hr', '/hr/files/1'):
+            self.assertEqual(tech.get(url).headers['Location'], '/dashboard')       # not /login, which loops
+        for url in ('/hr/api/me', '/hr/api/directory', '/hr/api/admin/overview'):
+            self.assertEqual(tech.get(url).status_code, 403, url)
+        self.assertEqual(tech.post('/hr/api/me/requests', json={'subject': 'Hi', 'body': 'x'}).status_code, 403)
+        for name in ('office2', 'root', 'boss'):
+            self.assertEqual(self.client(name).get('/hr').status_code, 200, name)
+
+    def test_a_tech_named_hr_admin_still_gets_in(self):
+        with mock.patch.object(H, 'HR_ADMINS_ENV', {'ramon'}):
+            self.assertEqual(self.client('ramon').get('/hr/api/admin/overview').status_code, 200)
+
+    def test_hr_emails_skip_techs(self):
+        boss = self.client('boss')
+        boss.post('/hr/api/admin/import-logins', json={})
+        boss.post('/hr/api/admin/announcements', json={'title': 'Hi', 'body': 'All', 'email': True})
+        to = {m[0] for m in self.sent}
+        self.assertIn('olga@example.com', to)
+        self.assertNotIn('ramon@example.com', to)
+
+
 class HrAccessTest(Base):
     def test_who_sees_what(self):
         self.assertEqual(A.app.test_client().get('/hr').headers['Location'], '/login?next=/hr')
         pm = self.client('pm1')
         self.assertEqual(pm.get('/hr').status_code, 302)
-        self.assertEqual(pm.get('/hr/api/me').status_code, 401)
+        self.assertEqual(pm.get('/hr').headers['Location'], '/dashboard')
+        self.assertEqual(pm.get('/hr/api/me').status_code, 403)
         tech = self.client('ramon')
         self.assertEqual(tech.get('/hr').status_code, 200)
         self.assertNotIn('id="sw-admin"', tech.get('/hr').get_data(as_text=True))
