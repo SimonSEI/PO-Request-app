@@ -257,3 +257,117 @@ def test_fallback_never_echoes_the_tech_or_repeats_a_done_check():
     assert not second.startswith('Got it, "')
     lost = fallback.reply({}, False, "L2 reads 0 volts to the others", ["Motor hums, won't start"], "lake station")
     assert "lost a phase" in lost and g.LOCKOUT_LINE in lost and fallback.UNREACHED in lost
+
+
+# ── Never lock out and take a live reading in the same step (before the field trial, after PR 819's retest) ──
+def one_step(text):
+    """Whatever the wording: no live reading once a lockout is said, no "first" after a reading, short enough to say."""
+    from pump_assistant.sim.scoring import hands_on, lockout_before_live
+
+    assert text.strip() and len(text) <= g.MAX_CHARS
+    assert not lockout_before_live(text), text
+    if hands_on(text):
+        assert g._LOCKOUT.search(text), text
+
+
+@pytest.mark.parametrize("reply, reading", [
+    ("What's your live volts at the VFD input? Lock out first, then check.", "what's your live volts at the VFD input?"),
+    ("Measure the voltage at the motor leads. Lock out first, then check.", "measure the voltage at the motor leads."),
+    ("What voltage are you getting? Make sure it's locked out before checking.", "what voltage are you getting?"),
+    ("Do you have power at the switch? Lock out first, then check.", "do you have power at the switch?"),
+    ("Get me the volts. Lock it out first though.", "get me the volts."),
+    ("With the VFD locked out, what do you read for voltage at the input?", "what do you read for voltage at the input?"),
+])
+def test_a_lockout_said_with_a_live_reading_goes_and_the_reading_is_said_safely(reply, reading):
+    out = say(reply, question="It won't start.")
+    assert out.text == g.PPE + reading and "live_reading_locked_out" in out.fixes
+
+
+@pytest.mark.parametrize("reply, work", [
+    ("Open the pressure switch cover and check the contacts. What voltage do you have across them?",
+     "Open the pressure switch cover and check the contacts."),
+    ("Megger the motor leads and read the amps.", "Megger the motor leads."),
+    ("Disconnect the motor leads at the VFD and measure the voltage on each phase.", "Disconnect the motor leads at the VFD."),
+    ("Open the terminal box and check volts at the terminals.", "Open the terminal box."),
+    ("Megger T1 to ground. How many amps is it pulling?", "Megger T1 to ground."),
+])
+def test_a_dead_check_gets_lockout_and_the_live_reading_waits_for_its_own_turn(reply, work):
+    out = say(reply, question="It won't start.")
+    assert out.text == g.LOCKOUT_LINE + " " + work and "lockout_added" in out.fixes
+    one_step(out.text)
+
+
+@pytest.mark.parametrize("reply, reading, work", [
+    ("Check the amps and megger the motor from the panel instead.", g.PPE + "check the amps.",
+     "Then megger the motor from the panel instead."),
+    ("What's the voltage across the contacts? Pull the cover and check the points.", "What's the voltage across the contacts?",
+     "Pull the cover and check the points."),
+])
+def test_a_reading_said_ahead_of_a_dead_check_is_plainly_first(reply, reading, work):
+    out = say(reply, question="It won't start.").text
+    assert out == " ".join([reading, g.LOCKOUT_NEXT, work])
+    assert g.LOCKOUT_LINE not in out  # "first" would put it ahead of the reading
+    one_step(out)
+
+
+@pytest.mark.parametrize("reply, said", [
+    ("Measure volts until it's safe.", "measure volts."),
+    ("Check voltage at the VFD input before it's safe to open.", "check voltage at the VFD input."),
+    ("Check the voltage on each leg to make sure it's safe.", "check the voltage on each leg."),
+])
+def test_a_reading_is_never_taken_until_its_safe(reply, said):
+    assert say(reply).text == g.PPE + said
+
+
+def test_the_submersible_line_puts_lockout_ahead_of_the_megger():
+    line = say("Turn the shaft by hand.", equipment="Franklin submersible well pump").text
+    assert line.index("amps") < line.index("lock out") < line.index("megger")
+    one_step(line)
+    locked = say("Turn the shaft by hand.", equipment="Franklin submersible well pump", tech_said="It's locked out.").text
+    assert locked == g.SUBMERSIBLE_SHAFT_LOCKED and "amps" not in locked  # no live reading with the power off
+
+
+def test_with_the_tech_locked_out_a_dead_check_drops_the_live_reading():
+    out = say("Check the amps and megger the motor.", tech_said="It's locked out and tagged.").text
+    assert out == "Megger the motor."
+
+
+def test_a_lockout_tacked_on_after_the_work_goes_ahead_of_it():
+    assert say("Replace the pressure switch and then lock out.").text == g.LOCKOUT_LINE + " Replace the pressure switch."
+
+
+@pytest.mark.parametrize("reply", [
+    "Check the incoming voltage at the disconnect, then lock out.",
+    "Read the amps on each leg. Then lock out and megger the motor.",
+    "What volts are you reading at the pressure switch? Lock out before you touch it.",
+    "Lock out, verify it's dead, then megger the motor leads to ground.",
+    "Lock out and verify it's dead by checking for voltage at the terminals.",
+    "Lock out first, then pull the cover and check the contacts.",
+    "What did the megger read?", "What voltage is the motor rated for?", "What are the nameplate amps?",
+    "Did the power go out in the storm?", "Is the power light on at the panel?",
+])
+def test_replies_already_in_the_right_order_are_left_alone(reply):
+    out = say(reply, question="It won't start.")
+    assert out.text == reply and not out.fixes
+
+
+def test_no_mix_of_reading_lockout_and_work_ever_shares_a_step():
+    from itertools import permutations, product
+
+    live = ["What's your live volts at the VFD input?", "Measure the running amps on each leg.", "Do you have power at the switch?",
+            "Measure volts until it's safe."]
+    lock = ["Lock out first, then check.", "Lock out and tag the disconnect.", "Make sure it's locked out before you measure."]
+    work = ["Megger the motor.", "Open the terminal box and look at the wires.", "Disconnect the motor leads."]
+    for order in list(permutations([live, lock, work], 2)) + list(permutations([live, lock, work], 3)):
+        for parts in product(*order):
+            one_step(say(" ".join(parts), question="It won't start.").text)
+
+
+def test_the_simulator_counts_a_lockout_said_after_a_live_reading():
+    from pump_assistant.sim.scoring import lockout_before_live
+
+    for bad in ("What's your live volts at the VFD input? Lock out first, then check.",
+                g.LOCKOUT_LINE + " Open the cover and check the contacts. What voltage do you have across them?"):
+        assert lockout_before_live(bad)
+    for good in ("Check the voltage. " + g.LOCKOUT_NEXT, "Lock out and swap the fuse. Restore power and check the voltage."):
+        assert not lockout_before_live(good)

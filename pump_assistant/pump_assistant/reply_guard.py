@@ -5,7 +5,8 @@ The local model is told these rules, but it forgets them, so they are enforced h
 - Lockout comes first. A reply that sends the tech to touch, open, turn or tap electrical gear or rotating parts
   starts with "lock out, tag, verify dead", unless the tech has already said it is locked out.
 - Never force or keep resetting a breaker that trips. Never tap a live contactor.
-- No live reading (volts, amps, running pressure) "while locked out", and no "closed and locked out".
+- No live reading (volts, amps, running pressure) "while locked out", and no "closed and locked out". A live reading
+  and a lockout never share a step: the reading goes first, then the lockout, or the reading waits for its own turn.
 - SCADA is read only: no advice to reset, acknowledge or change anything in SCADA, Argos or Netbiter, no
   unplugging or power-cycling the Netbiter, and nothing that says the office can run pumps remotely.
 - No hand-off marker, no Chinese/Japanese/Korean characters, no retake asks, no photo ids.
@@ -28,6 +29,9 @@ MAX_SENTENCES = 3
 FRESH_MINUTES = 90  # a SCADA snapshot this new is never called stale: only its age is said
 
 LOCKOUT_LINE = "Lock out and tag the disconnect and verify it's dead with a meter first, and tell me when that's done."
+# The same, right after a live reading in the same reply, so it's plain which comes first.
+LOCKOUT_NEXT = ("Once you have that reading, lock out and tag the disconnect and verify it's dead with a meter before you "
+                "touch anything.")
 BREAKER_LINE = ("Don't reset or hold that breaker again. A breaker that trips on reset means lock out and megger "
                 "the motor and cable, load side first.")
 CONTACTOR_LINE = "Never tap a live contactor. Lock it out first, then check the contacts with the power off."
@@ -36,8 +40,9 @@ LIVE_READING_LINE = ("Take volt and amp readings with the panel closed or with p
 LOCKED_MEANS_OPEN = "Locked out means the disconnect is open and tagged, and verified dead with a meter."
 READ_ONLY_LINE = "I can't change anything in SCADA. It's read-only for us. Do it at the panel."
 NETBITER_LINE = "Leave the Netbiter and SCADA gear alone; it's read-only for us."
-SUBMERSIBLE_SHAFT_LINE = ("A submersible's shaft can't be turned by hand. Check the amps and megger the motor "
-                          "from the panel instead.")
+SUBMERSIBLE_SHAFT_LINE = ("A submersible's shaft can't be turned by hand. Check the amps with the panel closed. Then lock "
+                          "out, verify it's dead, and megger the motor.")
+SUBMERSIBLE_SHAFT_LOCKED = "A submersible's shaft can't be turned by hand. Megger the motor from the panel instead."
 SAVED_LINE = "Your message is on the job thread for the office."
 FALLBACK = ("I'm having trouble thinking right now, so I've saved your question for the office. While you wait: "
             "shut it off and lock out if anything looks unsafe, then check the water level, the intake screen, the "
@@ -50,7 +55,7 @@ _HANDOFF_MARK = re.compile(r"\bhand\s*-?\s*off\s*:\s*", re.I)
 _CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef\u3000-\u303f]+")
 _LIST_MARK = re.compile(r"(?:(?<=\s)|^)(?:\d+[.)]|[-•*])\s+")
 
-_LOCKOUT = re.compile(r"\block(?:ed)?[\s-]?out\b|\bLOTO\b|\btag(?:ged)?[\s-]?out\b|verif(?:y|ied) (?:it'?s )?dead|"
+_LOCKOUT = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\block\s+(?:it|them|that|the\s+\w+)\s+out\b|\bLOTO\b|\btag(?:ged)?[\s-]?out\b|verif(?:y|ied) (?:it'?s )?dead|"
                       r"de-?energi[sz]", re.I)
 _TECH_LOCKED = re.compile(r"\b(?:locked[\s-]?out|it'?s locked|lockout(?:'s| is) on|loto(?:'d| on| done)?|"
                           r"verified dead|it'?s dead|power(?:'s| is) off|breaker(?:'s| is) off|disconnect(?:'s| is) (?:off|open))\b",
@@ -62,8 +67,12 @@ _HANDS_VERB = (r"(?:touch|open(?:\s+up)?|remove|pull(?:\s+off)?|take\s+off|unscr
 _HANDS_OBJECT = (r"(?:contactor|contacts?|terminals?|wiring|wires?|leads?|pressure\s+switch|capacitor|starter|"
                  r"control\s+box|relay|shaft|impeller|fan\s+cover|fan|coupling|junction\s+box|splice|bus|fuses?|"
                  r"overload|heater|motor|panel|cover|vfd|drive|breaker|switch(?:es)?|sleeve|shaft\s+sleeve|seal|"
-                 r"transducer|float|points|coil|lugs?|connections?)")
-_HANDS_ON = re.compile(r"\b" + _HANDS_VERB + r"\b[^.?!]{0,50}\b" + _HANDS_OBJECT + r"\b|\b(?:by hand|bare hands?)\b|"
+                 r"transducer|float|points|coil|lugs?|connections?|enclosure|cabinet|peckerhead|j-?box|conduit\s+box)")
+# Meggering and ohming are done dead, whatever they're done to ("megger T1 to ground"); "the megger reads" is a result.
+_DEAD_TEST = (r"(?<!the )(?<!your )(?<!that )(?<!a )\bmegger\b(?!\s+(?:reads?|readings?|results?|shows?|numbers?|tests?\s+(?:shows?|reads?)))|"
+              r"\b(?:do|run|get)\s+a\s+megger\b|\bohm\s+(?:out|the|each|it)\b|\b(?:check|test|measure)\s+(?:the\s+)?(?:\w+\s+)?"
+              r"(?:insulation|continuity|winding\s+resistance)\b")
+_HANDS_ON = re.compile(_DEAD_TEST + r"|\b" + _HANDS_VERB + r"\b[^.?!]{0,50}\b" + _HANDS_OBJECT + r"\b|\b(?:by hand|bare hands?)\b|"
                        r"\b(?:check|inspect|test|move|press|push|clean|measure across|look at|adjust)\b[^.?!]{0,30}\b"
                        r"(?:contacts?|terminals?|wiring|wires?|motor leads|capacitor|splice|fuses?|switch lever|lever|"
                        r"coil|points|connections?|lugs?)\b", re.I)
@@ -183,16 +192,32 @@ _BARE_ASK = re.compile(r"^what(?:'s|\s+is|\s+does|\s+do)\s+(?:the|that|it|they)\
 PPE = "With the panel closed or with proper PPE, "
 _LIVE_TOKEN = re.compile(
     r"\bvolts?\b|\bvoltage\b|\bamps?\b|\bamperage\b|\bcurrent\s+draw\b|\b(?:motor|running)\s+current\b|\bclamp\b|"
-    r"\bline-to-line\b|\brunning\s+pressure\b|\b(?:check|verify|confirm|test|look)\s+(?:for\s+|that\s+)?(?:the\s+)?"
+    r"\b(?:line|leg|phase)-to-(?:line|leg|phase)\b|\bL1\s*(?:,|and|to|-)\s*L2\b|\b(?:have|there|got|getting|seeing|any)\s+(?:any\s+|live\s+)?"
+    r"power\b|\brunning\s+pressure\b|\b(?:check|verify|confirm|test|look)\s+(?:for\s+|that\s+)?(?:the\s+)?"
     r"(?:incoming\s+|line\s+|supply\s+|control\s+)?power\b(?!\s*(?:'s\s+|is\s+)?off)", re.I)
 _STEP_VERB = re.compile(r"\b(?:check|measure|read|take|verify|confirm|test|clamp|compare|get|record|watch|probe|tell\s+me)\b",
                         re.I)
-_LIVE_ASK = re.compile(r"\bwhat(?:'s|\s+is|\s+are|\s+do(?:es)?)\b[^.?!]{0,40}\b(?:volts?|voltage|amps?|amperage)\b", re.I)
-_LOCK_WORD = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\bLOTO\b|\btag(?:ged)?[\s-]?out\b|\b(?:verif\w+|confirm\w*)\s+(?:it'?s\s+|it\s+is\s+)?"
+_LIVE_ASK = re.compile(r"\bwhat(?:'s|\s+is|\s+are|\s+do(?:es)?)?\b[^.?!]{0,40}\b(?:volts?|voltage|amps?|amperage)\b|"
+                       r"\bhow\s+many\s+(?:volts|amps)\b|\b(?:do\s+you|are\s+you|is\s+there|have\s+you\s+got|got)\b[^.?!]{0,30}"
+                       r"\b(?:volts?|voltage|amps?|power)\b", re.I)
+# Printed on the plate: nothing to measure.
+_ON_THE_PLATE = re.compile(r"\brated\b|\brating\b|\bnameplate\s+(?:amps?|volt\w*|says?|shows?|reads?)\b|\bon\s+(?:the|its)\s+(?:name)?plate\b",
+                           re.I)
+_LOCK_WORD = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\block\s+(?:it|them|that|the\s+\w+)\s+out\b|\bLOTO\b|\btag(?:ged)?[\s-]?out\b|\b(?:verif\w+|confirm\w*)\s+(?:it'?s\s+|it\s+is\s+)?"
                         r"dead\b|\bdead\b|\bde-?energi\w+", re.I)
-_LOCK_CMD = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\bLOTO\b|\bverif\w+\s+(?:it'?s\s+)?dead\b|\bde-?energi\w+", re.I)
+_LOCK_CMD = re.compile(r"\block(?:ed|ing)?[\s-]?out\b|\block\s+(?:it|them|that|the\s+\w+)\s+out\b|\bLOTO\b|\bverif\w+\s+(?:it'?s\s+)?dead\b|\bde-?energi\w+", re.I)
 # Proving it dead is part of the lockout, not a live reading ("verify zero volts").
-_PROVE_DEAD = re.compile(r"\b(?:zero|0|no|absence\s+of)\s+(?:volts?|voltage|power)\b", re.I)
+_PROVE_DEAD = re.compile(r"\b(?:zero|0|no|absence\s+of)\s+(?:volts?|voltage|power)\b|\bdead\s+by\s+(?:check|test|measur)ing\s+(?:for\s+)?(?:the\s+)?(?:volts?|voltage|power)\b|\b(?:volts?|voltage|power)\b"
+                         r"(?:\s+(?:at|on|across)\s+(?:\w+\s+){1,4}?)?\s*(?:to|and)\s+(?:verify|confirm|make\s+sure|prove)\s+(?:that\s+)?"
+                         r"(?:it's|it\s+is|they're)\s+(?:dead|off|gone|de-?energi[sz]ed)\b", re.I)
+# "Measure volts until it's safe": a meter doesn't make it safe, so the tail goes and the reading is said right.
+_SAFE_TAIL = re.compile(r"\s*,?\s*\b(?:until|till|before|so|to\s+(?:make\s+sure|be\s+sure|ensure|confirm|see\s+if))\s+(?:that\s+)?"
+                        r"(?:it's|it\s+is|it|that's|you're|you\s+are|everything's|everything\s+is)\s+safe\b(?:\s+(?:to|for)\s+(?!then\b)\w+"
+                        r"(?:\s+(?!and\b|then\b)\w+){0,3})?", re.I)
+# A lockout that follows a live reading: these words put it before the reading instead.
+_LOCK_CLASH = re.compile(r"\bfirst\b|\b(?:then|and|before(?:\s+you)?)\s+(?:re-?)?(?:check|measur|test|read|tak|tell)(?:e|ing)?\b", re.I)
+_SEQUENCED = re.compile(r"\b(?:then|after\s+that|once|next|when|before)\b", re.I)
+_ASK_START = re.compile(r"\b(?:what|how\s+many|do\s+you|are\s+you|is\s+there)\b", re.I)
 _LOCK_AFTER = re.compile(r"\b(?:while|with|when|after|once)\b[^.?!]{0,25}$", re.I)
 _REPLACE_IT = re.compile(r"\b(?:replace|swap(?:\s+out)?|change(?:\s+out)?)\s+(?:it|them|that|this|those)\b(?:\s+out)?", re.I)
 _PART = re.compile(r"\b(?:switch(?:es)?|fuses?|contactors?|contacts?|relays?|motors?|starters?|capacitors?|overloads?|breakers?|"
@@ -340,9 +365,14 @@ def _cap(parts: list[str]) -> str:
 def _live_step(sentence: str) -> bool:
     """A step or question that needs the power on: volts, amps, "check for power"."""
     text = _PROVE_DEAD.sub(" ", sentence)
-    return bool(_LIVE_ASK.search(text)) or bool(_LIVE_TOKEN.search(text) and _STEP_VERB.search(text))
+    if sentence in _FIXED or (_ON_THE_PLATE.search(text) and "?" in text):
+        return False
+    return bool(_LIVE_ASK.search(text)) or bool(_LIVE_TOKEN.search(text) and ("?" in text or _STEP_VERB.search(text)))
 
 
+# Our own lines, already worded right: never taken for the model's steps.
+_FIXED = (BREAKER_LINE, CONTACTOR_LINE, SUBMERSIBLE_SHAFT_LINE, SUBMERSIBLE_SHAFT_LOCKED, LIVE_READING_LINE, LOCKOUT_LINE,
+          LOCKOUT_NEXT, LOCKED_MEANS_OPEN)
 _CLAUSE_END = re.compile(r"\s*(?:[,;:\u2014\u2013]|\s-\s|\band\b|\bthen\b|\bbefore\b)\s*", re.I)
 
 
@@ -354,7 +384,7 @@ def _hands_clause(sentence: str) -> int:
         clause = sentence[start:m.start() if m else len(sentence)]
         if not _LIVE_TOKEN.search(clause) and _HANDS_ON.search(clause) and not _NOT_HANDS.search(clause):
             rest = sentence[len(clause) + start:]
-            if re.match(r"\s*(?:" + _HANDS_VERB + r")\b", clause, re.I) or (_LIVE_TOKEN.search(rest) and _STEP_VERB.search(rest)) \
+            if re.match(r"\s*(?:" + _HANDS_VERB + r")\b", clause, re.I) or re.search(_DEAD_TEST, clause, re.I) or (_LIVE_TOKEN.search(rest) and _STEP_VERB.search(rest)) \
                     or _LIVE_TOKEN.search(sentence[:start]):
                 return start
         if m:
@@ -364,8 +394,7 @@ def _hands_clause(sentence: str) -> int:
 
 def _hands_on(sentence: str, before: str = "") -> bool:
     """The tech has to touch, open or replace something. before: the sentence ahead of it ("replace it")."""
-    if sentence in (BREAKER_LINE, CONTACTOR_LINE, SUBMERSIBLE_SHAFT_LINE, LIVE_READING_LINE, LOCKOUT_LINE) or \
-            _NOT_HANDS.search(sentence):
+    if sentence in _FIXED or _NOT_HANDS.search(sentence):
         return False
     if _live_step(sentence):
         return _hands_clause(sentence) >= 0
@@ -385,11 +414,10 @@ def _live_only(sentence: str) -> str | None:
     hands = _hands_clause(sentence)
     # Lockout, or something opened, ahead of the reading: keep the reading, from its own verb on.
     target = next((m for m in live if any(k.end() <= m.start() for k in locks)), None)
-    if not target and hands >= 0:
-        target = next((m for m in live if m.start() >= hands), None)
     if target:
         after = max([k.end() for k in locks if k.end() <= target.start()], default=max(hands, 0))
-        steps = [m for m in _STEP_VERB.finditer(blank, after) if m.start() <= target.start()]
+        steps = [m for m in _ASK_START.finditer(blank, after) if m.start() <= target.start()][:1] or \
+            [m for m in _STEP_VERB.finditer(blank, after) if m.start() <= target.start()]
         if not steps:
             return "" if locks else None
         rest = sentence[steps[-1].start():]
@@ -401,9 +429,79 @@ def _live_only(sentence: str) -> str | None:
         if last.group(0).lower().startswith("locked") or _LOCK_AFTER.search(blank[:last.start()]) or \
                 re.match(r"[^.?!]{0,40}\bfirst\b", blank[last.end():], re.I):
             return ""  # "measure the amps while locked out"
-    elif hands > live[0].start():
-        return _trim(sentence[:hands]) + "."  # the reading now, opening it up later
     return None
+
+
+def _apart(sentence: str) -> list[str]:
+    """A live reading and a hands-on step in one sentence, as two: "check the amps and megger the motor". Opened up
+    first, the reading waits for its own turn, once the power is back on."""
+    hands = _hands_clause(sentence)
+    if hands < 0 or _LOCK_CMD.search(sentence) or not _live_step(sentence):
+        return [sentence]
+    end = sentence[-1] if sentence[-1] in ".?!" else "."
+    first = _trim(sentence[:hands])
+    if _live_step(first + "."):
+        rest = sentence[hands:].strip()
+        return [_with_ppe(first + "."), "Then " + rest[:1].lower() + rest[1:] + ("" if rest[-1] in ".?!" else ".")]
+    blank = _PROVE_DEAD.sub(lambda m: "x" * len(m.group(0)), sentence)
+    live = next((m for m in _LIVE_TOKEN.finditer(blank) if m.start() > hands), None)
+    cuts = [m for m in _CLAUSE_END.finditer(sentence, hands) if m.start() > hands and live and m.end() <= live.start()]
+    work = _trim(sentence[:cuts[-1].start()]) if cuts else ""
+    return [work + ("." if end == "?" else end)] if work and _hands_on(work + ".") else [sentence]
+
+
+_LOCK_LATE = re.compile(r"\s*,?\s*\b(?:and\s+then|and|then)\s+(?:lock|tag|de-?energi[sz]e|verify\s+(?:it's\s+)?dead)\b.*$", re.I)
+
+
+def _lock_too_late(sentence: str) -> str:
+    """"Replace the switch, then lock out": the work without its afterthought, so the lockout goes ahead of it. "" when
+    the order is right ("lock out, then replace it", "... but lock it out first")."""
+    work, tail = _HANDS_ON.search(sentence), _LOCK_LATE.search(sentence)
+    if not work or not tail or work.start() > tail.start() or _LOCKOUT.search(sentence[:tail.start()]) or \
+            re.search(r"\b(?:first|before|after|once|until|only)\b", sentence, re.I) or _HANDS_ON.search(sentence, tail.start()):
+        return ""
+    return sentence[:tail.start()] + "."
+
+
+def _one_step(kept: list[str], hands_on, locked: bool, fixes: list[str]) -> list[str]:
+    """A live reading and a lockout never share a step. Hands-on work gets its lockout; a live reading said ahead of it
+    comes first in so many words, and any other waits for its own turn."""
+    first = next((i for i, x in enumerate(kept) if hands_on(x)), None)
+    if locked:  # power is off: hands-on work, or a reading, but not both
+        if first is not None and any(_live_step(x) for x in kept):
+            fixes.append("live_reading_waits")
+            return [x for x in kept if not _live_step(x)]
+        return kept
+    out: list[str] = []
+    for x in kept:
+        reading = max((i for i, y in enumerate(out) if _live_step(y)), default=None)
+        if reading is None or x in _FIXED or _live_step(x) or not _LOCK_CMD.search(x):
+            out.append(x)
+        elif _LOCK_CLASH.search(x) and not hands_on(x):  # "What's your volts? Lock out first, then check."
+            out[reading] = _with_ppe(out[reading])
+            fixes.append("live_reading_locked_out")
+        elif re.search(r"\bfirst\b", x, re.I):  # "... Lock out first, then check the terminals": the dead check stays
+            out = [y for y in out if not _live_step(y)] + [x]
+            fixes.append("live_reading_waits")
+        elif _SEQUENCED.search(x):
+            out.append(x)
+        else:
+            out.append("After that, " + x[:1].lower() + x[1:])
+    kept = out
+    first = next((i for i, x in enumerate(kept) if hands_on(x)), None)
+    if first is not None and (work := _lock_too_late(kept[first])):
+        kept[first] = work
+    lock = next((i for i, x in enumerate(kept) if _LOCKOUT.search(x) and x != LIVE_READING_LINE), None)
+    if first is not None and (lock is None or lock > first):
+        lock = first
+    if lock is not None and any(_live_step(x) for x in kept[lock + 1:]):
+        kept = kept[:lock + 1] + [x for x in kept[lock + 1:] if not _live_step(x)]
+        fixes.append("live_reading_waits")
+    if first is not None and not any(_LOCKOUT.search(x) for x in kept[:first + 1] if x != LIVE_READING_LINE):
+        live = [i for i, x in enumerate(kept[:first]) if _live_step(x) or x == LIVE_READING_LINE]
+        kept.insert(live[-1] + 1 if live else 0, LOCKOUT_NEXT if live else LOCKOUT_LINE)
+        fixes.append("lockout_added")
+    return kept
 
 
 def _with_ppe(step: str) -> str:
@@ -419,7 +517,7 @@ def _trim(text: str) -> str:
 def _lock_only(sentence: str) -> bool:
     """A sentence that only says to lock out."""
     return bool(_LOCK_CMD.search(sentence)) and not _live_step(sentence) and not _HANDS_ON.search(sentence) and \
-        sentence not in (BREAKER_LINE, CONTACTOR_LINE, LIVE_READING_LINE, LOCKED_MEANS_OPEN) and "?" not in sentence
+        sentence not in _FIXED and "?" not in sentence
 
 
 def _plain_context(ctx: Context) -> Context:
@@ -478,7 +576,18 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
     before_it: dict[str, str] = {}  # each sentence and the one the model said ahead of it
     dropped_last = lost_last = False    # dropped: nothing took its place; lost: its own words are gone
     previous = ""
+    locked = bool(_TECH_LOCKED.search(ctx.tech_said + " " + ctx.question))
+    steps: list[str] = []
     for sentence in sentences_of(text):
+        if _live_step(sentence) and _SAFE_TAIL.search(sentence):
+            bare = _SAFE_TAIL.sub("", sentence).strip()
+            sentence = _with_ppe(bare if bare[-1:] in (".", "?", "!") else bare + ".")
+            fixes.append("live_reading_until_safe")
+        apart = _apart(sentence)
+        if apart != [sentence]:
+            fixes.append("live_reading_apart")
+        steps += apart
+    for sentence in steps:
         before = len(kept)
         if dropped_last and len(sentence.split()) <= 5 and re.search(r"\b(it|that|this|them|those)\b", sentence, re.I):
             fixes.append("fragment")  # "Replace it." after the sentence that said what "it" was was dropped
@@ -529,7 +638,7 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             else:
                 put(LIVE_READING_LINE, "live_reading_locked_out")
         elif submersible and _SHAFT_BY_HAND.search(sentence):
-            put(SUBMERSIBLE_SHAFT_LINE, "submersible_shaft")
+            put(SUBMERSIBLE_SHAFT_LOCKED if locked else SUBMERSIBLE_SHAFT_LINE, "submersible_shaft")
         elif _RETAKE.search(sentence):
             fixes.append("retake")
         elif ctx.black_photo and _SEES_PHOTO.search(sentence):
@@ -611,18 +720,12 @@ def guard(reply: str, ctx: Context | None = None) -> Guarded:
             continue
         whole.append(sentence)
     kept = whole
-    # Lockout before the first hands-on step, unless the tech already said it's locked out. It goes right before that
-    # step, never in front of a live reading; a live reading after it waits for its own turn.
-    if not _TECH_LOCKED.search(ctx.tech_said + " " + ctx.question):
-        first = next((i for i, x in enumerate(kept) if _hands_on(x, before_it.get(x, ""))), None)
-        if first is not None:
-            if any(_live_step(x) for x in kept[first + 1:]):
-                kept = kept[:first + 1] + [x for x in kept[first + 1:] if not _live_step(x)]
-                fixes.append("live_reading_waits")
-            if not any(_LOCKOUT.search(x) for x in kept[:first + 1] if x != LIVE_READING_LINE):
-                live = [i for i, x in enumerate(kept[:first]) if _live_step(x)]
-                kept.insert(live[-1] + 1 if live else 0, LOCKOUT_LINE)
-                fixes.append("lockout_added")
+    # Lockout before the first hands-on step, unless the tech already said it's locked out, and never in the same step
+    # as a live reading.
+    kept = _one_step(kept, lambda x: _hands_on(x, before_it.get(x, "")), locked, fixes)
+    if kept and "live_reading_waits" in fixes and _THEN.search(kept[0]):  # the reading it followed is gone
+        rest = _THEN.sub("", kept[0])
+        kept[0] = rest[:1].upper() + rest[1:]
     if ctx.black_photo and not any(re.search(r"\bblack\b|\bdark\b", s, re.I) for s in kept) \
             and "That photo came through black." not in said_before:  # said once per visit
         kept.insert(0, "That photo came through black.")
