@@ -432,7 +432,8 @@ def test_end_of_speech_wait_is_shorter_and_mic_stays_off_across_parts():
     must not send until about 1.3 s of quiet. With AirPods, the mic stays off between sayParts clips."""
     js = open(__file__.replace("tests/test_speech.py", "static/app.js")).read()
     assert "quiet > 1300" in js and "}, 200);" in js
-    assert "setTimeout(() => { if (!finished) r.onend(); }, 350)" in js
+    forced = js[js.index('trace("mic-watchdog", "no end after speech; sending")'):js.index('"stuck: nothing heard')]
+    assert "r.onend();" in forced and "}, 350);" in forced and "r.abort()" in forced  # never left open behind the voice
     assert "setTimeout(done, 300)" in js  # priming wait capped
     send = js[js.index("async function sendReview("):js.index("function primeSpeech(")]
     assert "uploadStill(\"tap\", true)" not in send

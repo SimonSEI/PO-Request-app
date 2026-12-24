@@ -385,15 +385,30 @@ function phoneSay(text, onDone) {
 
 /** Read text aloud: the natural voice if it's on and answers, otherwise the phone's voice.
  *  onDone runs once it has finished (not if something newer interrupts it). */
+const CLIP_START_MS = 20000;  // longer than the server takes to try every voice
+const CLIP_STALL_MS = 6000;
 /** Play one clip on the shared (tap-unlocked) player. Resolves when it ends; rejects if it can't play. */
 function playUrl(url) {
   return new Promise((resolve, reject) => {
     if (ttsAudio.src.startsWith("blob:")) URL.revokeObjectURL(ttsAudio.src);
-    ttsAudio.onended = () => resolve();
-    ttsAudio.onerror = () => reject(new Error("audio error"));
+    const turn = sayTurn;
+    let at = 0;
+    let moved = Date.now();
+    // A clip that never starts, or stops partway, may fire no event at all. The mic is off until the voice is done,
+    // so without this the tech would hear nothing and not be heard either.
+    const guard = setInterval(() => {
+      if (turn !== sayTurn) { clearInterval(guard); return; }  // something newer is playing
+      if (ttsAudio.currentTime !== at) { at = ttsAudio.currentTime; moved = Date.now(); return; }
+      if (Date.now() - moved < (at ? CLIP_STALL_MS : CLIP_START_MS)) return;
+      fail(new Error("audio stalled"));
+      try { ttsAudio.pause(); } catch (_err) { /* nothing playing */ }
+    }, 500);
+    const fail = (err) => { clearInterval(guard); reject(err); };
+    ttsAudio.onended = () => { clearInterval(guard); resolve(); };
+    ttsAudio.onerror = () => fail(new Error("audio error"));
     ttsAudio.src = url;
     const played = ttsAudio.play();
-    if (played && played.catch) played.catch(reject);
+    if (played && played.catch) played.catch(fail);
   });
 }
 
@@ -991,7 +1006,9 @@ let confirmFix = null;
 let intervalIds = [];
 let tapIds = [];
 let spokenIds = new Set();
-let spokenTexts = new Set();  // answers already read from POST /api/reviews, before the Office assigns an id
+let unmatched = [];  // answers read out as soon as they came back, until the thread shows them with an id
+let polled = new Set();  // answers the thread poll read out while their question was still being answered
+let askCount = 0;
 let seenIds = new Set();
 let heardThread = false;
 let matchToken = 0;
@@ -1146,6 +1163,7 @@ function primeAnswer() {
 }
 async function primeNow() {
   const caseId = photoCase.id;
+  const before = askCount;
   try {
     const fresh = await uploadStill("tap", true).catch(() => null);
     if (!photoCase || photoCase.id !== caseId) return;
@@ -1154,7 +1172,8 @@ async function primeNow() {
     const response = await fetch("/api/reviews/prime", {
       method: "POST", headers: authHeaders(true), body: JSON.stringify({ case_id: caseId, photo_ids: ids }),
     });
-    if (response.ok && photoCase && photoCase.id === caseId) primed = { caseId: caseId, ids: ids, at: Date.now() };
+    // Finished after its question went without it: the next question starts from the photos of its own moment.
+    if (response.ok && photoCase && photoCase.id === caseId && before === askCount) primed = { caseId: caseId, ids: ids, at: Date.now() };
     trace("primed", response.status + " photos " + ids.slice(-1));
   } catch (_err) { /* no head start this time; the question still works */ }
 }
@@ -1170,6 +1189,9 @@ async function sendReview(requestType, question) {
   const askBtn = $("ask");
   setBusy(askBtn, true);
   asking = true;
+  polled = new Set();
+  const micEndAt = lastMicEndAt;
+  lastMicEndAt = 0;  // for this question only: a typed one later has no mic time
   stopListening();
   if (document.activeElement === $("caption")) $("caption").blur();  // keyboard down; the mic comes back after
   showMic();
@@ -1182,6 +1204,7 @@ async function sendReview(requestType, question) {
       ids = reviewPhotoIds();  // photos already saved; a fresh still is not worth a round trip before the question
     }
     primed = null;
+    askCount += 1;
     setPhotoStatus("Asked: " + String(question).slice(0, 80) + " — answering...", "ok");
     let response = null;
     // The office's own model can answer within this request (a few seconds), so show it working now.
@@ -1195,10 +1218,9 @@ async function sendReview(requestType, question) {
           request_type: requestType,
           question: question,
           photo_ids: ids,
-          mic_end_to_send_ms: lastMicEndAt ? Date.now() - lastMicEndAt : undefined,
+          mic_end_to_send_ms: micEndAt ? Date.now() - micEndAt : undefined,
         }),
       });
-      lastMicEndAt = 0;
     } catch (_err) {
       lookingEl.hidden = !threadWaiting;
       setPhotoStatus("No connection. Your question was not sent.", "error");
@@ -1216,11 +1238,12 @@ async function sendReview(requestType, question) {
       // Answered already: read it out now (the voice was started on the server), not at the next thread read.
       asking = false;
       const msg = data.message || {};
-      if (msg.text && heardThread && !spokenIds.has(msg.id) && !spokenTexts.has(msg.text)) {
-        if (msg.id) spokenIds.add(msg.id);
-        spokenTexts.add(msg.text);
+      // Every answer is read out, even word for word the same as an earlier one. The Office saves it after this, so
+      // it has no id yet: remember the words so the thread doesn't read it a second time.
+      if (msg.text && !polled.has(msg.text)) {
+        if (data.source === "local_ollama") unmatched.push(msg.text);
         speakManager(msg.text);
-      }
+      } else if (!speaking) keepTalking();
       reviewProblem = "";
       if (data.handoff) {
         // Qwen handed it to Pump Manager (manuals, client history...). Its answer is read out when it arrives.
@@ -1348,7 +1371,8 @@ function renderThread(thread) {
     const box = el("div", "msg " + role + (msg.pending ? " pending" : ""));
     box.append(el("b", "who", msg.role === "manager"
       ? (msg.request_type === "briefing" ? "Pump Manager · pre-arrival briefing"
-        : msg.source === "local_ollama" ? "Pump Manager · fast answer" : "Pump Manager")
+        : msg.source === "local_ollama" ? "Pump Manager · fast answer" + (msg.saved === false ? " · not saved to the job" : "")
+          : "Pump Manager")
       : (msg.device_name || "You")));
     if (msg.request_type === "briefing") box.classList.add("briefing");
     box.append(el("div", "bubble", msg.text || ""));
@@ -1372,9 +1396,14 @@ function renderThread(thread) {
     threadEl.append(box);
     // A briefing that came in before the page was open is still read once, the first time the job is opened.
     const newBriefing = msg.request_type === "briefing" && !briefingHeard(msg.id);
-    if (msg.role === "manager" && (newBriefing || (!firstPaint && !spokenIds.has(msg.id) && !spokenTexts.has(msg.text || "")))) {
+    const aloud = msg.role === "manager" && !spokenIds.has(msg.id) ? unmatched.indexOf(msg.text) : -1;
+    if (aloud >= 0) {  // already read out, the moment it was answered
+      unmatched.splice(aloud, 1);
       spokenIds.add(msg.id);
-      if (msg.text) spokenTexts.add(msg.text);
+    }
+    if (msg.role === "manager" && (newBriefing || (!firstPaint && !spokenIds.has(msg.id)))) {
+      spokenIds.add(msg.id);
+      if (asking) polled.add(msg.text);
       if (msg.request_type === "briefing") {
         markBriefingHeard(msg.id);
         primed = null;  // the briefing is now part of what the Mac reads: read it ahead of the next question
@@ -1556,7 +1585,8 @@ async function confirmJob(job, options) {
   reviewSentAt = 0;
   reviewProblem = "";
   spokenIds = new Set();
-  spokenTexts = new Set();
+  unmatched = [];
+  polled = new Set();
   seenIds = new Set();
   threadShape = "";
   intervalIds = [];
@@ -2040,7 +2070,12 @@ function listen() {
       trace("mic-watchdog", "no end after speech; sending");
       clearInterval(watchdog);
       try { r.stop(); } catch (_err) { /* already stopping */ }
-      setTimeout(() => { if (!finished) r.onend(); }, 350);  // stop() didn't bring onend: finish it ourselves
+      setTimeout(() => {  // stop() didn't bring onend: finish it ourselves
+        if (finished) return;
+        r.onend();
+        // It is still running, and an open mic drops AirPods to call quality while the answer plays.
+        try { r.abort(); } catch (_err) { /* already stopped */ }
+      }, 350);
     } else if (!heard && quiet > 7000) {  // iPhone ends a silent listen itself within ~5 s: past 7 s it is hung
       stuckCount += 1;
       trace("mic-watchdog", "stuck: nothing heard for 7 s (" + stuckCount + ")");
@@ -2068,6 +2103,7 @@ function listen() {
   r.onend = () => {
     if (finished) return;
     finished = true;
+    r.onresult = null;  // a late word must not land in the box after the question has gone
     clearInterval(watchdog);
     trace("mic-end", heard ? "heard: " + heard : "nothing heard");
     recognizer = null;

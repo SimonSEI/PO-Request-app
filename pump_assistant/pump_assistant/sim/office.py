@@ -89,6 +89,11 @@ class FakeOffice:
                                 "caption": caption or name}
         return photo_id
 
+    def touch(self, job_id: int) -> None:
+        """This visit is the one asking now (its rows are the ones shown for a site several visits share)."""
+        if job_id in self.jobs:
+            self.jobs[job_id].read_at = self._next()
+
     def close_job(self, job_id: int) -> None:
         self.jobs.pop(job_id, None)
 

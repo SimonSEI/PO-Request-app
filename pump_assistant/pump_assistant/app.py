@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import itertools
 import json
 import logging
 import secrets
@@ -26,7 +27,7 @@ from pump_assistant.local_ai import _said as said_on_thread
 from pump_assistant.local_ai import (HOLDING_LINE, STILL_WAITING, LocalAI, LocalAIError, answer_question,
                                      prime_question, wants_pump_manager, without_holding_line)
 from pump_assistant.notes import NoteLedger
-from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
+from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, PumpsNoAnswer, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, StationWatcher, build_scada, stations_for
@@ -38,6 +39,8 @@ ARGOS_VISIT_S = 4 * 3600  # an Argos request made again within this long is the 
 
 log = logging.getLogger("pump_assistant")
 
+SAVE_WAIT_S = 3.0  # how long a new question waits for the job's last answer to be saved
+SAVE_FLUSH_S = 8.0  # how long a shutdown waits for saves still going out
 SAVE_FAILED = "I couldn't save that to the job card. Please note it yourself or tell the office."
 OFFICE_UNREACHED = "I couldn't reach the office just now, so call them if it's urgent; your question is saved on the job."
 QWEN_AND_OFFICE_DOWN = ("I'm having trouble thinking right now, and I couldn't reach the office either, so call the "
@@ -80,6 +83,8 @@ def create_app(
     async def lifespan(app: FastAPI):
         await asyncio.to_thread(app.state.library.rebuild)
         yield
+        if app.state.save_tasks:  # a deploy mid-visit: let the last answers reach the job card first
+            await asyncio.wait(set(app.state.save_tasks), timeout=SAVE_FLUSH_S)
         await app.state.pumps.aclose()
         await app.state.local_ai.aclose()
         if app.state.speech.local:
@@ -619,10 +624,7 @@ def create_app(
         try:
             payload = await pumps.job_thread(case_id)
         except (PumpsError, DisallowedAction, ValueError) as exc:
-            held = unsaved_answers.get(int(case_id or 0))
-            if held:
-                return {"thread": {"messages": [held]}}
-            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)  # the phone keeps the thread it has
         held = unsaved_answers.get(int(case_id or 0))
         if not held:
             return payload
@@ -644,11 +646,26 @@ def create_app(
     save_tasks: set[asyncio.Task] = set()
     app.state.save_tasks = save_tasks
     app.state.unsaved_answers = unsaved_answers
+    last_save: dict[int, asyncio.Task] = {}  # job -> its newest save, so one job's saves land in order
+    held_ids = itertools.count(1)
+
+    def hold_unsaved(case_id: int, text: str) -> None:
+        # It needs an id of its own: the phone tells answers it has read aloud from new ones by id.
+        unsaved_answers[case_id] = {"id": f"unsaved-{next(held_ids)}", "role": "manager", "text": text,
+                                    "source": "local_ollama", "saved": False}
+
+    async def saves_landed(case_id: int) -> None:
+        """A quick next question waits briefly for the last answer to reach the thread the model reads."""
+        task = last_save.get(case_id)
+        if task and not task.done():
+            await asyncio.wait({task}, timeout=SAVE_WAIT_S)
 
     async def persist_local_answer(*, case_id: int, request_type: str, asked: str, ids: list[int],
                                    device_name: str, answer: str, handoff: bool, question: str,
-                                   already_saved: dict | None = None) -> None:
+                                   already_saved: dict | None = None, after: asyncio.Task | None = None) -> None:
         """Write the question and the fast answer to the Office. Retries once; never drops the spoken answer."""
+        if after and not after.done():
+            await asyncio.wait({after})
         started = time.monotonic()
         saved = already_saved
         last_exc: Exception | None = None
@@ -664,20 +681,29 @@ def create_app(
                 log.info("Office save job %s in %d ms", case_id, int(save_ms))
                 app.state.latency.record(kind="save", provider="office", model="", hops={"office_save_ms": save_ms})
                 return
-            except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+            except PumpsNoAnswer as exc:  # it may have landed: sending it again could put it on the job twice
+                last_exc = exc
+                break
+            except Exception as exc:  # nothing else is waiting on this task, so nothing may end it quietly
                 last_exc = exc
                 if already_saved is None and saved is not None and not ((saved or {}).get("review") or {}).get("id"):
                     saved = None  # the review itself didn't land: ask again
+        log.warning("Answer for job %s not saved (%s)", case_id, type(last_exc).__name__)
+        hold_unsaved(case_id, answer)
         flag_later("error", case_id=case_id, question=question, answer=answer,
-                   detail="answer not saved: " + type(last_exc).__name__ if last_exc else "answer not saved",
-                   device_name=device_name)
-        unsaved_answers[case_id] = {"role": "manager", "text": answer, "source": "local_ollama",
-                                    "saved": False}
+                   detail="answer not saved: " + type(last_exc).__name__, device_name=device_name)
 
-    def save_later(**kwargs) -> None:
-        task = asyncio.ensure_future(persist_local_answer(**kwargs))
+    def save_later(*, case_id: int, **kwargs) -> None:
+        task = asyncio.ensure_future(persist_local_answer(case_id=case_id, after=last_save.get(case_id), **kwargs))
+        last_save[case_id] = task
         save_tasks.add(task)
-        task.add_done_callback(save_tasks.discard)
+
+        def finished(done: asyncio.Task) -> None:
+            save_tasks.discard(done)
+            if last_save.get(case_id) is done:
+                last_save.pop(case_id, None)
+
+        task.add_done_callback(finished)
 
     argos_filed: dict[int, list[dict]] = {}  # per job: the Argos requests filed on this visit
     argos_wanted: dict[int, float] = {}  # per job: when an Argos action was last asked for
@@ -734,6 +760,7 @@ def create_app(
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
         argos_again = False
+        await saves_landed(case_id)
         if request_type in ("ask", "followup") and case_id > 0:
             # The tech had to say it again, or corrected the answer: worth a look in the weekly report.
             flag_later(learning.kind_of(question), case_id=case_id, question=question, device_name=found["name"],
@@ -810,8 +837,7 @@ def create_app(
                                    detail="answer not saved: " + type(exc).__name__, device_name=found["name"])
                         text = QWEN_AND_OFFICE_DOWN if answer == GUARD_FALLBACK else (answer + " " + SAVE_FAILED)[:450]
                         speech.prepare(text)
-                        unsaved_answers[case_id] = {"role": "manager", "text": text, "source": "local_ollama",
-                                                    "saved": False}
+                        hold_unsaved(case_id, text)
                         return {"answered": True, "handoff": False, "source": "local_ollama", "saved": False,
                                 "webhook": "error", "elapsed_ms": stats["elapsed_ms"],
                                 "message": {"text": text, "role": "manager"}}
