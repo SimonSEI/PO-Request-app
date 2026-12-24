@@ -347,11 +347,15 @@ class PumpsAgentScadaProvider:
         self.stale_minutes = stale_minutes
         self.clock = clock
 
+    async def prefetch(self) -> Any:
+        """Fetch the SCADA list now (read only) so a job lookup can run beside it."""
+        assert_read_only("GET", "/pumps/api/agent/scada")
+        return await self.pumps.scada()
+
     async def station_live(self, station: str) -> dict:
         # The station name is not put on the URL, so a name like "start" cannot
         # turn into a command. The only call is the renewal/read endpoint.
-        assert_read_only("GET", "/pumps/api/agent/scada")
-        payload = await self.pumps.scada()
+        payload = await self.prefetch()
         return interpret_pumps_payload(payload, station, stale_minutes=self.stale_minutes, now=self.clock())
 
 

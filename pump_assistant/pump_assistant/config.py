@@ -38,15 +38,18 @@ class Settings:
     local_ai_prime: bool = True
     pre_arrival_briefing: bool = True
     tts_voice: str = "andrew"
+    # Free voices, in order. Microsoft neural first; the Mac is the fallback. "mac,microsoft" restores the old order.
+    tts_order: str = "microsoft,mac"
+    # Microsoft stall: if no audio arrives in this many seconds, fall back (Mac, then the phone).
+    tts_first_audio_s: float = 3.5
     local_tts_url: str = ""
     local_tts_key: str = ""
     local_tts_voice: str = "en-US-AndrewMultilingualNeural"
-    local_tts_format: str = "mp3"
+    local_tts_format: str = "wav"
     local_scada_url: str = ""
     local_scada_key: str = ""
     local_tts_speed: float = 1.0
-    # The clearest voice: xAI's text-to-speech (same key as the photo model). "" = off (tests); from_env turns it
-    # on whenever XAI_API_KEY is set, unless PREMIUM_TTS=off. The Mac's Kokoro voice is the fallback.
+    # Paid xAI text-to-speech. Off unless PREMIUM_TTS=xai is set explicitly. Free Microsoft / Mac voices otherwise.
     premium_tts: str = ""
     xai_tts_voice: str = "rex"
     xai_base_url: str = "https://api.x.ai"
@@ -90,6 +93,8 @@ class Settings:
             local_ai_image_edge=max(384, min(_int("LOCAL_AI_IMAGE_EDGE", 1024), 1600)),
             tts_enabled=os.environ.get("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"),
             tts_voice=os.environ.get("TTS_VOICE", "andrew").strip().lower() or "andrew",
+            tts_order=os.environ.get("TTS_ORDER", "").strip().lower() or "microsoft,mac",
+            tts_first_audio_s=max(1.0, min(_float("TTS_FIRST_AUDIO_S", 3.5), 8.0)),
             local_tts_url=os.environ.get("LOCAL_TTS_URL", "").strip().rstrip("/"),
             # The Mac mini's key proxy guards both, so the voice reuses the model's key unless told otherwise.
             local_tts_key=(os.environ.get("LOCAL_TTS_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
@@ -97,10 +102,9 @@ class Settings:
             # wav skips MP3 compression (the hiss heard on Michael); iPhone plays both.
             local_scada_url=os.environ.get("LOCAL_SCADA_URL", "").strip().rstrip("/"),
             local_scada_key=(os.environ.get("LOCAL_SCADA_KEY", "").strip() or os.environ.get("LOCAL_AI_KEY", "").strip()),
-            local_tts_format=os.environ.get("LOCAL_TTS_FORMAT", "").strip().lower() or "mp3",
+            local_tts_format=os.environ.get("LOCAL_TTS_FORMAT", "").strip().lower() or "wav",
             local_tts_speed=max(0.7, min(_float("LOCAL_TTS_SPEED", 1.0), 1.4)),
-            premium_tts=("" if os.environ.get("PREMIUM_TTS", "xai").strip().lower() in ("0", "false", "no", "off", "")
-                         else "xai"),
+            premium_tts=("xai" if os.environ.get("PREMIUM_TTS", "").strip().lower() == "xai" else ""),
             xai_tts_voice=os.environ.get("XAI_TTS_VOICE", "").strip().lower() or "rex",
             xai_base_url=os.environ.get("XAI_BASE_URL", "https://api.x.ai").strip().rstrip("/"),
             realtime_model=os.environ.get("XAI_REALTIME_MODEL", "grok-voice-latest").strip(),

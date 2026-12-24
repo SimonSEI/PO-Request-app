@@ -349,7 +349,7 @@ def test_full_visit_through_the_real_assistant(settings, tmp_path):
         answer = client.post("/sim/ask", json={"session_id": sid, "text": "Drive shows a fault, what now?"},
                              headers=H).json()
         assert answer["reply"].startswith("Lock out") and answer["outcome"] == "answered"
-        assert answer["tts"]["provider"] == "mac" and answer["latency_ms"] >= 0
+        assert answer["tts"]["provider"] == "microsoft" and answer["latency_ms"] >= 0
         assert "Photo from this visit" not in mac.asked[-1]  # (the photo goes as an image, not text)
         ended = client.post("/sim/end", json={"session_id": sid, "tech_verdict": {"solved": True}}, headers=H).json()
         assert ended["score"]["solved"] is True and ended["score"]["diagnosed"] is True
@@ -450,7 +450,7 @@ def test_slow_qwen_fires_the_slow_flag(settings, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id, provider", [
-    ("gen-real-xai-402-01", "mac"), ("gen-real-mac-voice-down-01", "microsoft"),
+    ("gen-real-xai-402-01", "microsoft"), ("gen-real-mac-voice-down-01", "microsoft"),
     ("gen-real-all-voices-down-01", "phone")])
 def test_voice_fallbacks_are_never_silent(settings, tmp_path, case_id, provider):
     app, _ = make(settings, tmp_path, xai_api_key="xai-k", premium_tts="xai")
@@ -562,7 +562,7 @@ def test_no_outbound_network_call_except_the_models_and_voices(settings, tmp_pat
     assert office.unexpected == [] and report["isolation"]["blocked_count"] == 0
     assert app.state.pumps.base_url == SIM_OFFICE_URL and app.state.pumps.api_key != "PROD-OFFICE-KEY"
     assert app.state.settings.local_scada_url == "" and app.state.settings.xai_voice_enabled is False
-    assert mac.voice  # the configured voices were used
+    assert app.state.sim_microsoft or mac.voice  # Microsoft stand-in (default) or the Mac fallback
     monkeypatch.setattr(socket.socket, "connect", real_connect)
 
 

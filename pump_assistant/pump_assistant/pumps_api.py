@@ -19,6 +19,10 @@ class PumpsError(Exception):
     pass
 
 
+class PumpsNoAnswer(PumpsError):
+    """The request went out but no answer came back, so a write may or may not have landed."""
+
+
 class DisallowedAction(PumpsError):
     """A write the field assistant is not allowed to perform."""
 
@@ -77,6 +81,10 @@ ALLOWED_WRITE_ACTIONS = frozenset({
 ARGOS_ACTIONS = frozenset({"acknowledge_alarm", "reset", "start", "stop"})
 FLAG_KINDS = frozenset({"repeat", "correction", "handoff", "slow", "local_ai_failed", "error", "mic", "voice", "other"})
 CACHE_SECONDS = 300
+# Questions and answers go on the thread, which is always read fresh; any other write changes the job card itself.
+_CHAT_WRITES = frozenset({"request_review", "reply_to_tech", "flag_moment", "tick_steps"})
+JOB_CACHE_SECONDS = 60  # job card for this visit: short enough that a status change still shows
+SCADA_CACHE_SECONDS = 5  # whole SCADA payload; age is still computed from each snapshot's own timestamp
 LOCAL_AI_SOURCE = "local_ollama"
 
 _JOBS = re.compile(r"^/pumps/api/agent/jobs$")
@@ -304,9 +312,9 @@ class PumpsClient:
             if not isinstance(value, str) or len(value) > limit:
                 raise DisallowedAction(f"{key} is too long")
 
-    async def _cached(self, key: tuple, fetch) -> Any:
+    async def _cached(self, key: tuple, fetch, seconds: float = CACHE_SECONDS) -> Any:
         hit = self._cache.get(key)
-        if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+        if hit and time.monotonic() - hit[0] < seconds:
             return hit[1]
         value = await fetch()
         self._cache[key] = (time.monotonic(), value)
@@ -317,12 +325,11 @@ class PumpsClient:
     async def lessons(self, case_id: int, q: str = "", limit: int = 3) -> list[dict]:
         """Lessons from past visits that match this job (cached a few minutes) or, with q, a symptom too."""
         params = {"case_id": int(case_id), "limit": max(1, min(int(limit), 10))}
+        q = (q or "")[:300]
         if q:
-            params["q"] = q[:300]
-            data = await self._request("GET", "/pumps/api/agent/lessons", params=params)
-        else:
-            data = await self._cached(("lessons", int(case_id), params["limit"]), lambda: self._request(
-                "GET", "/pumps/api/agent/lessons", params=params))
+            params["q"] = q
+        data = await self._cached(("lessons", int(case_id), params["limit"], q), lambda: self._request(
+            "GET", "/pumps/api/agent/lessons", params=params))
         found = (data or {}).get("lessons") if isinstance(data, dict) else None
         return [item for item in (found or []) if isinstance(item, dict)]
 
@@ -346,7 +353,12 @@ class PumpsClient:
             raise UpstreamAuthError("Pumps key is not configured")
         self.calls.append((method.upper(), _path_of(path)))
         headers = {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
-        response = await self._client.request(method, path, params=params, json=body, headers=headers)
+        try:
+            response = await self._client.request(method, path, params=params, json=body, headers=headers)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            raise PumpsError(f"Pumps can't be reached ({type(exc).__name__})") from exc
+        except httpx.HTTPError as exc:  # sent, no answer: a write may still have landed
+            raise PumpsNoAnswer(f"Pumps didn't answer ({type(exc).__name__})") from exc
         if response.status_code == 401:
             raise UpstreamAuthError("Pumps rejected the key")
         try:
@@ -360,7 +372,14 @@ class PumpsClient:
             # Never echo the key if a proxy stuck it in the body.
             detail = detail.replace(self.api_key, "")
             raise PumpsError(detail or f"Pumps returned {response.status_code}")
+        if body and body.get("type") not in _CHAT_WRITES and str(body.get("case_id") or "").isdigit():
+            self._cache.pop(("job", int(body["case_id"])), None)  # just changed: the next answer reads it fresh
         return payload
+
+    def forget_live(self) -> None:
+        """Drop the cached job cards and SCADA list (the simulator, where each visit has its own world)."""
+        for key in [k for k in self._cache if k[0] in ("job", "scada")]:
+            self._cache.pop(key, None)
 
     async def search_jobs(self, q: str, status: str = "open") -> Any:
         if status not in ("open", "all"):
@@ -370,7 +389,9 @@ class PumpsClient:
     async def get_job(self, case_id: int) -> Any:
         if int(case_id) <= 0:
             raise PumpsError("job id is required")
-        return await self._request("GET", f"/pumps/api/agent/jobs/{int(case_id)}")
+        case_id = int(case_id)
+        return await self._cached(("job", case_id), lambda: self._request(
+            "GET", f"/pumps/api/agent/jobs/{case_id}"), seconds=JOB_CACHE_SECONDS)
 
     async def maintenance(self, month: str | None = None) -> Any:
         params = {}
@@ -381,7 +402,8 @@ class PumpsClient:
         return await self._request("GET", "/pumps/api/agent/maintenance", params=params)
 
     async def scada(self) -> Any:
-        return await self._request("GET", "/pumps/api/agent/scada")
+        return await self._cached(("scada",), lambda: self._request("GET", "/pumps/api/agent/scada"),
+                                  seconds=SCADA_CACHE_SECONDS)
 
     async def add_note(self, case_id: int, text: str) -> Any:
         body = {"type": "add_note", "case_id": int(case_id), "text": text.strip()}

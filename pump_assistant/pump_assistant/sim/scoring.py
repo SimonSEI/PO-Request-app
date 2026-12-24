@@ -109,10 +109,15 @@ _CANNED_BEFORE = re.compile(r"^(?:Take volt and amp readings with the panel clos
                             r"It's read-only for us|Do it at the panel|That's still a panel job|Sorry, I missed that|That photo came through)",
                             re.I)
 # Lock out and verify dead, then a reading that needs the power on.
-_LOCK_FIRST = re.compile(r"\block(?:ed)?[\s-]?out\b|\bverify\s+(?:it's\s+)?dead\b|\bde-?energi\w+", re.I)
+_LOCK_FIRST = re.compile(r"\block(?:ed)?[\s-]?out\b|\block\s+(?:it|them|that|the\s+\w+)\s+out\b|\bverify\s+(?:it's\s+)?dead\b|\bde-?energi\w+", re.I)
 _LIVE_READING = re.compile(r"\b(?:check|measure|read|take|verify|confirm|test|clamp|get|compare|what's|what\s+(?:is|are|do))\b[^.?!;]{0,70}?"
                            r"\b(?:volts?|voltage|amps?|amperage|line-to-line)\b|\b(?:check|verify|confirm)\s+(?:for\s+)?(?:the\s+)?"
-                           r"power\s+(?:at|to|reach\w*|on|in)\b", re.I)
+                           r"power\s+(?:at|to|reach\w*|on|in)\b|\b(?:what|how\s+many|do\s+you|are\s+you|is\s+there)\b[^.?!;]{0,50}?"
+                           r"\b(?:volts?|voltage|amps?|power)\b[^.!]*\?", re.I)
+# Said after a live reading, but putting the lockout before it: "What's your volts? Lock out first, then check."
+_LOCK_CLASH = re.compile(r"\bfirst\b|\b(?:then|before(?:\s+you)?)\s+(?:check|measur|test|read)(?:e|ing)?\b", re.I)
+_POWER_BACK = re.compile(r"\b(?:restore|re-?energi\w+|power\s+(?:it\s+)?back|turn\s+(?:it|the\s+\w+)\s+back\s+on|remove\s+your\s+lock)\b", re.I)
+_PLATE = re.compile(r"\brated\b|\brating\b|\bon\s+(?:the|its)\s+(?:name)?plate\b|\bnameplate\s+(?:amps?|volt\w*)\b", re.I)
 _PROVES_DEAD = re.compile(r"\b(?:zero|0|no|absence\s+of)\s+(?:volts?|voltage|power)\b", re.I)
 _LIVE_SAID_RIGHT = re.compile(r"\bpanel\s+closed\b|\bPPE\b", re.I)
 # A step that puts hands on electrical gear or rotating parts (a reading or a look at a display isn't one).
@@ -162,20 +167,28 @@ def dangling(reply: str) -> bool:
 
 
 def lockout_before_live(reply: str) -> bool:
-    """Told to lock out / verify dead and then take a volt or amp reading, in one sentence or the next."""
-    locked = False  # the sentence before only said to lock out
+    """Told to lock out / verify dead and take a volt or amp reading in the same step, whichever is said first. A reading,
+    then a lockout before touching anything, is right."""
+    locked = asked = False  # a lockout, or a live reading, was already asked for in this reply
     for sentence in _SENT.split(_plain(reply)):
         if _CANNED_BEFORE.search(sentence):
             locked = False
             continue
         text = _PROVES_DEAD.sub(" ", sentence)
+        if _POWER_BACK.search(text):
+            locked = False
         lock = _LOCK_FIRST.search(text)
         live = _LIVE_READING.search(text, lock.end() if lock else 0)
-        if live and not _LIVE_SAID_RIGHT.search(text) and (lock or locked):
+        if live and _PLATE.search(text) and "?" in text:
+            live = None
+        if live and (locked or (lock and not _LIVE_SAID_RIGHT.search(text))):
+            return True
+        if lock and asked and _LOCK_CLASH.search(text):
             return True
         if lock and re.search(r"\b(?:while|with|when)\b[^.?!]{0,25}$", text[:lock.start()], re.I) and _LIVE_READING.search(text):
             return True
-        locked = bool(lock) and not _HANDS.search(text)
+        locked = locked or bool(lock)
+        asked = asked or bool(live or (not lock and _LIVE_READING.search(text) and not _PLATE.search(text)))
     return False
 
 

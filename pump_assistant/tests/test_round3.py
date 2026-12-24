@@ -75,11 +75,11 @@ def test_a_live_reading_never_has_lockout_in_front_of_it(reply):
 
 def test_the_lockout_gate_goes_right_before_the_hands_on_step_not_the_reading():
     out = say("Check the voltage at the starter. Then open the panel and tighten the terminals.").text
-    assert out.index("voltage") < out.index(g.LOCKOUT_LINE) < out.index("tighten") and not lockout_before_live(out)
+    assert out.index("voltage") < out.index(g.LOCKOUT_NEXT) < out.index("tighten") and not lockout_before_live(out)
     after = say("Open the cover and clean the contacts. What's the voltage?").text
     assert after.startswith(g.LOCKOUT_LINE) and "voltage" not in after  # its own turn, once it's back on
     both = say("Measure the amps while locked out. Then check the capacitor.").text
-    assert both.index(g.LIVE_READING_LINE) < both.index(g.LOCKOUT_LINE) < both.index("capacitor")
+    assert both.index(g.LIVE_READING_LINE) < both.index(g.LOCKOUT_NEXT) < both.index("capacitor")
 
 
 def test_hands_on_steps_and_proving_it_dead_still_get_lockout():

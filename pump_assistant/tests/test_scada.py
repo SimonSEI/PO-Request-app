@@ -110,7 +110,8 @@ def test_station_live_only_gets_the_scada_list_even_if_the_name_is_a_command():
         await provider.station_live("setpoint 60 Autumn Woods")
 
     asyncio.run(run())
-    assert seen == [("GET", "/pumps/api/agent/scada"), ("GET", "/pumps/api/agent/scada")]
+    # The payload is cached for a few seconds; both reads stay GET /scada with no station name on the URL.
+    assert seen == [("GET", "/pumps/api/agent/scada")]
 
 
 def test_netbiter_stub_does_not_log_in_or_send():

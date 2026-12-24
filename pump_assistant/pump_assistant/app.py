@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import itertools
 import json
 import logging
 import secrets
@@ -26,7 +27,7 @@ from pump_assistant.local_ai import _said as said_on_thread
 from pump_assistant.local_ai import (HOLDING_LINE, STILL_WAITING, LocalAI, LocalAIError, answer_question,
                                      prime_question, wants_pump_manager, without_holding_line)
 from pump_assistant.notes import NoteLedger
-from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, UpstreamAuthError
+from pump_assistant.pumps_api import DisallowedAction, PumpsClient, PumpsError, PumpsNoAnswer, UpstreamAuthError
 from pump_assistant.realtime import REALTIME_IMAGE_FINDING, VoiceRefused, XAIConnection
 from pump_assistant.property import load_property
 from pump_assistant.scada import NETBITER_CREDENTIALS_NOTE, StationWatcher, build_scada, stations_for
@@ -38,6 +39,8 @@ ARGOS_VISIT_S = 4 * 3600  # an Argos request made again within this long is the 
 
 log = logging.getLogger("pump_assistant")
 
+SAVE_WAIT_S = 3.0  # how long a new question waits for the job's last answer to be saved
+SAVE_FLUSH_S = 8.0  # how long a shutdown waits for saves still going out
 SAVE_FAILED = "I couldn't save that to the job card. Please note it yourself or tell the office."
 OFFICE_UNREACHED = "I couldn't reach the office just now, so call them if it's urgent; your question is saved on the job."
 QWEN_AND_OFFICE_DOWN = ("I'm having trouble thinking right now, and I couldn't reach the office either, so call the "
@@ -80,6 +83,8 @@ def create_app(
     async def lifespan(app: FastAPI):
         await asyncio.to_thread(app.state.library.rebuild)
         yield
+        if app.state.save_tasks:  # a deploy mid-visit: let the last answers reach the job card first
+            await asyncio.wait(set(app.state.save_tasks), timeout=SAVE_FLUSH_S)
         await app.state.pumps.aclose()
         await app.state.local_ai.aclose()
         if app.state.speech.local:
@@ -120,7 +125,8 @@ def create_app(
                               transport=premium_tts_transport)
                      if settings.premium_tts == "xai" and settings.xai_api_key else None)
     app.state.speech = speech = Speech(enabled=settings.tts_enabled, default=settings.tts_voice, synth=speech_synth,
-                                       local=local_voice, premium=premium_voice)
+                                       local=local_voice, premium=premium_voice, order=settings.tts_order,
+                                       first_audio_s=settings.tts_first_audio_s)
     app.state.scada_watch = scada_watch = StationWatcher(settings.local_scada_url, settings.local_scada_key,
                                                          transport=local_scada_transport)
     job_stations: dict[int, tuple[float, list[str]]] = {}  # case_id -> (when, SCADA stations it matched)
@@ -206,6 +212,7 @@ def create_app(
             "local_ai_model": local_ai.model if local_ai.configured else "",
             "local_voice_configured": bool(app.state.speech.local),
             "premium_voice_configured": bool(app.state.speech.premium),
+            "tts_order": list(app.state.speech.order),
             "local_scada_configured": bool(settings.local_scada_url and settings.local_scada_key),
             "scada_provider": app.state.scada.name,
             "scada_read_only": True,
@@ -615,9 +622,88 @@ def create_app(
         if not _device(request):
             return JSONResponse({"error": "Unknown device"}, status_code=401)
         try:
-            return await pumps.job_thread(case_id)
+            payload = await pumps.job_thread(case_id)
         except (PumpsError, DisallowedAction, ValueError) as exc:
-            return JSONResponse({"error": str(exc)[:300]}, status_code=400)
+            return JSONResponse({"error": str(exc)[:300]}, status_code=400)  # the phone keeps the thread it has
+        held = unsaved_answers.get(int(case_id or 0))
+        if not held:
+            return payload
+        thread = payload.get("thread") if isinstance(payload, dict) and isinstance(payload.get("thread"), dict) else payload
+        if not isinstance(thread, dict):
+            return payload
+        messages = list(thread.get("messages") or [])
+        if not any(isinstance(m, dict) and m.get("role") == "manager" and m.get("text") == held.get("text")
+                   for m in messages):
+            messages.append(held)
+            thread = {**thread, "messages": messages}
+            if isinstance(payload, dict) and isinstance(payload.get("thread"), dict):
+                return {**payload, "thread": thread}
+            return thread
+        unsaved_answers.pop(int(case_id or 0), None)
+        return payload
+
+    unsaved_answers: dict[int, dict] = {}  # job -> the last answer the Office hasn't stored yet
+    save_tasks: set[asyncio.Task] = set()
+    app.state.save_tasks = save_tasks
+    app.state.unsaved_answers = unsaved_answers
+    last_save: dict[int, asyncio.Task] = {}  # job -> its newest save, so one job's saves land in order
+    held_ids = itertools.count(1)
+
+    def hold_unsaved(case_id: int, text: str) -> None:
+        # It needs an id of its own: the phone tells answers it has read aloud from new ones by id.
+        unsaved_answers[case_id] = {"id": f"unsaved-{next(held_ids)}", "role": "manager", "text": text,
+                                    "source": "local_ollama", "saved": False}
+
+    async def saves_landed(case_id: int) -> None:
+        """A quick next question waits briefly for the last answer to reach the thread the model reads."""
+        task = last_save.get(case_id)
+        if task and not task.done():
+            await asyncio.wait({task}, timeout=SAVE_WAIT_S)
+
+    async def persist_local_answer(*, case_id: int, request_type: str, asked: str, ids: list[int],
+                                   device_name: str, answer: str, handoff: bool, question: str,
+                                   already_saved: dict | None = None, after: asyncio.Task | None = None) -> None:
+        """Write the question and the fast answer to the Office. Retries once; never drops the spoken answer."""
+        if after and not after.done():
+            await asyncio.wait({after})
+        started = time.monotonic()
+        saved = already_saved
+        last_exc: Exception | None = None
+        for _attempt in range(2):
+            try:
+                if saved is None:
+                    saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=asked,
+                                                       photo_ids=ids, device_name=device_name, notify=handoff)
+                review_id = int(((saved or {}).get("review") or {}).get("id") or 0)
+                await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer, interim=handoff)
+                unsaved_answers.pop(case_id, None)
+                save_ms = (time.monotonic() - started) * 1000
+                log.info("Office save job %s in %d ms", case_id, int(save_ms))
+                app.state.latency.record(kind="save", provider="office", model="", hops={"office_save_ms": save_ms})
+                return
+            except PumpsNoAnswer as exc:  # it may have landed: sending it again could put it on the job twice
+                last_exc = exc
+                break
+            except Exception as exc:  # nothing else is waiting on this task, so nothing may end it quietly
+                last_exc = exc
+                if already_saved is None and saved is not None and not ((saved or {}).get("review") or {}).get("id"):
+                    saved = None  # the review itself didn't land: ask again
+        log.warning("Answer for job %s not saved (%s)", case_id, type(last_exc).__name__)
+        hold_unsaved(case_id, answer)
+        flag_later("error", case_id=case_id, question=question, answer=answer,
+                   detail="answer not saved: " + type(last_exc).__name__, device_name=device_name)
+
+    def save_later(*, case_id: int, **kwargs) -> None:
+        task = asyncio.ensure_future(persist_local_answer(case_id=case_id, after=last_save.get(case_id), **kwargs))
+        last_save[case_id] = task
+        save_tasks.add(task)
+
+        def finished(done: asyncio.Task) -> None:
+            save_tasks.discard(done)
+            if last_save.get(case_id) is done:
+                last_save.pop(case_id, None)
+
+        task.add_done_callback(finished)
 
     argos_filed: dict[int, list[dict]] = {}  # per job: the Argos requests filed on this visit
     argos_wanted: dict[int, float] = {}  # per job: when an Argos action was last asked for
@@ -674,6 +760,7 @@ def create_app(
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)[:300]}, status_code=400)
         argos_again = False
+        await saves_landed(case_id)
         if request_type in ("ask", "followup") and case_id > 0:
             # The tech had to say it again, or corrected the answer: worth a look in the weekly report.
             flag_later(learning.kind_of(question), case_id=case_id, question=question, device_name=found["name"],
@@ -706,6 +793,8 @@ def create_app(
         # Fast path: the office's own model answers a question in seconds. Visit done still goes to Pump
         # Manager, which files the visit. If the model fails, the tech still hears a spoken answer at once.
         local_failed = False
+        asked_at = time.monotonic()
+        mic_end_to_send_ms = body.get("mic_end_to_send_ms")
         if local_ai.configured and request_type in ("ask", "followup") and question.strip() and case_id > 0:
             try:
                 if wants_pump_manager(question):  # asked for Pump Manager by name: no need to wait for Qwen
@@ -736,14 +825,23 @@ def create_app(
                 asked = question
                 if handoff and stats.get("summary"):
                     asked = (question.strip() + "\n\nFor Pump Manager:\n" + stats["summary"])[:2000]
-                saved, reply = None, None
-                try:
-                    # Easy questions: Qwen's answer closes it and Pump Manager isn't bothered. Harder ones: Pump
-                    # Manager is called as usual, and Qwen's holding line keeps the tech company meanwhile.
-                    saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=asked,
-                                                       photo_ids=ids, device_name=found["name"], notify=handoff)
-                    review_id = int(((saved or {}).get("review") or {}).get("id") or 0)
-                    if handoff and (saved or {}).get("webhook") != "sent":
+                saved = None
+                # Hand-off wording depends on whether Pump Manager was actually told, so that one Office
+                # call still happens before the phone hears the holding line. Easy answers go back at once.
+                if handoff:
+                    try:
+                        saved = await pumps.request_review(case_id=case_id, request_type=request_type, question=asked,
+                                                           photo_ids=ids, device_name=found["name"], notify=True)
+                    except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
+                        flag_later("error", case_id=case_id, question=question, answer=answer,
+                                   detail="answer not saved: " + type(exc).__name__, device_name=found["name"])
+                        text = QWEN_AND_OFFICE_DOWN if answer == GUARD_FALLBACK else (answer + " " + SAVE_FAILED)[:450]
+                        speech.prepare(text)
+                        hold_unsaved(case_id, text)
+                        return {"answered": True, "handoff": False, "source": "local_ollama", "saved": False,
+                                "webhook": "error", "elapsed_ms": stats["elapsed_ms"],
+                                "message": {"text": text, "role": "manager"}}
+                    if (saved or {}).get("webhook") != "sent":
                         handoff = False  # never "Pump Manager is working on it" when it wasn't told
                         if answer == GUARD_FALLBACK:
                             answer = QWEN_AND_OFFICE_DOWN
@@ -752,18 +850,10 @@ def create_app(
                             if rest == STILL_WAITING:
                                 rest = "Tell me what you've found so far and I'll give you the next step."
                             answer = (OFFICE_UNREACHED + " " + rest)[:400]
-                    speech.prepare(answer)  # the voice starts on it while it is being saved
-                    reply = await pumps.reply_as_local_ai(case_id=case_id, review_id=review_id, text=answer,
-                                                          interim=handoff)
-                except (PumpsError, DisallowedAction, ValueError, TypeError) as exc:
-                    flag_later("error", case_id=case_id, question=question, answer=answer,
-                               detail="answer not saved: " + type(exc).__name__, device_name=found["name"])
-                    # Still say the answer, and say plainly it isn't on the job card.
-                    text = QWEN_AND_OFFICE_DOWN if answer == GUARD_FALLBACK else (answer + " " + SAVE_FAILED)[:450]
-                    speech.prepare(text)
-                    return {"answered": True, "handoff": False, "source": "local_ollama", "saved": False,
-                            "webhook": "error" if handoff else "skipped", "elapsed_ms": stats["elapsed_ms"],
-                            "message": {"text": text, "role": "manager"}}
+                speech.prepare(answer)  # the voice starts as soon as the words are final
+                save_later(case_id=case_id, request_type=request_type, asked=asked, ids=ids,
+                           device_name=found["name"], answer=answer, handoff=handoff, question=question,
+                           already_saved=saved)
                 fallbacks.pop(case_id, None)  # the model is back: the next outage starts with the full line
                 if handoff:
                     flag_later("handoff", case_id=case_id, question=question, answer=answer, device_name=found["name"])
@@ -773,12 +863,19 @@ def create_app(
                 log.info("Local AI %s job %s in %d ms with %d photo(s) (model %s)",
                          "handed to Pump Manager" if handoff else "answered", case_id, stats["elapsed_ms"],
                          stats["photos"], local_ai.model)
-                message = (reply or {}).get("message") or {"text": answer, "role": "manager"}
-                if not str(message.get("text") or "").strip():
-                    message = {**message, "text": answer or GUARD_FALLBACK}
-                return {**saved, "webhook": (saved or {}).get("webhook") if handoff else "skipped", "answered": True,
+                return_ms = (time.monotonic() - asked_at) * 1000
+                hops = {"gather_ms": stats.get("gather_ms"), "qwen_ms": stats.get("qwen_ms"),
+                        "return_ms": return_ms}
+                if isinstance(mic_end_to_send_ms, (int, float)):
+                    hops["mic_end_to_send_ms"] = mic_end_to_send_ms
+                app.state.latency.record(kind="ask", provider="local_ollama", model=local_ai.model, hops=hops)
+                log.info("Ask return job %s in %d ms (gather %s, Qwen %s)", case_id, int(return_ms),
+                         stats.get("gather_ms"), stats.get("qwen_ms"))
+                webhook = (saved or {}).get("webhook") if handoff else "skipped"
+                return {**(saved or {}), "webhook": webhook, "answered": True,
                         "handoff": handoff, "source": "local_ollama", "elapsed_ms": stats["elapsed_ms"],
-                        "fixes": sorted(set(stats.get("fixes") or [])), "message": message}
+                        "fixes": sorted(set(stats.get("fixes") or [])),
+                        "message": {"text": answer, "role": "manager"}}
         try:
             saved = await pumps.request_review(
                 case_id=case_id,
@@ -860,10 +957,17 @@ def create_app(
         if done:
             return Response(done, media_type=media_type(done), headers={"Cache-Control": "private, max-age=3600"})
         chunks = speech.stream(text, voice)
+        voice_started = time.monotonic()
         try:
             first = await chunks.__anext__()
         except (SpeechError, StopAsyncIteration) as exc:
             return JSONResponse({"error": str(exc) or "No audio"}, status_code=503)
+        first_ms = (time.monotonic() - voice_started) * 1000
+        provider = speech.source_of(text, voice) or ("microsoft" if speech.order[0] == "microsoft" else "mac")
+        log.info("Voice first audio: provider=%s first_audio_ms=%d format=%s", provider, int(first_ms),
+                 media_type(speech.cached(text, voice) or first))
+        app.state.latency.record(kind="voice", provider=provider, model="",
+                                 hops={"voice_first_audio_ms": first_ms})
         done = speech.cached(text, voice)
         if done:  # made whole (the Mac mini's voice): send it with its length, which iPhone plays at once
             await chunks.aclose()

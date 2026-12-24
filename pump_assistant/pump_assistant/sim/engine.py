@@ -103,6 +103,7 @@ class SimEngine:
         device = f"Sim {source} {session_id}"
         token = self.app.state.auth.mint(device)
         self.office.open_job(job_id, scenario)
+        self._fresh(job_id)
         if any(f.endswith("_voice_down") or f.startswith("xai_voice") for f in scenario.infra):
             self.app.state.speech.forget()  # a clip cached by an earlier visit would hide the voice outage
         live = Live(session_id, scenario, job_id, token, device, source)
@@ -143,6 +144,7 @@ class SimEngine:
         async with self.lock:
             self.faults.active = set(live.scenario.infra)
             try:
+                self._fresh(live.job_id)
                 started = time.monotonic()
                 response = await self.client.post("/api/reviews", headers=self._auth(live), json={
                     "case_id": live.job_id, "request_type": "followup" if asked_before else "ask",
@@ -163,9 +165,11 @@ class SimEngine:
                     turn.outcome = "sent_to_pump_manager"
                 if turn.reply:
                     turn.tts, turn.tts_ms = await self._voice(turn.reply)
-                tasks = list(getattr(self.app.state, "flag_tasks", ()) or ())
-                if tasks:
-                    await asyncio.wait(tasks, timeout=15)
+                # The answer comes back before it is saved, and a failed save raises a flag of its own.
+                for name in ("save_tasks", "flag_tasks"):
+                    tasks = list(getattr(self.app.state, name, ()) or ())
+                    if tasks:
+                        await asyncio.wait(tasks, timeout=15)
             finally:
                 self.faults.active = set()
         turn.flags = [f.get("kind") for f in job.flags[flags_before:]]
@@ -313,6 +317,12 @@ class SimEngine:
         }
 
     # ── helpers ──
+    def _fresh(self, job_id: int) -> None:
+        """This visit's world is the one being asked about: many visits share a site name, and the assistant keeps
+        the job card and SCADA list for a little while."""
+        self.office.touch(job_id)
+        self.app.state.pumps.forget_live()
+
     def _auth(self, live: Live) -> dict:
         return {"Authorization": "Bearer " + live.token}
 

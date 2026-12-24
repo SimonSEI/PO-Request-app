@@ -8,6 +8,7 @@ ScadaProvider.station_live (read-only by construction).
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -46,6 +47,8 @@ async def load_property(
     job_card: dict | None = None
     resolved: int | None = None
     error = ""
+    prefetch = getattr(scada, "prefetch", None)
+    scada_task = asyncio.ensure_future(prefetch()) if callable(prefetch) else None
     try:
         if case_id:
             job = await pumps.get_job(int(case_id))
@@ -75,9 +78,13 @@ async def load_property(
         parts.append("Equipment:\n" + "\n".join(r["citation"] + " — " + r["excerpt"][:240] for r in equipment[:3]))
     scada_report: dict | None = None
     try:
+        if scada_task is not None:
+            await scada_task  # already in flight beside the job card; station_live reuses the cached payload
         scada_report = await scada.station_live(name)
         parts.append("SCADA at the start of this call (not a continuous feed):\n" + clip(scada_report))
     except Exception:
+        if scada_task is not None and not scada_task.done():
+            scada_task.cancel()
         parts.append("SCADA: unavailable. Do not invent a live reading.")
     return {
         "title": title,

@@ -71,10 +71,34 @@ def media_type(audio: bytes) -> str:
     return "audio/mpeg"
 
 
+def sample_rate(audio: bytes) -> int | None:
+    """WAV sample rate from the header, or None when the clip isn't WAV."""
+    data = bytes(audio or b"")
+    if data[:4] == b"RIFF" and len(data) >= 28:
+        rate = int.from_bytes(data[24:28], "little")
+        return rate or None
+    return None
+
+
+def parse_tts_order(raw: str | None) -> tuple[str, ...]:
+    """microsoft,mac (default) or mac,microsoft. Unknown names are dropped; missing ones are appended."""
+    allowed = ("microsoft", "mac")
+    seen: list[str] = []
+    for part in str(raw or "microsoft,mac").split(","):
+        name = part.strip().lower()
+        if name in allowed and name not in seen:
+            seen.append(name)
+    for name in allowed:
+        if name not in seen:
+            seen.append(name)
+    return tuple(seen)
+
+
 _MP3_KBPS = {  # Layer III bitrates by bitrate index: MPEG-1, then MPEG-2 / 2.5
     3: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
     2: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
 }
+CHUNK_GAP_S = 5.0  # a voice that goes quiet this long partway through has stopped
 MIN_AUDIO_MS = 150  # a clip shorter than this is a voice failure (an empty or header-only file plays as silence)
 
 
@@ -213,27 +237,66 @@ class XaiVoice:
         await self._client.aclose()
 
 
+class _Feed:
+    """A clip while Microsoft is still making it: every listener gets the chunks so far, then each new one."""
+
+    def __init__(self) -> None:
+        self.chunks: list[bytes] = []
+        self.done = self.failed = False
+        self._changed = asyncio.Event()
+
+    def _wake(self) -> None:
+        changed, self._changed = self._changed, asyncio.Event()
+        changed.set()
+
+    def push(self, chunk: bytes) -> None:
+        self.chunks.append(chunk)
+        self._wake()
+
+    def close(self, failed: bool = False) -> None:
+        if not self.done:
+            self.done, self.failed = True, failed
+            self._wake()
+
+    async def listen(self):
+        heard = 0
+        while True:
+            while heard < len(self.chunks):
+                heard += 1
+                yield self.chunks[heard - 1]
+            if self.done:
+                if self.failed:  # never end a cut-off clip as if it were whole: the phone reads it instead
+                    raise SpeechError("The voice stopped partway")
+                return
+            await self._changed.wait()
+
+
 class Speech:
     def __init__(self, *, enabled: bool = True, default: str = DEFAULT_VOICE, synth: Synth | None = None,
                  timeout_s: float = 30.0, cache_size: int = 48, local: LocalVoice | None = None,
-                 premium: XaiVoice | None = None):
+                 premium: XaiVoice | None = None, order: str | tuple[str, ...] = "microsoft,mac",
+                 first_audio_s: float = 3.5):
         self.enabled = enabled
         self.local = local
         self.premium = premium
         self.default = voice_id(default)
+        self.order = parse_tts_order(order if isinstance(order, str) else ",".join(order))
         self._synth = synth or edge_synth
         self._streams = synth is None  # a test's stand-in synth is played whole
         self._timeout = timeout_s
+        self._first_audio_s = max(0.05, float(first_audio_s or 3.5))
         self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._sources: dict[tuple[str, str], str] = {}  # which voice made each cached clip: xai, mac, microsoft
         self._cache_size = cache_size
         self._pending: dict[tuple[str, str], asyncio.Task] = {}
+        self._feeds: dict[tuple[str, str], _Feed] = {}  # the same clips, as they arrive
 
     def voices(self) -> list[dict]:
-        """The voice the tech hears, by name: xAI's (rex -> Rex), else the Mac mini's (am_michael -> Michael)."""
+        """The voice the tech hears, by name: xAI's only when it is explicitly on, else Andrew (Microsoft)
+        when Microsoft is first, else the Mac mini's (am_michael -> Michael)."""
         if self.premium:
             return [{"id": DEFAULT_VOICE, "name": self.premium.voice.title()}]
-        if self.local:
+        if self.order[0] == "mac" and self.local:
             name = self.local.voice.split("_", 1)[-1].split("-")[-1].replace("MultilingualNeural", "")
             name = name.replace("Neural", "").strip().title() or "Andrew"
             return [{"id": DEFAULT_VOICE, "name": name}]
@@ -250,12 +313,23 @@ class Speech:
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
-        if key in self._pending:  # already being made (started as soon as the answer was ready)
-            return await asyncio.shield(self._pending[key])
-        task = asyncio.ensure_future(self._make(key, words, vid))
-        self._pending[key] = task
-        task.add_done_callback(lambda _t: self._pending.pop(key, None))
-        return await asyncio.shield(task)
+        return await asyncio.shield(self._start(key, words, vid)[0])
+
+    def _start(self, key: tuple[str, str], words: str, vid: str) -> tuple[asyncio.Task, _Feed]:
+        """The clip being made for this text, started now unless it already was (as soon as the answer was ready)."""
+        if key not in self._pending:
+            feed = self._feeds[key] = _Feed()
+            task = self._pending[key] = asyncio.ensure_future(self._make(key, words, vid, feed))
+
+            def finished(done: asyncio.Task) -> None:
+                self._pending.pop(key, None)
+                self._feeds.pop(key, None)
+                feed.close(failed=True)  # no-op when it finished well
+                if not done.cancelled():
+                    done.exception()  # logged where it happened
+
+            task.add_done_callback(finished)
+        return self._pending[key], self._feeds[key]
 
     def prepare(self, text: str, voice: str | None = None) -> None:
         """Start making the clip now, so it is ready (or nearly) when the phone asks for it."""
@@ -264,31 +338,81 @@ class Speech:
         task = asyncio.ensure_future(self.mp3(text, voice))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # failures are logged in mp3
 
-    async def _make(self, key: tuple[str, str], words: str, vid: str) -> bytes:
+    def _log_voice(self, source: str, words: str, started: float, audio: bytes, first_ms: float | None = None) -> None:
+        log.info("Voice: provider=%s first_audio_ms=%d format=%s sample_rate=%s chars=%d audio_ms=%s",
+                 source, int(first_ms if first_ms is not None else (time.monotonic() - started) * 1000),
+                 media_type(audio), sample_rate(audio), len(words), audio_ms(audio))
+
+    async def _make(self, key: tuple[str, str], words: str, vid: str, feed: _Feed) -> bytes:
         audio = await self._premium_mp3(words)
-        source = "xai"
-        if not audio:
-            audio, source = await self._local_mp3(words), "mac"
         if audio:
-            self._keep(key, audio, source)
+            self._keep(key, audio, "xai")
             return audio
+        for name in self.order:
+            if name == "mac":
+                audio = await self._local_mp3(words)
+                if audio:
+                    self._keep(key, audio, "mac")
+                    return audio
+            elif name == "microsoft":
+                audio = await self._microsoft_mp3(words, vid, feed)
+                if audio:
+                    self._keep(key, audio, "microsoft")
+                    return audio
+        raise SpeechError("The natural voice is unavailable right now")
+
+    async def _microsoft_mp3(self, words: str, vid: str, feed: _Feed) -> bytes | None:
+        """Microsoft's free neural voice, or None so the next voice (or the phone) can speak."""
         started = time.monotonic()
         try:
-            audio = await asyncio.wait_for(self._synth(words, VOICES[vid][0]), self._timeout)
+            if self._streams:
+                audio, first_ms = await self._microsoft_collect(words, vid, feed)
+            else:
+                audio = await asyncio.wait_for(self._synth(words, VOICES[vid][0]), self._first_audio_s)
+                first_ms = (time.monotonic() - started) * 1000
         except asyncio.TimeoutError:
-            log.warning("Natural voice timed out on %d characters", len(words))
-            raise SpeechError("The voice took too long") from None
-        except Exception as exc:  # network, service or package trouble: the phone uses its own voice
-            log.warning("Natural voice failed: %s", type(exc).__name__)
-            raise SpeechError("The natural voice is unavailable right now") from None
+            if feed.chunks:
+                log.warning("Microsoft voice stopped after %d bytes; trying the next voice", sum(map(len, feed.chunks)))
+            else:
+                log.warning("Microsoft voice: no first audio in %d ms; trying the next voice",
+                            int(self._first_audio_s * 1000))
+            feed.close(failed=True)
+            return None
+        except Exception as exc:  # network, service or package trouble: fall back, never fail the answer here
+            log.warning("Natural voice failed after %d bytes: %s", sum(map(len, feed.chunks)), type(exc).__name__)
+            feed.close(failed=True)
+            return None
         if not playable(audio):
-            log.warning("Microsoft voice returned %d bytes (%s ms of audio); the phone reads it", len(audio or b""),
-                        audio_ms(audio))
-            raise SpeechError("The voice returned no audio")
-        log.info("Voice: %d characters in %d ms (Microsoft), audio %s ms", len(words),
-                 (time.monotonic() - started) * 1000, audio_ms(audio))
-        self._keep(key, audio, "microsoft")
+            log.warning("Microsoft voice returned %d bytes (%s ms of audio); trying the next voice",
+                        len(audio or b""), audio_ms(audio))
+            feed.close(failed=True)
+            return None
+        feed.close()
+        self._log_voice("microsoft", words, started, audio, first_ms)
         return audio
+
+    async def _microsoft_collect(self, words: str, vid: str, feed: _Feed) -> tuple[bytes, float]:
+        """Whole Microsoft clip, with a short wait for each chunk; feed gets them as they arrive."""
+        started = time.monotonic()
+        agen = edge_stream(words, VOICES[vid][0])
+        try:
+            first = await asyncio.wait_for(agen.__anext__(), self._first_audio_s)
+        except StopAsyncIteration:
+            raise SpeechError("The voice returned no audio") from None
+        first_ms = (time.monotonic() - started) * 1000
+        feed.push(first)
+        deadline = started + self._timeout
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise asyncio.TimeoutError
+                feed.push(await asyncio.wait_for(agen.__anext__(), min(left, CHUNK_GAP_S)))
+        except StopAsyncIteration:
+            pass
+        finally:
+            await agen.aclose()
+        return b"".join(feed.chunks), first_ms
 
     async def _premium_mp3(self, words: str) -> bytes | None:
         """xAI's clear voice, or None (then the Mac's) if it isn't set up or doesn't answer."""
@@ -298,15 +422,14 @@ class Speech:
         try:
             audio = await self.premium.mp3(words)
         except Exception as exc:  # timeout, outage, bad key: fall back, never fail the answer
-            log.warning("xAI voice failed after %d ms (%s); using the Mac's", (time.monotonic() - started) * 1000,
+            log.warning("xAI voice failed after %d ms (%s); using a free voice", (time.monotonic() - started) * 1000,
                         exc if isinstance(exc, SpeechError) else type(exc).__name__)
             return None
         if not playable(audio):
-            log.warning("xAI voice returned %d bytes (%s ms of audio); using the Mac's", len(audio or b""),
+            log.warning("xAI voice returned %d bytes (%s ms of audio); using a free voice", len(audio or b""),
                         audio_ms(audio))
             return None
-        log.info("Voice: %d characters in %d ms (xAI %s), audio %s ms", len(words),
-                 (time.monotonic() - started) * 1000, self.premium.voice, audio_ms(audio))
+        self._log_voice("xai", words, started, audio)
         return audio
 
     async def _local_mp3(self, words: str) -> bytes | None:
@@ -317,15 +440,14 @@ class Speech:
         try:
             audio = await self.local.mp3(words)
         except Exception as exc:  # timeout, Mac asleep, server down: fall back, never fail the answer
-            log.warning("Local voice failed after %d ms (%s); using Microsoft's",
+            log.warning("Local voice failed after %d ms (%s); trying the next voice",
                         (time.monotonic() - started) * 1000, type(exc).__name__)
             return None
         if not playable(audio):
-            log.warning("Local voice returned %d bytes (%s ms of audio); using Microsoft's", len(audio or b""),
+            log.warning("Local voice returned %d bytes (%s ms of audio); trying the next voice", len(audio or b""),
                         audio_ms(audio))
             return None
-        log.info("Voice: %d characters in %d ms (Mac mini), audio %s ms", len(words),
-                 (time.monotonic() - started) * 1000, audio_ms(audio))
+        self._log_voice("mac", words, started, audio)
         return audio
 
     def _keep(self, key: tuple[str, str], audio: bytes, source: str = "") -> None:
@@ -358,20 +480,19 @@ class Speech:
             raise SpeechError("Nothing to read")
         vid = voice_id(voice, self.default)
         key = (vid, words)
-        if key in self._cache or key in self._pending or not self._streams or self.local or self.premium:
+        if key in self._cache:
             yield await self.mp3(words, vid)
             return
-        parts: list[bytes] = []
-        started = time.monotonic()
+        # The clip is nearly always being made already (prepare). Pass Microsoft's chunks on as they arrive, so the
+        # phone starts in about a second; the Mac's and xAI's clips come whole.
+        task, feed = self._start(key, words, vid)
+        heard = False
         try:
-            async for chunk in edge_stream(words, VOICES[vid][0]):
-                parts.append(chunk)
+            async for chunk in feed.listen():
+                heard = True
                 yield chunk
-        except Exception as exc:
-            log.warning("Natural voice stream failed after %d bytes: %s", sum(map(len, parts)), type(exc).__name__)
-            if not parts:
-                raise SpeechError("The natural voice is unavailable right now") from None
-            return
-        if parts:
-            log.info("Voice: %d characters in %d ms (Microsoft, streamed)", len(words), (time.monotonic() - started) * 1000)
-            self._keep(key, b"".join(parts), "microsoft")
+        except SpeechError:
+            if heard:
+                raise
+        if not heard:
+            yield await asyncio.shield(task)
